@@ -75,14 +75,13 @@ A IA analisa apenas aquele chat e gera uma visão geral do conteúdo, permitindo
 
 | Camada | Tecnologias |
 | --- | --- |
-| **Front-end** | Flutter, Dart |
-| **Back-end** | Node.js, NestJS |
+| **Front-end (Web)** | Next.js, TypeScript, Tailwind CSS |
+| **Front-end (Mobile)** | Tauri Android (WebView) |
+| **Back-end** | Rust, Axum |
 | **Banco de Dados** | PostgreSQL |
-| **Autenticação** | JWT, OAuth (Google e Apple) |
-| **Armazenamento** | Supabase |
-| **Inteligência Artificial** | OpenAI API (primeira versão) |
-
-> Futuramente poderão ser utilizados modelos locais ou soluções próprias para organização e recuperação de conhecimento.
+| **Autenticação** | JWT |
+| **Inteligência Artificial** | OpenAI API |
+| **Mobile** | Tauri 2 (Android) |
 
 ## Visão
 

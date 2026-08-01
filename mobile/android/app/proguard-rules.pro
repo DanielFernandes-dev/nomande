@@ -1,0 +1,3 @@
+-keep class com.nomande.app.** { *; }
+-keep class tauri.** { *; }
+-dontwarn com.nomande.app.**
