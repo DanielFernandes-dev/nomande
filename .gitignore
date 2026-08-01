@@ -1,35 +1,18 @@
+# Dependencies
 node_modules/
-.next/
-out/
+
+# Build outputs
 dist/
-*.tsbuildinfo
-.next-local/
+out/
+build/
 
-# Flutter (old app)
-app/.dart_tool/
-app/build/
-app/.flutter-plugins
-app/.flutter-plugins-dependencies
-app/.packages
-app/pubspec.lock
+# Rust
+target/
+Cargo.lock
 
-# Backend
-backend/target/
-backend/.env
-backend/Cargo.lock
-
-# Mobile
-mobile/android/app/build/
-mobile/android/gradle/
-mobile/src-tauri/target/
-mobile/src-tauri/.tauri/
-mobile/Cargo.lock
-
-# Frontend
-frontend/node_modules/
-frontend/.next/
-frontend/out/
-frontend/.cache/
+# Environment
+.env
+*.env.local
 
 # IDE
 .idea/
@@ -42,5 +25,10 @@ frontend/.cache/
 .DS_Store
 Thumbs.db
 
-# Env
-.env
+# Flutter (old app)
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
+app/pubspec.lock

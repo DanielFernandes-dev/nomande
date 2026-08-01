@@ -73,15 +73,13 @@ A IA analisa apenas aquele chat e gera uma visão geral do conteúdo, permitindo
 
 ## Tecnologias
 
-| Camada | Tecnologias |
+| Camada | Tecnologia |
 | --- | --- |
-| **Front-end (Web)** | Next.js, TypeScript, Tailwind CSS |
-| **Front-end (Mobile)** | Tauri Android (WebView) |
-| **Back-end** | Rust, Axum |
+| **App (Mobile/Web)** | Tauri 2 (Android + Desktop) |
+| **Frontend (UI)** | HTML, CSS, JavaScript (bundled with Tauri) |
+| **Backend** | Rust (Tauri commands + SQLx) |
 | **Banco de Dados** | PostgreSQL |
-| **Autenticação** | JWT |
-| **Inteligência Artificial** | OpenAI API |
-| **Mobile** | Tauri 2 (Android) |
+| **Inteligência Artificial** | OpenAI API (resumos) |
 
 ## Visão
 
