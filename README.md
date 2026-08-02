@@ -69,7 +69,7 @@ As mensagens continuam em sua posição original na conversa, mas também ficam 
 
 Cada chat possui um resumo próprio.
 
-A IA analisa apenas aquele chat e gera uma visão geral do conteúdo, permitindo recuperar rapidamente o contexto da conversa.
+O aplicativo analisa as mensagens do chat e gera uma visão geral do conteúdo, permitindo recuperar rapidamente o contexto da conversa.
 
 ## Tecnologias
 
@@ -77,9 +77,7 @@ A IA analisa apenas aquele chat e gera uma visão geral do conteúdo, permitindo
 | --- | --- |
 | **App (Mobile/Web)** | Tauri 2 (Android + Desktop) |
 | **Frontend (UI)** | HTML, CSS, JavaScript (bundled with Tauri) |
-| **Backend** | Rust (Tauri commands + SQLx) |
-| **Banco de Dados** | PostgreSQL |
-| **Inteligência Artificial** | OpenAI API (resumos) |
+| **Persistência** | localStorage (100% offline) |
 
 ## Visão
 

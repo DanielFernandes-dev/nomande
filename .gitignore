@@ -2,13 +2,15 @@
 node_modules/
 
 # Build outputs
-dist/
 out/
 build/
 
 # Rust
 target/
 Cargo.lock
+
+# Tauri generated schemas
+src-tauri/gen/
 
 # Environment
 .env
@@ -24,11 +26,3 @@ Cargo.lock
 # OS
 .DS_Store
 Thumbs.db
-
-# Flutter (old app)
-app/.dart_tool/
-app/build/
-app/.flutter-plugins
-app/.flutter-plugins-dependencies
-app/.packages
-app/pubspec.lock
