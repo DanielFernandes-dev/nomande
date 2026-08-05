@@ -132,53 +132,33 @@ function showView(view) {
   currentView = view;
   const content = $("#app-content");
   const detail = $("#chat-detail");
-  const bottomNav = $("#bottom-nav");
   const fab = $("#new-chat-fab");
-  const appTitle = $("#app-title");
-  const searchContainer = $("#search-container");
   const searchInput = $("#search-input");
   const menuBtn = $("#menu-btn");
   const headerBack = $("#header-back");
+  const searchContainer = $("#search-container");
 
   detail.classList.add("hidden");
   content.style.display = "";
-  bottomNav.style.display = "";
   fab.classList.remove("hidden");
-  searchQuery = "";
-  if (searchInput) searchInput.value = "";
 
-  $$(".nav-item").forEach(btn => {
-    btn.classList.toggle("active", btn.dataset.view === view);
-  });
-
-  if (view === "chats") {
-    appTitle.classList.remove("hidden");
-    searchContainer.classList.add("hidden");
-    menuBtn.classList.remove("hidden");
-    headerBack.classList.add("hidden");
-    loadChats();
-  } else if (view === "explore") {
-    appTitle.classList.add("hidden");
-    searchContainer.classList.remove("hidden");
+  if (view === "profile") {
+    fab.classList.add("hidden");
     menuBtn.classList.add("hidden");
     headerBack.classList.remove("hidden");
-    fab.classList.add("hidden");
-    loadChats(searchQuery);
-    setTimeout(() => searchInput.focus(), 100);
-  } else if (view === "profile") {
-    appTitle.classList.remove("hidden");
     searchContainer.classList.add("hidden");
+    loadProfile();
+  } else {
     menuBtn.classList.remove("hidden");
     headerBack.classList.add("hidden");
-    fab.classList.add("hidden");
-    loadProfile();
+    searchContainer.classList.remove("hidden");
+    loadChats();
   }
 }
 
 function showChatDetail(chatId, chatName) {
   currentChatId = chatId;
   $("#app-content").style.display = "none";
-  $("#bottom-nav").style.display = "none";
   $("#new-chat-fab").classList.add("hidden");
   $("#chat-detail").classList.remove("hidden");
   $("#chat-detail-title").textContent = chatName;
@@ -191,7 +171,6 @@ function showChatList() {
   currentChatId = null;
   $("#chat-detail").classList.add("hidden");
   $("#app-content").style.display = "";
-  $("#bottom-nav").style.display = "";
   $("#new-chat-fab").classList.remove("hidden");
   showView("chats");
 }
@@ -604,47 +583,24 @@ function openModal(title, placeholder, callback) {
   };
 }
 
-function loadSidebar() {
-  const chats = Store.getChats().sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
-  const container = $("#sidebar-chats");
-  
-  container.innerHTML = chats.map(c => `
-    <button class="sidebar-item" data-id="${escapeHtml(c.id)}">
-      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-      </svg>
-      ${escapeHtml(c.name)}
-    </button>
-  `).join("");
-
-  container.querySelectorAll(".sidebar-item").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const id = btn.dataset.id;
-      const chat = Store.getChats().find(c => c.id === id);
-      if (chat) {
-        showChatDetail(chat.id, chat.name);
-      }
-      $("#sidebar-overlay").classList.add("hidden");
-    });
-  });
-}
-
 document.addEventListener("DOMContentLoaded", () => {
   showView("chats");
 
-  $$(".nav-item").forEach(btn => {
-    btn.addEventListener("click", () => {
-      showView(btn.dataset.view);
-    });
-  });
-
   $("#menu-btn").addEventListener("click", () => {
-    loadSidebar();
     $("#sidebar-overlay").classList.remove("hidden");
   });
 
   $("#sidebar-close").addEventListener("click", () => {
     $("#sidebar-overlay").classList.add("hidden");
+  });
+
+  $("#header-back").addEventListener("click", () => {
+    showView("chats");
+  });
+
+  $("#sidebar-profile").addEventListener("click", () => {
+    $("#sidebar-overlay").classList.add("hidden");
+    showView("profile");
   });
 
   $("#sidebar-overlay").addEventListener("click", (e) => {
@@ -672,39 +628,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("#chat-summary-btn").addEventListener("click", generateSummary);
 
-  $("#header-back").addEventListener("click", () => {
-    showView("chats");
-  });
-
   $("#search-input").addEventListener("input", (e) => {
     searchQuery = e.target.value;
+    if (currentView !== "chats") {
+      currentView = "chats";
+    }
     loadChats(searchQuery);
-  });
-
-  $("#modal-cancel").addEventListener("click", () => {
-    $("#modal-overlay").classList.add("hidden");
-  });
-
-  $("#modal-confirm").addEventListener("click", () => {
-    const input = $("#modal-input");
-    const value = input.value.trim();
-    if (value && modalCallback) {
-      modalCallback(value);
-    }
-    $("#modal-overlay").classList.add("hidden");
-  });
-
-  $("#modal-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      const input = $("#modal-input");
-      const value = input.value.trim();
-      if (value && modalCallback) {
-        modalCallback(value);
-      }
-      $("#modal-overlay").classList.add("hidden");
-    }
-    if (e.key === "Escape") {
-      $("#modal-overlay").classList.add("hidden");
-    }
   });
 });

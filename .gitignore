@@ -26,3 +26,6 @@ src-tauri/gen/
 # OS
 .DS_Store
 Thumbs.db
+
+# Android
+android/local.properties

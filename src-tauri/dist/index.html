@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#101415">
   <title>Nomade</title>
   <link rel="stylesheet" href="css/style.css">
@@ -15,10 +15,6 @@
           <polyline points="15 18 9 12 15 6"></polyline>
         </svg>
       </button>
-      <h1 id="app-title">Nomade</h1>
-      <div id="search-container" class="search-container hidden">
-        <input type="text" id="search-input" placeholder="Pesquisar conversas..." autocomplete="off">
-      </div>
       <button id="menu-btn" aria-label="Menu">
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -26,6 +22,9 @@
           <line x1="3" y1="18" x2="21" y2="18"></line>
         </svg>
       </button>
+      <div id="search-container" class="search-container">
+        <input type="text" id="search-input" placeholder="Explorar conversas..." autocomplete="off">
+      </div>
     </header>
 
     <main id="app-content"></main>
@@ -36,35 +35,23 @@
         <line x1="5" y1="12" x2="19" y2="12"></line>
       </svg>
     </button>
-
-    <nav id="bottom-nav">
-      <button class="nav-item active" data-view="chats">
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-        </svg>
-        <span>Inicio</span>
-      </button>
-      <button class="nav-item" data-view="explore">
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <span>Explorar</span>
-      </button>
-      <button class="nav-item" data-view="profile">
-        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
-          <circle cx="12" cy="7" r="4"></circle>
-        </svg>
-        <span>Perfil</span>
-      </button>
-    </nav>
   </div>
 
   <div id="sidebar-overlay" class="sidebar-overlay hidden">
     <div class="sidebar">
       <div class="sidebar-header">
-        <h2>Nomade</h2>
+        <button id="sidebar-profile" class="sidebar-profile">
+          <span class="sidebar-profile-avatar">
+            <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+          </span>
+          <span class="sidebar-profile-text">
+            <strong>Perfil</strong>
+            <small>Conta e dados</small>
+          </span>
+        </button>
         <button id="sidebar-close" aria-label="Fechar menu">
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -72,7 +59,6 @@
           </svg>
         </button>
       </div>
-      <div id="sidebar-chats"></div>
     </div>
   </div>
 
