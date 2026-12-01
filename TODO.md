@@ -287,12 +287,159 @@ tags (
 
 ---
 
+## Feature 3 — Refatoração em fluxo de navegação (telas + mapa declarativo)
+
+**Status:** 📋 planejamento concluído, aguardando sua aprovação (não iniciado)
+**Prioridade:** 3 (recomendo fazer antes da Feature 2, pois facilita a implementação dela)
+**Dependências:** nenhuma
+
+### Objetivo
+
+Reorganizar o frontend (`src-tauri/dist/`) para que a navegação do usuário fique **explícita como um fluxograma**: cada tela é um nó, e cada ação (abrir conversa, voltar, perfil, nova conversa, toque longo...) é uma seta com origem, destino e condição.
+
+Hoje a navegação está espalhada em funções imperativas (`showView`, `showChatDetail`, `showChatList`) dentro de um único `app.js` de ~800 linhas, onde renderização, dados e navegação se misturam.
+
+### Padrões avaliados
+
+| Padrão | Serve para | Por que (não) escolher |
+| --- | --- | --- |
+| MVC / MVP | separar dados, visão e controle | não expressa a navegação; ela continuaria espalhada |
+| Componentes (Web Components) | reaproveitar UI | resolve componentes, não o fluxo entre telas |
+| Redux / fluxo unidirecional | estado global previsível | robusto, mas pesado para um app local deste tamanho |
+| Router por URL (SPA) | telas endereçáveis | o app não precisa de URL e as transições continuam implícitas |
+| **Telas + mapa de navegação declarativo (FSM enxuta)** | **tornar o fluxo explícito** | **recomendado**: é literalmente um fluxograma, sem dependências e com pouquíssimo código; prepara deep links/contas |
+
+**Padrão recomendado: módulos de tela + mapa de navegação declarativo (FSM enxuta, sem engine genérica).** A navegação passa a ser um grafo declarativo em um único arquivo (`js/flows/appFlow.js`), e cada tela vira um módulo com `onEnter`/`onExit`. Um navegador de ~40 linhas (`core/navigate.js`) só guarda a tela atual, os parâmetros e o histórico. Sem guardas, sem ações de transição, sem biblioteca.
+
+> **Por que não uma engine FSM completa:** com 3 telas, guardas e histórico genérico seriam cerimônia sem retorno. O valor está em **enxergar o fluxo em um lugar só**, e isso o mapa entrega com muito menos código. Se a Feature 2 crescer (login, mesclagem, sincronização), aí sim avaliamos adicionar guardas pontuais — não antes.
+
+### Fluxograma alvo
+
+```mermaid
+flowchart TD
+  boot([abrir app]) --> chats[Lista de conversas]
+  chats -- tocar conversa --> chat[Conversa / notas]
+  chats -- botão + --> novaModal[Nova conversa]
+  novaModal -- criar --> chats
+  chats -- toque longo --> sheetChat[Menu da conversa]
+  sheetChat -- editar --> editChatModal[Editar conversa]
+  sheetChat -- excluir --> confirmChat[Confirmar exclusão]
+  editChatModal -- salvar --> chats
+  confirmChat -- excluir --> chats
+  chats -- menu lateral --> sidebar[Menu]
+  sidebar -- perfil --> profile[Perfil e dados]
+  profile -- voltar --> chats
+  chat -- voltar --> chats
+  chat -- toque longo --> sheetNote[Menu da nota]
+  sheetNote -- editar --> editNoteModal[Editar nota]
+  sheetNote -- excluir --> confirmNote[Confirmar exclusão]
+  editNoteModal -- salvar --> chat
+  confirmNote -- excluir --> chat
+  chat -- resumo --> resumo[Resumo]
+  chat -- enviar para outro chat --> share[Compartilhar nota]
+  chat -- tags --> tags[Tags]
+```
+
+### Estrutura de arquivos proposta
+
+```
+src-tauri/dist/
+├── index.html                 # só markup + <script type="module" src="js/main.js">
+├── css/
+│   ├── base.css               # variáveis, reset e layout do app
+│   ├── components.css         # modal, action sheet, toast, botões, tags
+│   └── screens.css            # lista, conversa, perfil
+└── js/
+    ├── main.js                # bootstrap: store + fluxo + telas
+    ├── core/
+    │   ├── dom.js             # $, $$, escapeHtml, formatTime, uid
+    │   ├── store.js           # localStorage (mesmas chaves atuais)
+    │   ├── navigate.js        # navegador enxuto: tela atual, parâmetros, histórico (~40 linhas)
+    │   └── toast.js
+    ├── flows/
+    │   └── appFlow.js         # O FLUXOGRAMA: nós e setas da navegação
+    ├── screens/
+    │   ├── chatsScreen.js     # lista, busca, FAB, menu lateral
+    │   ├── chatScreen.js      # notas, composer, tags, resumo, compartilhar
+    │   └── profileScreen.js   # estatísticas, exportar/importar
+    ├── ui/
+    │   ├── modal.js           # modal genérico (criar/editar/confirmar)
+    │   ├── actionSheet.js     # folha de ações (toque longo)
+    │   └── longPress.js       # gesto de 500 ms com cancelamento
+    └── actions/
+        ├── chats.js           # criar/editar/excluir conversa
+        ├── messages.js        # enviar/editar/excluir nota
+        └── tags.js            # criar/excluir tag
+```
+
+### Como o fluxo fica declarado (exemplo)
+
+```js
+// Dados puros: nenhuma lógica aqui, só o desenho do fluxo.
+export const appFlow = {
+  initial: "chats",
+  states: {
+    chats:   { on: { openChat: "chat", openProfile: "profile" } },
+    chat:    { on: { back: "chats", openProfile: "profile" } },
+    profile: { on: { back: "chats" } },
+  },
+};
+```
+
+- `navigate.js` guarda a tela atual, os parâmetros e o histórico (para o botão voltar), e dispara `onExit`/`onEnter` de cada tela.
+- Telas recebem `{ store, actions, ui, go }`; não acessam `localStorage` diretamente.
+- O cabeçalho (menu, voltar, busca) passa a ser controlado por tela, não por `if` dentro de `showView`.
+- O arquivo do fluxo é a fonte da verdade: para saber "onde o usuário pode ir daqui", basta olhar um lugar.
+
+### Etapas de execução (sem quebrar o app)
+
+1. Extrair `core/dom.js`, `core/store.js` e `core/toast.js` — cópia fiel, sem mudança de comportamento.
+2. Extrair `ui/modal.js`, `ui/actionSheet.js` e `ui/longPress.js`.
+3. Criar `core/navigate.js` e `flows/appFlow.js`, trocando `showView`/`showChatDetail`/`showChatList` pelo navegador.
+4. Extrair as telas uma a uma (`chats` → `chat` → `profile`), movendo handlers e renderização.
+5. Mover as operações de dados para `actions/`.
+6. Separar o CSS em `base`, `components` e `screens`.
+7. Remover o `app.js` monolítico e carregar `js/main.js` como módulo.
+8. Testar paridade e instalar no aparelho.
+
+### Critérios de aceite
+
+- [ ] Navegação declarada apenas em `flows/appFlow.js`; nenhuma tela chama `showView` diretamente.
+- [ ] Abrir conversa, voltar, perfil, nova conversa, busca, resumo, compartilhar e tags funcionam como antes.
+- [ ] Toque longo em conversa/nota e editar/excluir (com confirmação) continuam iguais.
+- [ ] Exportar/importar e as chaves do `localStorage` permanecem compatíveis (nenhum dado perdido).
+- [ ] Cada tela em seu módulo, sem variáveis globais soltas.
+- [ ] Sem erros no console; build Android instala e abre no Galaxy A05.
+- [ ] `ARCHITECTURE.md` com o fluxograma (Mermaid) e a explicação do padrão.
+
+### Riscos e cuidados
+
+- **ES modules no WebView/Tauri:** validar cedo no Android. Se o protocolo de assets não aceitar `type="module"`, manter scripts clássicos com namespaces (IIFE) — a estrutura de arquivos continua igual.
+- **Regressão silenciosa:** o app não tem testes automatizados; repetir o roteiro de teste headless e no aparelho a cada etapa.
+- **`localStorage`:** não renomear chaves nem o formato `nomande.data`.
+- **Escopo:** refatoração sem novas features; correções de comportamento entram separadas.
+
+### Checklist de execução
+
+- [ ] Aprovar este plano (telas + mapa declarativo, sem engine).
+- [ ] Etapas 1–2: extrair core e UI.
+- [ ] Etapa 3: motor de fluxo + appFlow.
+- [ ] Etapas 4–5: extrair telas e ações.
+- [ ] Etapa 6: separar CSS.
+- [ ] Etapa 7: remover `app.js` monolítico.
+- [ ] Testes de paridade (headless) e build/instalação no aparelho.
+- [ ] Escrever `ARCHITECTURE.md` com o fluxograma.
+- [ ] Sem commit/push até seu comando.
+
+---
+
 ## Pendências imediatas
 
-1. **Você:** recriar as 10 conversas e 85 notas manualmente na versão nova, usando os prints.
-2. **Você:** avisar quando terminar a recriação (aproveite para testar o toque longo de novo com seus dados reais).
+1. **Você:** aprovar a Feature 3 (refatoração em fluxo) para eu começar.
+2. **Você:** recriar as 10 conversas e 85 notas manualmente na versão nova, usando os prints.
 3. **Você:** revisar/aprovar a Feature 2 (contas Google + sincronização) antes de eu executar.
-4. **Eu:** após a aprovação, criar a keystore de release fixa e implementar a Feature 2.
+4. **Eu:** após a aprovação da Feature 3, executar a refatoração e validar no aparelho.
+5. **Eu:** após a aprovação da Feature 2, criar a keystore de release fixa e implementar contas + sincronização.
 
 ---
 
