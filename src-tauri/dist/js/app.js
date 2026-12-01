@@ -244,30 +244,33 @@ function loadChats(query = "") {
   container.querySelectorAll(".chat-edit-btn").forEach(btn => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const chatId = btn.dataset.id;
-      const chat = Store.getChats().find(c => c.id === chatId);
-      if (chat) {
-        openModal("Editar Conversa", "Nome da conversa...", (name) => {
-          updateChat(chatId, name);
-          loadChats(searchQuery);
-        });
-      }
+      editChatPrompt(btn.dataset.id);
     });
   });
 
   container.querySelectorAll(".chat-delete-btn").forEach(btn => {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const chatId = btn.dataset.id;
+      deleteChatPrompt(btn.dataset.id);
+    });
+  });
+
+  container.querySelectorAll(".chat-list-item").forEach(item => {
+    attachLongPress(item, () => {
+      const chatId = item.dataset.id;
       const chat = Store.getChats().find(c => c.id === chatId);
-      if (chat && confirm(`Excluir a conversa "${chat.name}"?`)) {
-        deleteChat(chatId);
-        if (currentChatId === chatId) {
-          showChatList();
-        } else {
-          loadChats(searchQuery);
-        }
-      }
+      if (!chat) return;
+      openActionSheet(chat.name, [
+        {
+          label: "Editar conversa",
+          onClick: () => editChatPrompt(chatId),
+        },
+        {
+          label: "Excluir conversa",
+          danger: true,
+          onClick: () => deleteChatPrompt(chatId),
+        },
+      ], { showCancel: false });
     });
   });
 }
@@ -290,7 +293,7 @@ function loadMessages(chatId) {
   }
 
   container.innerHTML = messages.map(m => `
-    <div class="message-bubble ${m.is_own ? "own" : "other"}">
+    <div class="message-bubble ${m.is_own ? "own" : "other"}" data-msg-id="${m.id}">
       <div class="message-text">${escapeHtml(m.content)}</div>
       <div class="message-meta">
         <span class="message-time">${formatTime(m.created_at)}</span>
@@ -304,21 +307,35 @@ function loadMessages(chatId) {
 
   container.querySelectorAll(".msg-edit-btn").forEach(btn => {
     btn.addEventListener("click", () => {
-      const msgId = btn.dataset.msgId;
-      const messages = Store.getMessages(currentChatId);
-      const message = messages.find(m => m.id === msgId);
-      if (message) {
-        openModal("Editar Nota", "Conteudo da nota...", (newContent) => {
-          editMessage(currentChatId, msgId, newContent);
-        });
-      }
+      editMessagePrompt(chatId, btn.dataset.msgId);
     });
   });
 
   container.querySelectorAll(".msg-delete-btn").forEach(btn => {
     btn.addEventListener("click", () => {
-      const msgId = btn.dataset.msgId;
-      deleteMessage(currentChatId, msgId);
+      deleteMessagePrompt(chatId, btn.dataset.msgId);
+    });
+  });
+
+  container.querySelectorAll(".message-bubble").forEach(bubble => {
+    attachLongPress(bubble, () => {
+      const msgId = bubble.dataset.msgId;
+      const message = Store.getMessages(chatId).find(m => m.id === msgId);
+      if (!message) return;
+      const preview = message.content.length > 80
+        ? message.content.slice(0, 80) + "…"
+        : message.content;
+      openActionSheet(preview, [
+        {
+          label: "Editar nota",
+          onClick: () => editMessagePrompt(chatId, msgId),
+        },
+        {
+          label: "Excluir nota",
+          danger: true,
+          onClick: () => deleteMessagePrompt(chatId, msgId),
+        },
+      ], { showCancel: false });
     });
   });
 
@@ -444,6 +461,45 @@ function editMessage(chatId, messageId, newContent) {
   }
 }
 
+function editChatPrompt(chatId) {
+  const chat = Store.getChats().find(c => c.id === chatId);
+  if (!chat) return;
+
+  openModal("Editar Conversa", "Nome da conversa...", (name) => {
+    updateChat(chatId, name);
+    loadChats(searchQuery);
+  }, { value: chat.name, confirmLabel: "Salvar" });
+}
+
+function deleteChatPrompt(chatId) {
+  const chat = Store.getChats().find(c => c.id === chatId);
+  if (!chat) return;
+
+  confirmAction(`Excluir a conversa "${chat.name}"?`, "Excluir conversa", () => {
+    deleteChat(chatId);
+    if (currentChatId === chatId) {
+      showChatList();
+    } else {
+      loadChats(searchQuery);
+    }
+  });
+}
+
+function editMessagePrompt(chatId, messageId) {
+  const message = Store.getMessages(chatId).find(m => m.id === messageId);
+  if (!message) return;
+
+  openModal("Editar Nota", "Conteudo da nota...", (newContent) => {
+    editMessage(chatId, messageId, newContent);
+  }, { value: message.content, confirmLabel: "Salvar" });
+}
+
+function deleteMessagePrompt(chatId, messageId) {
+  confirmAction("Excluir esta nota?", "Excluir nota", () => {
+    deleteMessage(chatId, messageId);
+  });
+}
+
 function createTag() {
   const name = prompt("Nome da tag:");
   if (!name || !name.trim() || !currentChatId) return;
@@ -546,16 +602,124 @@ function loadProfile() {
   });
 }
 
-function openModal(title, placeholder, callback) {
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_MOVE_TOLERANCE = 10;
+
+function attachLongPress(el, onLongPress) {
+  let timer = null;
+  let startX = 0;
+  let startY = 0;
+  let suppressClick = false;
+  let suppressTimer = null;
+
+  const cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    el.classList.remove("pressing");
+  };
+
+  el.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (e.target.closest("button, input, textarea, a")) return;
+
+    cancel();
+    startX = e.clientX;
+    startY = e.clientY;
+    el.classList.add("pressing");
+
+    timer = setTimeout(() => {
+      timer = null;
+      el.classList.remove("pressing");
+      suppressClick = true;
+      if (suppressTimer) clearTimeout(suppressTimer);
+      suppressTimer = setTimeout(() => { suppressClick = false; }, 800);
+      onLongPress();
+    }, LONG_PRESS_MS);
+  });
+
+  el.addEventListener("pointermove", (e) => {
+    if (!timer) return;
+    if (Math.abs(e.clientX - startX) > LONG_PRESS_MOVE_TOLERANCE ||
+        Math.abs(e.clientY - startY) > LONG_PRESS_MOVE_TOLERANCE) {
+      cancel();
+    }
+  });
+
+  ["pointerup", "pointercancel", "pointerleave"].forEach(type => {
+    el.addEventListener(type, cancel);
+  });
+
+  el.addEventListener("click", (e) => {
+    if (suppressClick) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClick = false;
+    }
+  }, true);
+
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
+function openActionSheet(title, actions, { showCancel = true } = {}) {
+  const overlay = $("#action-sheet-overlay");
+  const sheet = $("#action-sheet");
+  const openedAt = Date.now();
+
+  sheet.innerHTML = `
+    <div class="action-sheet-title">${escapeHtml(title)}</div>
+    ${actions.map((action, index) => `
+      <button class="action-sheet-btn${action.danger ? " danger" : ""}" data-action-index="${index}">
+        ${escapeHtml(action.label)}
+      </button>
+    `).join("")}
+    ${showCancel ? `<button class="action-sheet-btn cancel" data-action-cancel>Cancelar</button>` : ""}
+  `;
+
+  overlay.classList.remove("hidden");
+
+  const close = () => {
+    overlay.classList.add("hidden");
+    sheet.innerHTML = "";
+  };
+
+  sheet.querySelectorAll("[data-action-index]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const action = actions[Number(btn.dataset.actionIndex)];
+      close();
+      if (action && action.onClick) action.onClick();
+    });
+  });
+
+  const cancelBtn = sheet.querySelector("[data-action-cancel]");
+  if (cancelBtn) cancelBtn.addEventListener("click", close);
+
+  overlay.onclick = (e) => {
+    if (e.target === overlay && Date.now() - openedAt > 250) {
+      close();
+    }
+  };
+}
+
+function confirmAction(title, confirmLabel, onConfirm) {
+  openActionSheet(title, [
+    { label: confirmLabel, danger: true, onClick: onConfirm },
+  ]);
+}
+
+function openModal(title, placeholder, callback, options = {}) {
   const overlay = $("#modal-overlay");
   const titleEl = $("#modal-title");
   const input = $("#modal-input");
   const confirmBtn = $("#modal-confirm");
   const cancelBtn = $("#modal-cancel");
+  const { value = "", confirmLabel = "Salvar" } = options;
 
   titleEl.textContent = title;
-  input.value = "";
+  input.value = value;
   input.placeholder = placeholder || "";
+  confirmBtn.textContent = confirmLabel;
   overlay.classList.remove("hidden");
   input.focus();
 
@@ -615,7 +779,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (chatId) {
         openChat(chatId);
       }
-    });
+    }, { confirmLabel: "Criar" });
   });
 
   $("#chat-back").addEventListener("click", showChatList);
