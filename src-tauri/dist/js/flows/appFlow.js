@@ -1,0 +1,77 @@
+// O fluxograma do app. Nenhuma lógica aqui: apenas telas, overlays e arestas.
+export const appFlow = {
+  initial: "chats",
+  nodes: {
+    chats: {
+      type: "screen",
+      chrome: { menu: true, back: false, search: true, fab: true },
+      on: {
+        openChat: "chat",
+        openMenu: "sidebar",
+        newChat: "newChat",
+        openChatMenu: "menuChat",
+        editChat: "editChat",
+        deleteChat: "confirmChat",
+      },
+      actions: { search: "local" },
+    },
+    chat: {
+      type: "screen",
+      chrome: { hidden: true },
+      on: {
+        back: "chats",
+        openNoteMenu: "menuNote",
+        editNote: "editNote",
+        deleteNote: "confirmNote",
+      },
+      actions: { summary: "toast", share: "inert", tags: "dialog" },
+    },
+    profile: {
+      type: "screen",
+      chrome: { menu: false, back: true, search: false, fab: false },
+      on: { back: "chats", imported: "chats" },
+      actions: { backup: "file" },
+    },
+
+    sidebar: {
+      type: "overlay",
+      parent: "chats",
+      on: { openProfile: "profile", dismiss: "chats" },
+    },
+    newChat: {
+      type: "overlay",
+      parent: "chats",
+      on: { created: "chat", dismiss: "chats" },
+    },
+    menuChat: {
+      type: "overlay",
+      parent: "chats",
+      on: { editChat: "editChat", deleteChat: "confirmChat", dismiss: "chats" },
+    },
+    editChat: {
+      type: "overlay",
+      parent: "chats",
+      on: { saved: "chats", dismiss: "chats" },
+    },
+    confirmChat: {
+      type: "overlay",
+      parent: "chats",
+      on: { confirmed: "chats", dismiss: "chats" },
+    },
+    menuNote: {
+      type: "overlay",
+      parent: "chat",
+      on: { editNote: "editNote", deleteNote: "confirmNote", dismiss: "chat" },
+    },
+    editNote: {
+      type: "overlay",
+      parent: "chat",
+      on: { saved: "chat", dismiss: "chat" },
+    },
+    confirmNote: {
+      type: "overlay",
+      parent: "chat",
+      on: { confirmed: "chat", dismiss: "chat" },
+    },
+  },
+};

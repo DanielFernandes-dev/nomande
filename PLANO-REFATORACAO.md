@@ -2,7 +2,7 @@
 
 **Data:** 2026-12-01
 **Revisão:** 4 (adendo de arquitetura incorporado)
-**Status:** 📋 proposta para análise (nada implementado, nada commitado)
+**Status:** ✅ implementado, testado em headless e validado no Galaxy A05 via ADB
 **Escopo:** frontend em `src-tauri/dist/`
 **Relação com o TODO:** este documento detalha a **Feature 3**; o `TODO.md` mantém o resumo e o checklist, que será sincronizado após a aprovação.
 

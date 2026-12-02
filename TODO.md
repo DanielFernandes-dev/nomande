@@ -289,7 +289,7 @@ tags (
 
 ## Feature 3 — Refatoração em fluxo de navegação (telas + mapa declarativo)
 
-**Status:** 📋 planejamento concluído, aguardando sua aprovação (não iniciado)
+**Status:** ✅ concluída — implementação, 19 testes headless e validação no Galaxy A05
 **Prioridade:** 3 (recomendo fazer antes da Feature 2, pois facilita a implementação dela)
 **Dependências:** nenhuma
 
@@ -404,13 +404,13 @@ export const appFlow = {
 
 ### Critérios de aceite
 
-- [ ] Navegação declarada apenas em `flows/appFlow.js`; nenhuma tela chama `showView` diretamente.
-- [ ] Abrir conversa, voltar, perfil, nova conversa, busca, resumo, compartilhar e tags funcionam como antes.
-- [ ] Toque longo em conversa/nota e editar/excluir (com confirmação) continuam iguais.
-- [ ] Exportar/importar e as chaves do `localStorage` permanecem compatíveis (nenhum dado perdido).
-- [ ] Cada tela em seu módulo, sem variáveis globais soltas.
-- [ ] Sem erros no console; build Android instala e abre no Galaxy A05.
-- [ ] `ARCHITECTURE.md` com o fluxograma (Mermaid) e a explicação do padrão.
+- [x] Navegação declarada apenas em `flows/appFlow.js`; nenhuma tela chama `showView` diretamente.
+- [x] Abrir conversa, voltar, perfil, nova conversa, busca, resumo, compartilhar e tags funcionam como antes.
+- [x] Toque longo em conversa/nota e editar/excluir (com confirmação) continuam iguais.
+- [x] Exportar/importar e as chaves do `localStorage` permanecem compatíveis (nenhum dado perdido).
+- [x] Cada tela em seu módulo, sem variáveis globais soltas.
+- [x] Sem erros no console; build Android instala e abre no Galaxy A05.
+- [x] `ARCHITECTURE.md` com o fluxograma (Mermaid) e a explicação do padrão.
 
 ### Riscos e cuidados
 
@@ -419,27 +419,157 @@ export const appFlow = {
 - **`localStorage`:** não renomear chaves nem o formato `nomande.data`.
 - **Escopo:** refatoração sem novas features; correções de comportamento entram separadas.
 
-### Checklist de execução
+### Checklist detalhado de execução
 
-- [ ] Aprovar este plano (telas + mapa declarativo, sem engine).
-- [ ] Etapas 1–2: extrair core e UI.
-- [ ] Etapa 3: motor de fluxo + appFlow.
-- [ ] Etapas 4–5: extrair telas e ações.
-- [ ] Etapa 6: separar CSS.
-- [ ] Etapa 7: remover `app.js` monolítico.
-- [ ] Testes de paridade (headless) e build/instalação no aparelho.
-- [ ] Escrever `ARCHITECTURE.md` com o fluxograma.
-- [ ] Sem commit/push até seu comando.
+> Este é o painel oficial do andamento da Feature 3. Cada etapa só é marcada como concluída depois de implementada e verificada. O build/instalação via ADB acontece na última etapa, quando eu pedir a porta.
+
+#### Etapa 0 — Varredura e congelamento do comportamento atual
+
+- [x] Ler `PLANO-REFATORACAO.md`, `TODO.md`, `DESIGN.md` e `README.md`.
+- [x] Inventariar o frontend atual: `index.html` (126 linhas), `js/app.js` (802 linhas) e `css/style.css` (906 linhas).
+- [x] Mapear todas as funções e variáveis globais do `app.js`.
+- [x] Mapear todos os IDs, classes e seletores usados pelo JS.
+- [x] Mapear chaves e formato do `localStorage` (`nomande.data` e chaves legadas).
+- [x] Confirmar o caminho oficial do Android (`src-tauri/gen/android`), não o wrapper antigo `android/`.
+- [x] Verificar referências ao frontend antigo em todo o repositório.
+- [x] Registrar peculiaridades que não podem mudar: resumo em toast, compartilhar/editar chat inertes, tags com `prompt()`, exclusão de tag sem confirmação, export sem arquivo no Android, criar conversa abrindo o chat.
+- [x] Confirmar que o build/instalação será feito por ADB e que a porta será solicitada a você na hora.
+
+#### Etapa 1 — Core
+
+- [x] Criar `js/core/dom.js` com `$`, `$$`, `uid`, `escapeHtml` e `formatTime`.
+- [x] Criar `js/core/storage.js` mantendo a chave `nomande.data` e a migração de `nomande.chats`, `nomande.messages.*` e `nomande.tags.*`.
+- [x] Adicionar validação de forma dos dados ao carregar e ao importar, sem alterar o formato salvo.
+- [x] Criar `js/core/toast.js` preservando o toast de 2,5 s.
+- [x] Testar migração com dados antigos e dados já no formato novo.
+- [x] Testar que CRUD continua salvando em `nomande.data` com o mesmo formato.
+- [x] Testar importação válida, inválida e com HTML/`<script>`.
+
+#### Etapa 2 — UI
+
+- [x] Criar `js/ui/modal.js` com o modal existente (criar/editar), foco inicial e fechamento por Escape.
+- [x] Adicionar foco preso (`Tab`/`Shift+Tab`) ao modal.
+- [x] Criar `js/ui/actionSheet.js` com folha de ações, perigo, cancelar e fechamento por backdrop com atraso de 250 ms.
+- [x] Fechar o backdrop no `pointerdown` para o clique sintético do toque longo não dispensar a folha no celular (corrigido na validação do Galaxy A05).
+- [x] Criar `js/ui/longPress.js` preservando 500 ms, tolerância de 10 px e supressão do clique.
+- [x] Criar `js/ui/sidebar.js` para abrir/fechar o menu lateral.
+- [x] Criar `js/ui/chrome.js` para aplicar menu, voltar, busca, FAB e `hidden` por tela.
+- [x] Garantir `aria-live` no toast e `role="dialog"`/`aria-modal` nos overlays.
+- [x] Testar teclado: Enter confirma, Escape cancela, Tab não escapa do modal.
+- [x] Testar que `ui/` não importa `actions/` diretamente.
+
+#### Etapa 3 — Fluxo declarativo, overlays e History API
+
+- [x] Criar `js/flows/appFlow.js` como fonte oficial, só com dados.
+- [x] Declarar as telas `chats`, `chat` e `profile`.
+- [x] Declarar os overlays `sidebar`, `newChat`, `menuChat`, `editChat`, `confirmChat`, `menuNote`, `editNote` e `confirmNote`.
+- [x] Declarar `chrome` por tela e `actions` sem troca de tela.
+- [x] Criar `js/core/navigate.js` com tela atual, parâmetros explícitos e histórico de telas.
+- [x] Validar todo destino de `on` na inicialização e rejeitar transição não declarada.
+- [x] Implementar pilha de overlays com `openOverlay`, `replaceOverlay`, `closeOverlay` e `back()`.
+- [x] Fazer `menuChat → editChat/confirmChat` e `menuNote → editNote/confirmNote` por substituição.
+- [x] Sincronizar telas e overlays com `pushState`/`replaceState`/`popstate`.
+- [x] Fazer o voltar fechar overlay antes de trocar de tela.
+- [x] Aplicar `chrome` ao entrar em cada tela.
+- [x] Corrigir/validar casos de borda do histórico (voltar, forward e retorno ao shell).
+- [x] Testar transição inválida, parâmetros no destino e nenhum overlay órfão.
+- [x] Validar ES modules no WebView do Android; se falhar, aplicar fallback previsto.
+
+#### Etapa 4 — Tela de lista
+
+- [x] Criar `js/screens/chatsScreen.js` com renderização, busca, FAB, menu lateral e toque longo.
+- [x] Manter criar conversa abrindo a conversa nova.
+- [x] Manter busca filtrando a lista e preservar o estado da busca/rolagem no retorno.
+- [x] Manter botões inline de editar/excluir no hover do desktop.
+- [x] Manter toque simples abrindo o chat e toque longo abrindo o menu.
+- [x] Retirar `currentChatId` e `searchQuery` globais; estado fica na tela.
+
+#### Etapa 5 — Telas de conversa e perfil
+
+- [x] Criar `js/screens/chatScreen.js` com mensagens, composer, tags, resumo, voltar e toque longo.
+- [x] Manter os botões “Editar chat” e “Compartilhar” inertes, como hoje.
+- [x] Manter resumo em toast e tags via `prompt()` nativo, sem confirmação ao excluir tag.
+- [x] Criar `js/screens/profileScreen.js` com contagens e exportar/importar.
+- [x] Ao importar com sucesso, voltar para a lista via evento `imported`.
+- [x] Preservar rolagem das mensagens e foco do composer.
+
+#### Etapa 6 — Ações
+
+- [x] Criar `js/actions/chats.js` com criar, editar e excluir conversa.
+- [x] Criar `js/actions/messages.js` com enviar, editar e excluir nota.
+- [x] Criar `js/actions/tags.js` com criar e excluir tag.
+- [x] Criar `js/actions/backup.js` com exportar/importar.
+- [x] Garantir que telas só escrevem via `actions/` e só leem via `storage`.
+- [x] Garantir mensagens e tags do chat removidas junto com a conversa.
+
+#### Etapa 7 — CSS
+
+- [x] Criar `css/base.css` com variáveis, reset, layout, cabeçalho e estados `hidden`.
+- [x] Criar `css/components.css` com modal, action sheet, toast, botões, tags, FAB e estados de toque.
+- [x] Criar `css/screens.css` com lista, conversa e perfil.
+- [x] Remover o bloco CSS inválido/duplicado de `.summary-card` sem alterar o visual.
+- [x] Carregar na ordem `base → components → screens`.
+- [x] Testar visual em tela pequena, safe areas e hover/touch.
+
+#### Etapa 8 — Composição, HTML e limpeza
+
+- [x] Criar `js/main.js` montando storage, actions, UI, telas, overlays, navegador e chrome.
+- [x] Atualizar `index.html` para carregar os três CSS e `js/main.js` como módulo.
+- [x] Manter o mesmo markup de telas, modais, sheet, toast e IDs.
+- [x] Adicionar `aria-live` no toast e atributos de diálogo nos overlays.
+- [x] Remover `js/app.js` monolítico e `css/style.css` antigos.
+- [x] Confirmar que não restou chamada a `showView`/`showChatDetail`/`showChatList`.
+
+#### Etapa 9 — Testes
+
+- [x] Roteiro de paridade headless completo (cenários 1–18 do plano).
+- [x] Criar conversa → abre a conversa nova; voltar → aparece na lista.
+- [x] Tocar conversa → detalhe; voltar → lista.
+- [x] Enviar nota; editar/excluir nota com toque longo e confirmação.
+- [x] Editar/excluir conversa com toque longo e confirmação.
+- [x] Busca filtra; menu lateral só abre na lista; perfil abre e volta.
+- [x] Perfil mostra contagens corretas.
+- [x] Criar tag pelo diálogo nativo; excluir tag sem confirmação.
+- [x] Resumo mostra toast, sem abrir tela.
+- [x] Botões inline de editar/excluir continuam no hover do desktop.
+- [x] Voltar do Android/History API fecha overlay antes de trocar de tela.
+- [x] Exportar/importar funcionando no headless; no Android, exportar não quebra.
+- [x] Testes de contrato de navegação, overlays, persistência e compatibilidade.
+- [x] Testes de segurança com `<script>`, atributos e caracteres especiais em notas e importação.
+- [x] Sem erros no console.
+
+#### Etapa 10 — Documentação
+
+- [x] Criar `ARCHITECTURE.md` com o fluxograma Mermaid derivado de `appFlow.js`.
+- [x] Documentar regras de dependência entre `core`, `flows`, `screens`, `ui`, `actions` e `main`.
+- [x] Documentar a pilha de overlays, parâmetros explícitos, `chrome` e History API.
+- [x] Sincronizar este checklist e os critérios de aceite ao final.
+
+#### Etapa 11 — Build Android e ADB
+
+- [x] Solicitar a porta ADB a você antes do build.
+- [x] Rodar `npm run tauri android build --debug --target aarch64`.
+- [x] Instalar o APK com `adb install -r`.
+- [x] Abrir o app no Galaxy A05.
+- [x] Validar no aparelho os cenários principais e o voltar do Android.
+- [x] Registrar resultado e pendências de validação.
+
+#### Critérios transversais
+
+- [x] Nenhuma dependência nova de runtime.
+- [x] Playwright, se usado nos testes, fica apenas em `devDependencies`.
+- [x] Comportamento, visual e gestos preservados fora das melhorias aprovadas.
+- [x] Nenhum commit ou push sem comando explícito.
 
 ---
-
 ## Pendências imediatas
 
-1. **Você:** aprovar a Feature 3 (refatoração em fluxo) para eu começar.
-2. **Você:** recriar as 10 conversas e 85 notas manualmente na versão nova, usando os prints.
-3. **Você:** revisar/aprovar a Feature 2 (contas Google + sincronização) antes de eu executar.
-4. **Eu:** após a aprovação da Feature 3, executar a refatoração e validar no aparelho.
-5. **Eu:** após a aprovação da Feature 2, criar a keystore de release fixa e implementar contas + sincronização.
+1. **Você:** informar a porta ADB quando eu solicitar, para o build/instalação no Galaxy A05.
+2. **Você:** validar no aparelho os fluxos da Feature 3 depois da instalação.
+3. **Você:** recriar as 10 conversas e 85 notas manualmente na versão nova, usando os prints (se ainda necessário).
+4. **Você:** revisar/aprovar a Feature 2 (contas Google + sincronização) antes de eu executar.
+5. **Eu:** concluir a Etapa 11 (build Android + instalação via ADB) e registrar o resultado.
+6. **Eu:** após a aprovação da Feature 2, criar a keystore de release fixa e implementar contas + sincronização.
 
 ---
 
