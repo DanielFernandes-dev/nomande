@@ -26,7 +26,7 @@
 .sidebar-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.3);
   z-index: 100;
   display: flex;
 }
@@ -151,7 +151,7 @@
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.4);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -224,7 +224,7 @@
 .action-sheet-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.4);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -311,7 +311,7 @@
 .chat-list-item.pressing,
 .message-bubble.pressing {
   background: var(--surface-container-highest);
-  border-color: var(--primary);
+  border-color: var(--outline);
 }
 
 /* Toast */

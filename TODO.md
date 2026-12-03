@@ -112,6 +112,22 @@ A lógica existente será reutilizada (`updateChat`, `deleteChat`, `editMessage`
 - O app novo está **aberto e vazio** no aparelho, pronto para você recriar as conversas e notas manualmente.
 - Ao terminar de recriar, avise para seguirmos (revisão da Feature 2 / demais ajustes).
 
+### Ajuste — remover a faixa azul do toque (touch)
+
+**Status:** 🔧 instalado no aparelho — aguardando sua conferência
+**Objetivo:** remover o realce azul que o WebView do Android pinta ao tocar/segurar botões e itens (FAB “Nova conversa”, Perfil na sidebar, conversa e nota), mantendo um feedback neutro do app. O campo de busca já não apresenta o problema e serve de referência.
+
+- [x] Adicionar `-webkit-tap-highlight-color: transparent` global em `base.css`.
+- [x] Trocar a borda azul (`--primary`) do estado `.pressing` por uma cor neutra em `components.css`.
+- [x] Rodar `npm test`.
+- [x] Rebuildar o APK debug (`npm run tauri -- android build --debug --target aarch64`).
+- [x] Instalar via ADB e abrir o app no Galaxy A05.
+- [x] Verificar no aparelho via CDP: tap-highlight transparente no FAB, menu, Perfil e conversa; borda de `.pressing` cinza.
+- [x] Registrar o resultado.
+- [ ] Confirmar no aparelho (você) que a faixa azul sumiu.
+
+**Resultado:** `-webkit-tap-highlight-color` = `rgba(0, 0, 0, 0)` no FAB, menu e Perfil; borda de `.pressing` = `rgb(143, 144, 151)` (cinza); captura durante a pressão sem faixa azul. APK reinstalado e app aberto no Galaxy A05.
+
 ---
 
 ## Feature 2 — Contas com login Google + sincronização das conversas
