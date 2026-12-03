@@ -130,176 +130,384 @@ A lógica existente será reutilizada (`updateChat`, `deleteChat`, `editMessage`
 
 ---
 
-## Feature 2 — Contas com login Google + sincronização das conversas
+## Feature 2 — Sistema de contas, autenticação e sincronização
 
-**Status:** 📋 planejamento concluído, aguardando aprovação (não iniciado)
-**Prioridade:** 2 (depois de concluir a migração da Feature 1)
-**Dependências:** projeto no Google Cloud + backend escolhido + keystore de release fixa
+**Status:** 📋 plano refinado aplicado — aguardando sua aprovação para executar
+**Prioridade:** 2
+**Dependências:** projeto no Supabase + credenciais Google Cloud + keystore de release fixa + porta ADB para validar no aparelho
 
 ### Objetivo
 
-Permitir que o usuário entre com a **conta Google** e tenha as conversas, notas e tags salvas na conta, de forma que:
+Implementar um sistema de contas que identifique os usuários do Nômade, isole os dados de cada um e sincronize conversas, notas e tags entre dispositivos, preservando o uso offline depois do primeiro login.
 
-- reinstalar o app ou trocar de celular não perca nada;
-- o mesmo conteúdo apareça em mais de um aparelho;
-- as atualizações via ADB possam ser feitas sem medo de apagar os dados.
+O sistema deve permitir:
 
-O app continua funcionando **offline**; a conta é usada para sincronizar.
+- criar a conta automaticamente no primeiro login Google;
+- entrar, sair e recuperar a sessão;
+- manter os dados de cada usuário isolados;
+- sincronizar conversas, notas e tags entre aparelhos;
+- continuar funcionando sem internet com o cache da conta;
+- migrar os dados locais existentes somente com autorização;
+- impedir perda silenciosa de informações;
+- remover o cache local da conta no logout.
 
-### Decisões já definidas
+### Decisões aprovadas
 
-- **Login:** exclusivamente **Google** (OAuth 2.0 / OpenID Connect), sem senha própria.
-- **Modo:** offline-first — `localStorage` continua sendo o cache local e a fonte imediata da UI.
-- **Login fora do WebView:** a tela do Google abre no **navegador do sistema** (Custom Tab). Google bloqueia login em WebView embutido.
-- **Retorno ao app:** deep link `com.nomande.app://auth-callback`.
+| Decisão | Definição |
+| --- | --- |
+| Obrigatoriedade de conta | Obrigatória |
+| Provedor de autenticação | Google (OAuth 2.0 / OpenID Connect) |
+| Backend | Supabase |
+| Migração dos dados existentes | Solicitar autorização explícita |
+| Cache durante logout | Excluir do dispositivo |
+| Sincronização | Automática, com opção manual |
+| Funcionamento offline | Permitido após a autenticação inicial |
+| Outros provedores de autenticação | Fora do escopo inicial |
 
-### Backend recomendado: Supabase
+> Esta decisão de logout **substitui** o plano anterior, que mantinha os dados locais. Agora o logout apaga o cache da conta no aparelho.
 
-| Critério | Supabase (recomendado) | Firebase |
-| --- | --- | --- |
-| Login Google | Sim, nativo no Auth | Sim, nativo no Auth |
-| Banco | Postgres + SQL/RLS | Firestore (NoSQL) |
-| Offline | Cache local + sync próprio | Persistência offline pronta |
-| Esforço | Menor para o modelo atual (relacional) | Maior para migrar o modelo |
-| Custo inicial | Gratuito | Gratuito |
+### Modelo de funcionamento
 
-> Se você preferir Firebase, o plano muda apenas na camada de backend; o fluxo de login Google e a UX continuam os mesmos.
+O Nômade será **local-first com conta obrigatória**:
 
-### Fluxo de login (passo a passo)
+- o `localStorage` continua sendo o cache local e a fonte imediata da UI;
+- a conta identifica o espaço de dados e permite sincronizar;
+- sem internet, o app usa o cache da conta autenticada;
+- instalação nova sem sessão e sem cache exige internet para o primeiro acesso;
+- não existe modo visitante.
 
-1. Usuário toca em **“Entrar com Google”**.
-2. O app gera o `code_verifier` (PKCE) e chama `supabase.auth.signInWithOAuth({ provider: "google" })`.
-3. O app abre a URL no **navegador do sistema** (`tauri-plugin-opener`).
-4. Google → consentimento → callback do Supabase → redireciona para `com.nomande.app://auth-callback?code=...`.
-5. O Android devolve para o app via **deep link** (`tauri-plugin-deep-link`).
-6. O app troca o `code` por sessão (`exchangeCodeForSession`) e inicia a sincronização.
-7. A sessão fica salva; ao reabrir o app, o usuário continua logado.
+#### Primeiro acesso
 
-Detalhes importantes:
+1. O app verifica se existe sessão autenticada.
+2. Sem sessão, apresenta a tela de autenticação.
+3. O usuário faz login com Google.
+4. O Supabase valida a identidade e o app cria/recupera o perfil.
+5. O app verifica se existem dados locais anteriores às contas.
+6. Se existirem, apresenta a opção de migração.
+7. Só depois carrega o espaço de dados da conta.
 
-- Tratar **app aberto** (`onOpenUrl`) e **app fechado/cold start** (`getCurrent`).
-- Ignorar callback duplicado e mostrar estado de “conectando…”.
-- Se o usuário cancelar no navegador, voltar sem erro agressivo.
+#### Inicializações seguintes
 
-### Configuração única no Google Cloud
+- Sessão válida → abre o espaço da conta.
+- Sessão expirada → tenta renovar.
+- Sem internet, com autenticação anterior e cache → permite uso offline.
+- Sem sessão e sem cache → tela de autenticação.
+- Sessão revogada detectada online → pede novo login e preserva os dados locais até a resolução.
 
-1. Criar um projeto no Google Cloud Console.
-2. Configurar a **OAuth consent screen** (External), com nome “Nômade”, e-mail de suporte e escopos `openid`, `email`, `profile`.
-3. Criar um **OAuth Client ID** do tipo **Web application**.
-4. Autorizar o redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`.
-5. Copiar **Client ID** e **Client Secret** para o Supabase: Auth → Providers → Google → Enable.
-6. No Supabase: Auth → URL Configuration → adicionar `com.nomande.app://auth-callback` à lista de redirects.
-7. (Opcional, só se no futuro usarmos login nativo) criar OAuth Client Android com o package `com.nomande.app` e o SHA-1 da keystore de release.
+### Autenticação — Google OAuth + Supabase
+
+Fluxo:
+
+```text
+Nômade → tela de login → Supabase Auth → navegador do sistema → Google OAuth
+      → validação no Supabase → deep link do Nômade → troca do código PKCE por sessão
+      → identificação do usuário → carregamento dos dados
+```
+
+Regras:
+
+- login sempre no **navegador do sistema** (Google bloqueia WebView embutida);
+- Authorization Code com **PKCE**;
+- deep link oficial: **`com.nomande.app://auth/callback`**;
+- tratar callback com app aberto (cold start, segundo plano e já em execução);
+- no desktop Linux/Windows, tratar segunda instância via `single-instance`;
+- ignorar callback duplicado e mostrar estado “conectando…”;
+- cancelamento no navegador volta ao app sem erro agressivo;
+- tokens e `code_verifier` em armazenamento protegido, nunca como dado comum;
+- access token apenas em memória; refresh token persistido de forma protegida.
+
+### Backend Supabase
+
+Schema previsto:
+
+```sql
+profiles (
+  id uuid primary key references auth.users,
+  name text,
+  email text,
+  avatar_url text,
+  created_at timestamptz,
+  updated_at timestamptz
+)
+
+chats (
+  id text primary key,
+  user_id uuid not null,
+  name text not null,
+  created_at timestamptz,
+  updated_at timestamptz,
+  deleted_at timestamptz
+)
+
+messages (
+  id text primary key,
+  chat_id text not null,
+  user_id uuid not null,
+  content text not null,
+  is_own boolean default true,
+  created_at timestamptz,
+  updated_at timestamptz,
+  deleted_at timestamptz
+)
+
+tags (
+  id text primary key,
+  chat_id text not null,
+  user_id uuid not null,
+  name text not null,
+  created_at timestamptz,
+  updated_at timestamptz,
+  deleted_at timestamptz
+)
+```
+
+- IDs continuam no formato atual (`uid()`), sem remapeamento.
+- Índices em `user_id`, `chat_id` e `updated_at`.
+- **RLS em todas as tabelas**: `user_id = auth.uid()` para `select`, `insert`, `update` e `delete`.
+- `deleted_at` é o tombstone da exclusão.
+- `updated_at` do servidor é a referência de versão; trigger atualiza no write.
+- `profiles` é somente leitura/atualização do próprio usuário.
+
+### Sincronização offline-first
+
+- Chaves locais novas: `nomande.outbox.<uid>` e `nomande.lastSync.<uid>`.
+- Toda escrita grava primeiro no `localStorage` e enfileira uma operação (`upsert` ou `delete`).
+- Com internet e sessão válida:
+  1. envia a fila (outbox);
+  2. baixa registros com `updated_at > lastSync`;
+  3. faz merge por `id`, vencendo o `updated_at` mais recente;
+  4. aplica tombstones (remove local o que veio com `deleted_at`).
+- Gatilhos: login, abertura do app, evento `online`, após cada alteração (com debounce), intervalo em foreground e botão manual.
+- Conflito entre aparelhos: **last-write-wins por registro**, com log no console.
+- Status visível: `Sincronizado`, `Offline`, `Enviando…`, `Erro ao sincronizar`, com último sync.
+- O merge não pode gerar novas escritas na outbox (evitar loop).
+
+### Migração e primeiro login
+
+- Detectar dados anteriores (chave legada `nomande.data`).
+- Conta vazia + dados locais → oferecer **“Enviar este aparelho”**.
+- Dados locais **e** remotos diferentes → escolha explícita:
+  - **Usar nuvem**;
+  - **Enviar aparelho**;
+  - **Mesclar**.
+- Mostrar contagens antes de confirmar; nunca apagar sem autorização.
+- Registrar que a migração daquela conta já foi decidida.
+- Em aparelho novo, baixar os dados da conta.
+
+### Configuração única
+
+Google Cloud:
+
+1. Criar projeto e configurar OAuth consent screen (External), nome “Nômade”, escopos `openid`, `email`, `profile`.
+2. Criar OAuth Client ID do tipo **Web application**.
+3. Autorizar `https://<project-ref>.supabase.co/auth/v1/callback`.
+4. Copiar Client ID/Secret para Supabase → Auth → Providers → Google.
+5. Supabase → Auth → URL Configuration → adicionar `com.nomande.app://auth/callback`.
+
+Supabase:
+
+- criar o projeto e guardar **URL** e **anon key**;
+- nunca colocar `service_role` no app;
+- rodar o SQL do schema e das políticas RLS;
+- testar isolamento com duas contas.
 
 ### Mudanças no app
 
 | Área | Mudança |
 | --- | --- |
-| `src-tauri/Cargo.toml` | Adicionar `tauri-plugin-deep-link` e `tauri-plugin-opener`. |
-| `src-tauri/tauri.conf.json` | Configurar deep link (`com.nomande.app`), plugins e CSP (`connect-src` para o Supabase). |
-| `src-tauri/gen/android/.../AndroidManifest.xml` | Intent filter do scheme (gerado pelo plugin; validar no build). |
-| `src-tauri/dist/js/vendor/supabase.js` | SDK do Supabase vendorizado (funciona offline e evita CDN). |
-| `src-tauri/dist/js/auth.js` (novo) | Sessão, login/logout, usuário atual, tratamento do deep link. |
-| `src-tauri/dist/js/sync.js` (novo) | Fila de alterações (outbox), push/pull, merge e status. |
-| `src-tauri/dist/js/app.js` | Integrar login no Perfil, status de sync e gatilhos de sincronização. |
-| `src-tauri/dist/index.html` / `style.css` | Botão “Entrar com Google”, avatar/nome/e-mail, status e tela de escolha de mesclagem. |
+| `src-tauri/Cargo.toml` / `lib.rs` | `tauri-plugin-deep-link`, `tauri-plugin-opener`, `tauri-plugin-single-instance` (desktop) e armazenamento protegido de sessão. |
+| `src-tauri/tauri.conf.json` | Deep link `com.nomande.app`, `plugins.deep-link`, `plugins.opener` e CSP `connect-src` para o Supabase. |
+| `src-tauri/capabilities/` | Criar capabilities com permissões de deep link, opener e storage protegido. |
+| `src-tauri/gen/android/.../AndroidManifest.xml` | Validar o intent-filter do scheme gerado pelo plugin. |
+| `src-tauri/dist/js/vendor/supabase.js` | SDK do Supabase vendorizado (versão fixa, sem CDN). |
+| `src-tauri/dist/js/core/auth.js` (novo) | Cliente, sessão, login/logout, usuário atual, deep link e renovação. |
+| `src-tauri/dist/js/core/sync.js` (novo) | Outbox, push/pull, merge, tombstones e status. |
+| `src-tauri/dist/js/core/storage.js` | Namespace por usuário e suporte a `updated_at`/`deleted_at`. |
+| `src-tauri/dist/js/flows/appFlow.js` | Novo nó `auth` e transições de entrada/saída da conta. |
+| `src-tauri/dist/js/screens/authScreen.js` (novo) | Botão Google, estados de carregando/erro/offline e aviso de privacidade. |
+| `src-tauri/dist/js/screens/profileScreen.js` | Avatar, nome, e-mail, status/último sync, sincronizar agora e sair. |
+| `src-tauri/dist/js/main.js` | Bootstrap condicional (auth ou chats) e composição das novas dependências. |
+| `src-tauri/dist/index.html` / CSS | Marcação e estilos da tela de login, perfil e status de sync. |
+| `tests/parity.test.mjs` | Novos testes de gate, namespace, outbox, merge, tombstones, logout e migração. |
+| `README.md` / `ARCHITECTURE.md` / `TODO.md` | Documentar contas, sync, privacidade e o novo fluxo. |
 
-### Modelo de dados (Supabase)
+### Checklist de execução
 
-```sql
-profiles (id uuid pk references auth.users, name text, email text, avatar_url text, created_at, updated_at)
+#### F2.0 — Aprovação e pré-requisitos
 
-chats (
-  id text pk, user_id uuid not null, name text not null,
-  created_at timestamptz, updated_at timestamptz, deleted_at timestamptz
-)
+- [ ] Aprovar este plano refinado (conta obrigatória, Supabase, Google OAuth, cache por usuário, logout apaga cache).
+- [ ] Confirmar o deep link `com.nomande.app://auth/callback`.
+- [ ] Confirmar a estratégia de armazenamento protegido da sessão.
+- [ ] Criar o projeto no Supabase e informar URL + anon key.
+- [ ] Configurar o Google Cloud e informar Client ID/Secret ao Supabase.
+- [ ] Criar a keystore de release fixa, com backup fora do repositório.
+- [ ] Garantir que segredos e keystore fiquem fora do git.
 
-messages (
-  id text pk, chat_id text not null, user_id uuid not null,
-  content text not null, is_own boolean default true,
-  created_at timestamptz, updated_at timestamptz, deleted_at timestamptz
-)
+#### F2.1 — Backend
 
-tags (
-  id text pk, chat_id text not null, user_id uuid not null, name text not null,
-  created_at timestamptz, updated_at timestamptz, deleted_at timestamptz
-)
-```
+- [ ] Rodar o SQL de `profiles`, `chats`, `messages` e `tags`.
+- [ ] Criar índices de `user_id`, `chat_id` e `updated_at`.
+- [ ] Criar triggers de `updated_at` no servidor.
+- [ ] Habilitar RLS em todas as tabelas.
+- [ ] Criar políticas de `select/insert/update/delete` por `auth.uid()`.
+- [ ] Em `messages`/`tags`, validar que o `chat_id` pertence ao mesmo `auth.uid()` (evita escrita cruzada).
+- [ ] Validar que um usuário não enxerga nem altera dados de outro.
+- [ ] Configurar Google como provider no Supabase.
+- [ ] Adicionar `com.nomande.app://auth/callback` aos redirects permitidos.
 
-- IDs continuam no formato atual (`uid()`), evitando remapeamento.
-- Índices em `user_id`, `chat_id` e `updated_at`.
-- **Row Level Security** em todas as tabelas: `user_id = auth.uid()` para `select`, `insert`, `update` e `delete`.
-- `deleted_at` funciona como “tombstone” para a exclusão não “voltar” na sincronização.
+#### F2.2 — Tauri e Android
 
-### Sincronização offline-first
+- [ ] Adicionar os plugins Rust e as permissões de capabilities.
+- [ ] Configurar `plugins.deep-link` (mobile + desktop) e `plugins.opener`.
+- [ ] Configurar `single-instance` no desktop com suporte a deep link.
+- [ ] Adicionar o domínio do Supabase ao `connect-src` da CSP.
+- [ ] Validar o intent-filter gerado no `AndroidManifest.xml`.
+- [ ] Tratar deep link no cold start (`getCurrent`) e com o app aberto (`onOpenUrl`).
+- [ ] Ignorar callback duplicado e validar scheme/host/path antes de trocar o código.
+- [ ] Testar o callback no Android via `adb shell am start -a android.intent.action.VIEW`.
 
-- Chaves locais novas: `nomande.outbox` (fila) e `nomande.lastSync`.
-- Toda alteração grava primeiro no `localStorage` e enfileira uma operação (`upsert` ou `delete`).
-- Quando houver internet + usuário logado:
-  1. envia a fila (outbox) para o Supabase;
-  2. baixa registros com `updated_at > lastSync`;
-  3. aplica o merge por `id`, vencendo o `updated_at` mais recente.
-- Gatilhos: ao abrir o app, ao voltar a ficar online, após o login, após cada alteração e periodicamente.
-- Conflito entre dois aparelhos: **last-write-wins por registro**, com aviso no console.
-- Status visível: `Sincronizado`, `Offline`, `Enviando…`, `Erro ao sincronizar`.
+#### F2.3 — Autenticação
 
-### Migração e primeiro login
+- [ ] Vendorizar o `supabase-js` com versão documentada.
+- [ ] Criar `core/auth.js` com cliente, PKCE e storage adapter protegido.
+- [ ] Implementar `signInWithOAuth`, `exchangeCodeForSession`, `getSession`, renovação e `signOut`.
+- [ ] Manter access token em memória e refresh token protegido.
+- [ ] Tratar cancelamento, erro de rede e sessão revogada.
+- [ ] Permitir uso offline com sessão local válida e cache da conta.
 
-- Os dados atuais serão **recriados manualmente** por você na versão nova (a extração automática foi cancelada e apagada).
-- Depois disso, no primeiro login, o app envia os dados locais para a conta (com opção de “Enviar este aparelho”).
-- Em um aparelho novo, baixar os dados da conta.
-- Se existirem dados locais **e** remotos diferentes, mostrar escolha: **Usar nuvem**, **Enviar aparelho** ou **Mesclar**.
-- Sair da conta **não apaga** os dados locais; oferecer a opção de limpar separadamente.
+#### F2.4 — Login e gate obrigatório
 
-### Segurança, privacidade e assinatura
+- [ ] Criar a tela `auth` no `appFlow.js` (sem menu, busca ou FAB).
+- [ ] Implementar `authScreen.js` com botão “Entrar com Google” e estados.
+- [ ] Permitir que o bootstrap escolha a tela inicial (`auth` ou `chats`).
+- [ ] Bloquear qualquer acesso às telas de dados sem sessão.
+- [ ] Mostrar aviso de privacidade e consentimento no primeiro login.
+- [ ] Ao autenticar, carregar o espaço de dados e entrar em `chats`.
 
-- A `anon key` do Supabase é pública por design; a proteção real é o **RLS**. Testar com duas contas.
-- As notas passam a ficar na nuvem: incluir aviso de privacidade e consentimento no primeiro login.
-- Sessão/token no `localStorage` do WebView; logout limpa a sessão.
-- **Keystore de release fixa:** a build antiga usou uma chave perdida e por isso não pôde ser atualizada. Criar uma keystore de release, guardar backup e usá-la em todas as builds futuras.
-- Se um dia usarmos login nativo Google, o SHA-1 dessa keystore precisa ser cadastrado no Google Cloud.
+#### F2.5 — Espaço de dados por usuário
+
+- [ ] Criar namespace por `user_id`: `nomande.data.<uid>`, `nomande.outbox.<uid>`, `nomande.lastSync.<uid>` e metadados da conta.
+- [ ] Adaptar `createStorage` para receber o namespace sem mudar a API das telas.
+- [ ] Manter a chave legada `nomande.data` apenas como fonte de migração.
+- [ ] Detectar troca de conta e recarregar o storage correto.
+- [ ] No logout, apagar o cache local da conta e voltar para `auth`.
+- [ ] Testar duas contas no mesmo aparelho sem vazamento de dados.
+
+#### F2.6 — Modelo local e actions
+
+- [ ] Adicionar `updated_at` e `deleted_at` a conversas, notas e tags.
+- [ ] Atualizar `normalizeData` e a migração do formato antigo.
+- [ ] Atualizar as actions para gravar `updated_at` em toda escrita.
+- [ ] Transformar exclusão em tombstone no cache e na outbox.
+- [ ] Manter export/import compatível com backups antigos.
+
+#### F2.7 — Motor de sincronização
+
+- [ ] Implementar outbox com compactação por `(tabela, id)`.
+- [ ] Implementar push em lote com retry/backoff.
+- [ ] Implementar pull incremental por `updated_at > lastSync`.
+- [ ] Implementar merge last-write-wins por `id`.
+- [ ] Aplicar tombstones remotos no cache local.
+- [ ] Evitar que o merge realimente a outbox.
+- [ ] Ligar os gatilhos automáticos (login, start, `online`, escrita com debounce, intervalo e manual).
+- [ ] Expor status e último sync para a UI.
+- [ ] Implementar “Sincronizar agora” no Perfil.
+
+#### F2.8 — Migração dos dados
+
+- [ ] Detectar dados legados na primeira conta.
+- [ ] Implementar “Enviar este aparelho”, “Usar nuvem” e “Mesclar”.
+- [ ] Mostrar contagens e pedir confirmação antes de qualquer decisão.
+- [ ] Registrar a decisão de migração por conta.
+- [ ] Testar conta vazia, conta com dados e aparelho novo.
+
+#### F2.9 — Perfil e conta
+
+- [ ] Mostrar avatar, nome e e-mail da conta Google.
+- [ ] Mostrar status de sincronização e último sync.
+- [ ] Adicionar “Sincronizar agora”.
+- [ ] Adicionar “Sair” com confirmação, limpeza do cache e retorno ao login.
+- [ ] Se houver alterações pendentes na outbox, sincronizar ou avisar antes de sair.
+- [ ] Preservar Exportar/Importar.
+
+#### F2.10 — Segurança e privacidade
+
+- [ ] Confirmar RLS ativo em todas as tabelas.
+- [ ] Garantir que o app só usa a anon key.
+- [ ] Guardar refresh token em armazenamento protegido.
+- [ ] Validar o formato do deep link e impedir replay do mesmo código.
+- [ ] Restringir a CSP ao necessário.
+- [ ] Incluir aviso de que as notas passam a ficar na nuvem.
+- [ ] Testar isolamento com duas contas reais.
+
+#### F2.11 — Testes
+
+- [ ] Manter os 19 testes atuais passando.
+- [ ] Adicionar testes do gate de autenticação.
+- [ ] Adicionar testes de namespace por usuário.
+- [ ] Adicionar testes de outbox, compactação e retry.
+- [ ] Adicionar testes de merge LWW e tombstones.
+- [ ] Adicionar testes de logout e limpeza do cache.
+- [ ] Adicionar testes de migração e conflito local/remoto.
+- [ ] Adicionar testes de falha de rede e sessão revogada.
+- [ ] Documentar os testes manuais de RLS e deep link.
+
+#### F2.12 — Build e validação no aparelho
+
+- [ ] Solicitar a porta ADB antes do build.
+- [ ] Rodar `npm test`.
+- [ ] Buildar o APK debug (`npm run tauri -- android build --debug --target aarch64`).
+- [ ] Instalar via `adb install -r` e abrir no Galaxy A05.
+- [ ] Validar login Google real no aparelho.
+- [ ] Validar uso offline.
+- [ ] Validar sincronização entre dois aparelhos.
+- [ ] Validar logout, reinstalação e restauração.
+- [ ] Validar com você e registrar o resultado.
+
+#### F2.13 — Documentação e release
+
+- [ ] Atualizar `README.md` com contas, sincronização, privacidade e configuração.
+- [ ] Atualizar `ARCHITECTURE.md` com os novos módulos e nós do fluxo.
+- [ ] Atualizar `TODO.md` ao final.
+- [ ] Configurar a assinatura de release com a keystore fixa.
+- [ ] Confirmar que nenhum segredo foi commitado.
+- [ ] Só commitar/push com pedido explícito.
 
 ### Critérios de aceite
 
 - [ ] “Entrar com Google” abre o navegador do sistema e retorna ao app.
-- [ ] Após o login, o Perfil mostra nome, e-mail e avatar da conta Google.
-- [ ] Sessão permanece após fechar e reabrir o app.
-- [ ] Criar/editar/excluir conversa, nota e tag é refletido no Supabase.
-- [ ] Reinstalar o app (ou usar outro aparelho) + login restaura todas as conversas/notas/tags.
-- [ ] Alterações feitas offline entram na fila e sincronizam ao voltar a internet.
-- [ ] Sair da conta não apaga os dados locais.
-- [ ] Duas contas diferentes não enxergam os dados uma da outra (RLS).
-- [ ] As 10 conversas/85 notas migradas aparecem após o primeiro login.
-
-### Checklist de execução
-
-- [ ] Aprovar este plano (backend Supabase e fluxo Google).
-- [ ] Criar projeto no Supabase e guardar URL + anon key.
-- [ ] Configurar Google Cloud (consent screen + OAuth Web Client).
-- [ ] Configurar redirects no Supabase.
-- [ ] Adicionar plugins Tauri (deep link + opener) e configurar CSP/deep link.
-- [ ] Implementar tela/fluxo de login Google.
-- [ ] Implementar modelo, RLS e tela de perfil.
-- [ ] Implementar outbox/sync/merge offline-first.
-- [ ] Migrar os dados locais e testar primeiro login.
-- [ ] Testar reinstalação e segundo aparelho.
-- [ ] Build + instalar via ADB e validar com você.
+- [ ] O Perfil mostra nome, e-mail e avatar da conta Google.
+- [ ] A sessão permanece após fechar e reabrir o app.
+- [ ] Criar/editar/excluir conversa, nota e tag reflete no Supabase.
+- [ ] Reinstalar o app ou usar outro aparelho + login restaura tudo.
+- [ ] Alterações offline entram na fila e sincronizam ao voltar a internet.
+- [ ] Logout apaga o cache local da conta e retorna ao login.
+- [ ] Duas contas não enxergam os dados uma da outra (RLS).
+- [ ] Os dados legados migrados aparecem após a decisão de migração.
+- [ ] Os 19 testes atuais continuam passando e os novos cobrem os fluxos acima.
 
 ### Riscos e cuidados
 
-- **WebView bloqueado pelo Google** → usar sempre navegador do sistema.
+- **WebView bloqueada pelo Google** → usar sempre o navegador do sistema.
 - **Deep link no cold start** → testar app fechado, aberto e em segundo plano.
-- **Relógio dos aparelhos** → usar `updated_at` do servidor como referência quando possível.
-- **Supabase gratuito** pode pausar projeto por inatividade; avaliar plano pago se virar uso real.
-- **Perda de keystore** já aconteceu uma vez; sem backup, futuras atualizações quebram de novo.
-- **Dados na nuvem** exigem consentimento e política de privacidade.
+- **Sessão em armazenamento comum** → usar storage protegido; não guardar refresh token no `localStorage` puro.
+- **Relógio dos aparelhos** → usar `updated_at` do servidor como referência.
+- **Supabase gratuito** pode pausar por inatividade.
+- **Perda de keystore** já aconteceu uma vez; sem backup, atualizações futuras quebram.
+- **Dados na nuvem** exigem consentimento e aviso de privacidade.
+- **Loop de sincronização** → merge não pode gerar writes na outbox.
 
-### Ordem sugerida
+### Ordem de execução sugerida
 
-1. Concluir a migração dos dados atuais e validar a Feature 1 no aparelho.
-2. Corrigir o **Exportar/Importar** no Android (hoje o export não gera arquivo) como backup manual.
-3. Criar a **keystore de release fixa**.
-4. Implementar a Feature 2 (contas Google + sincronização).
+1. Aprovar este plano e fechar as decisões abertas.
+2. Criar Supabase + Google Cloud + keystore.
+3. Implementar plugins Tauri, deep link e armazenamento protegido.
+4. Implementar autenticação e gate obrigatório.
+5. Implementar storage por usuário e modelo com `updated_at`/`deleted_at`.
+6. Implementar outbox, pull e merge.
+7. Implementar migração e tela de Perfil.
+8. Testes headless + validação no Galaxy A05.
+9. Documentação e release.
 
 ---
 
@@ -580,12 +788,13 @@ export const appFlow = {
 ---
 ## Pendências imediatas
 
-1. **Você:** informar a porta ADB quando eu solicitar, para o build/instalação no Galaxy A05.
-2. **Você:** validar no aparelho os fluxos da Feature 3 depois da instalação.
-3. **Você:** recriar as 10 conversas e 85 notas manualmente na versão nova, usando os prints (se ainda necessário).
-4. **Você:** revisar/aprovar a Feature 2 (contas Google + sincronização) antes de eu executar.
-5. **Eu:** concluir a Etapa 11 (build Android + instalação via ADB) e registrar o resultado.
-6. **Eu:** após a aprovação da Feature 2, criar a keystore de release fixa e implementar contas + sincronização.
+1. **Você:** revisar/aprovar o plano refinado da Feature 2 antes de eu executar.
+2. **Você:** informar a porta ADB quando eu solicitar, para o build/instalação no Galaxy A05.
+3. **Você:** criar o projeto no Supabase e informar URL + anon key.
+4. **Você:** configurar o Google Cloud e informar Client ID/Secret ao Supabase.
+5. **Você:** criar a keystore de release fixa e guardar backup + senhas fora do repositório.
+6. **Você:** recriar as 10 conversas e 85 notas manualmente na versão nova (se ainda necessário) para validar a migração.
+7. **Eu:** após a aprovação, executar as fases F2.1 a F2.13 e registrar cada resultado neste checklist.
 
 ---
 
