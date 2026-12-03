@@ -441,7 +441,7 @@ export const appFlow = {
 
 #### Etapa 0 — Varredura e congelamento do comportamento atual
 
-- [x] Ler `PLANO-REFATORACAO.md`, `TODO.md`, `DESIGN.md` e `README.md`.
+- [x] Ler `TODO.md`, `ARCHITECTURE.md`, `DESIGN.md` e `README.md`.
 - [x] Inventariar o frontend atual: `index.html` (126 linhas), `js/app.js` (802 linhas) e `css/style.css` (906 linhas).
 - [x] Mapear todas as funções e variáveis globais do `app.js`.
 - [x] Mapear todos os IDs, classes e seletores usados pelo JS.
@@ -564,7 +564,7 @@ export const appFlow = {
 #### Etapa 11 — Build Android e ADB
 
 - [x] Solicitar a porta ADB a você antes do build.
-- [x] Rodar `npm run tauri android build --debug --target aarch64`.
+- [x] Rodar `npm run tauri -- android build --debug --target aarch64`.
 - [x] Instalar o APK com `adb install -r`.
 - [x] Abrir o app no Galaxy A05.
 - [x] Validar no aparelho os cenários principais e o voltar do Android.

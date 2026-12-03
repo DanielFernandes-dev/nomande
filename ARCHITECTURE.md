@@ -1,6 +1,6 @@
 # Arquitetura — Nômade
 
-**Última atualização:** 2026-12-02
+**Última atualização:** 2026-12-03
 **Escopo:** frontend (`src-tauri/dist/`)
 **Fonte oficial do fluxo:** `src-tauri/dist/js/flows/appFlow.js`
 
@@ -281,7 +281,7 @@ A suíte usa `playwright-core` com o Chrome do sistema, apenas como `devDependen
 O caminho oficial é `src-tauri/gen/android` (o diretório `android/` da raiz é um wrapper antigo e não é usado).
 
 ```bash
-npm run tauri android build --debug --target aarch64
+npm run tauri -- android build --debug --target aarch64
 adb install -r src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 adb shell monkey -p com.nomande.app -c android.intent.category.LAUNCHER 1
 ```
