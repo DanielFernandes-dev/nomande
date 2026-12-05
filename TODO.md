@@ -546,6 +546,418 @@ Supabase:
 8. Testes headless + validação no Galaxy A05.
 9. Documentação e release.
 
+### Refatoração planejada — F2.14 a F2.21
+
+**Status:** 📋 planejada — nenhum código alterado; executar depois de fechar as pendências externas da Feature 2 (sync entre dois aparelhos e decisão sobre o APK release)
+**Prioridade:** 2.1
+**Referências:** `docs/CONTAS_E_SINCRONIZACAO.md` (comportamento atual) e commit `308cd58`
+**Objetivo:** melhorar organização interna, segurança e confiabilidade da sincronização sem perder dados nem alterar as funcionalidades existentes.
+
+> **Regras desta frente:**
+> - Uma fase por vez, só avançando com testes verdes e resultado registrado.
+> - Refatoração estrutural e mudança de comportamento ficam em commits separados.
+> - Nenhuma alteração de chave, formato local ou schema sem migração compatível.
+> - Nenhum commit/push, migration em produção ou instalação no aparelho sem pedido explícito.
+> - A suíte atual (24/24) é o piso mínimo; cada fase relevante adiciona regressão própria.
+
+#### Decisões de produto preservadas
+
+| Recurso | Decisão |
+| --- | --- |
+| Conta | Obrigatória |
+| Provedor de autenticação | Google |
+| Dados locais | Primeira camada de operação |
+| Sincronização | Automática |
+| Sincronização manual | Disponível como complemento |
+| Migração dos dados antigos | Exige autorização do usuário |
+| Logout | Limpa o cache ativo da conta |
+| Alterações pendentes | Nunca descartadas silenciosamente |
+| Conflitos | Preservar versões quando não for possível conciliar com segurança |
+
+A política de logout precisa conciliar “apagar o cache ativo” com “não perder alterações ainda não sincronizadas”. A solução prevista é uma área de recuperação de pendências, isolada por usuário e protegida pelo armazenamento seguro disponível.
+
+#### Problemas priorizados (hipóteses a confirmar na F2.14)
+
+| Problema | Risco | Prioridade |
+| --- | --- | --- |
+| Requisição de sync termina depois do logout | Escrita no namespace errado | Crítica |
+| Upsert pode ressuscitar registro excluído | Inconsistência entre aparelhos | Crítica |
+| Relógio local influencia comparação LWW | Sobrescrita indevida de dados | Crítica |
+| Logout pode limpar alterações pendentes | Perda de dados | Crítica |
+| Flush concorrente pode deixar operações aguardando | Atraso na sincronização | Alta |
+| Cursor depende apenas de timestamp | Risco de paginação inconsistente | Alta |
+| Sessão normalizada e sessão do SDK duplicadas | Estados divergentes | Alta |
+| Armazenamento local sem criptografia própria | Exposição em caso de acesso ao dispositivo | Média/Alta |
+| Módulos com responsabilidades acumuladas | Dificuldade de manutenção | Média |
+
+#### F2.14 — Fase 0: auditoria e linha de base
+
+**Objetivo:** estabelecer uma referência confiável antes de modificar qualquer componente.
+
+Arquivos prioritários:
+
+```text
+src-tauri/dist/js/main.js
+src-tauri/dist/js/core/auth.js
+src-tauri/dist/js/core/secureStore.js
+src-tauri/dist/js/core/storage.js
+src-tauri/dist/js/core/sync.js
+src-tauri/dist/js/actions/
+src-tauri/dist/js/screens/
+src-tauri/dist/js/flows/
+tests/parity.test.mjs
+supabase/migrations/
+```
+
+- [ ] Conferir estrutura de diretórios, commit atual, histórico recente e arquivos ignorados pelo Git.
+- [ ] Ler os módulos de autenticação, sessão, storage, sync, actions, screens, flows e `main.js`.
+- [ ] Conferir dependências, scripts de build/teste e migrations SQL existentes.
+- [ ] Confirmar URL/anon key, Google Provider, callback OAuth, redirect permitido, tabelas, triggers, índices e policies (sem imprimir segredos).
+- [ ] Verificar se o schema remoto é compatível com o código atual.
+- [ ] Rodar `npm install`, `npm test` e `git diff --check`; registrar a linha de base.
+- [ ] Registrar falhas/erros pré-existentes para não atribuí-las à refatoração.
+- [ ] Confirmar que a suíte não fala com o Supabase real (config com credenciais zeradas).
+- [ ] Registrar o relatório da fase com commit, data, testes e pendências.
+
+**Critério de conclusão:** existe um relatório reproduzível da situação atual, incluindo o que já falhava antes.
+
+#### F2.15 — Fase 1: integridade dos dados e sincronização
+
+**Objetivo:** corrigir primeiro o que pode comprometer os dados do usuário. Esta fase tem prioridade sobre a modularização.
+
+**1.1 Concorrência entre sincronização e logout** (`core/sync.js`, `main.js`)
+
+- [ ] Introduzir um identificador de sessão/geração por ciclo de vida (login/logout) no motor de sync.
+- [ ] Associar cada flush/pull ao `user_id` e ao namespace de origem.
+- [ ] Validar uid/namespace antes de cada persistência (cache, cursor e outbox), não só no início do flush.
+- [ ] Descartar resultados de gerações antigas sem tocar no estado atual.
+- [ ] Invalidar/abortar requisições em voo quando o transporte permitir.
+- [ ] Fazer o logout aguardar ou invalidar o ciclo antes de limpar o namespace.
+- [ ] Garantir que um flush solicitado durante outro em andamento não seja perdido (fila ou flag de “rodar de novo”).
+- [ ] Teste de regressão: pull da conta A terminando após logout não escreve em B nem em `nomande.data`.
+
+**Critério:** um pull iniciado na conta A nunca modifica o armazenamento da conta B ou o namespace pré-conta.
+
+**1.2 Reestruturar a outbox** (`core/storage.js`, `core/sync.js`)
+
+Modelo conceitual (proposta; exige migração compatível com a outbox atual):
+
+```js
+{
+  userId: "uuid",
+  operations: [
+    {
+      id: "operation-id",
+      table: "chats",
+      recordId: "record-id",
+      type: "update",          // create | update | delete | restore
+      payload: {},
+      baseRevision: 3,
+      createdAt: "ISO-8601"
+    }
+  ]
+}
+```
+
+- [ ] Definir formato versionado e migração da outbox existente.
+- [ ] Identificar cada operação individualmente e associá-la à conta correta.
+- [ ] Distinguir criação, atualização, exclusão e restauração.
+- [ ] Preservar o payload necessário para recuperação.
+- [ ] Remover a operação só após confirmação da aplicação remota.
+- [ ] Impedir que uma confirmação antiga substitua uma operação pendente mais recente.
+- [ ] Manter compactação segura, sem perder a última intenção do usuário.
+- [ ] Testes de compactação, ordem, reenvio e falha parcial.
+
+**1.3 Corrigir tombstones**
+
+Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro excluído em outro aparelho.
+
+- [ ] Separar atualização de restauração; o upsert não deve restaurar por padrão.
+- [ ] Definir uma política explícita de restauração.
+- [ ] Comparar `baseRevision` com a versão vigente no servidor.
+- [ ] Preservar tombstones e impedir remoção prematura.
+- [ ] Avaliar `revision` ou função transacional no Postgres que confira a versão esperada.
+- [ ] Em conflito, retornar o conflito em vez de sobrescrever silenciosamente.
+- [ ] Teste: exclusão feita em A não é ressuscitada por um B que estava offline.
+
+**1.4 Melhorar a resolução de conflitos**
+
+- [ ] Definir o contrato de versão: `revision` monotônica, `updated_at` do servidor, `deleted_at` e `baseRevision`.
+- [ ] Definir a resposta de conflito com as versões envolvidas.
+- [ ] Preservar as duas versões quando não for possível conciliar automaticamente.
+- [ ] Fazer a resolução posterior gerar uma nova operação explícita.
+- [ ] Documentar o contrato antes de alterar tabela, migration ou motor de sync.
+- [ ] Validar primeiro em ambiente de desenvolvimento.
+
+**1.5 Pull, cursores e paginação**
+
+- [ ] Avaliar cursor composto por `(updated_at, id)` e ordenação estável.
+- [ ] Não avançar o cursor antes de persistir os dados correspondentes.
+- [ ] Tratar ciclos que excedam o limite de páginas (não fingir que terminaram).
+- [ ] Registrar métricas de linhas recebidas, processadas e ignoradas.
+- [ ] Garantir que tombstones também sejam processados.
+- [ ] Testes de empate de timestamp, falha parcial e troca de sessão.
+
+**Critério da fase:** nenhuma linha pode desaparecer da sincronização por empate de timestamp, falha parcial ou troca de sessão; exclusões não são desfeitas por cópias antigas.
+
+#### F2.16 — Fase 2: autenticação, sessão e logout
+
+**2.1 Simplificar a gestão de sessão** (`core/auth.js`, `core/secureStore.js`, `main.js`)
+
+Hoje existem duas representações: `nomande.auth` (SDK) e `nomande.session` (retrato normalizado usado pelo gate).
+
+- [ ] Definir claramente a fonte de verdade da sessão (ou derivar o retrato do SDK de forma consistente).
+- [ ] Evitar que o gate dependa de uma cópia potencialmente desatualizada.
+- [ ] Centralizar normalização e validação do usuário.
+- [ ] Unificar expiração, refresh e revogação em um único fluxo.
+- [ ] Garantir que o callback PKCE ocorra no mesmo armazenamento que iniciou a autenticação.
+
+**2.2 Melhorar a recuperação de sessão**
+
+- [ ] Validar o keyring no Android e no desktop.
+- [ ] Não cair silenciosamente para memória: informar na UI/log quando a sessão não for persistente.
+- [ ] Tratar divergência entre sessão do SDK e sessão normalizada.
+- [ ] Testar reinício, expiração e revogação.
+
+**2.3 Logout seguro**
+
+Fluxo proposto:
+
+1. Bloquear novas operações da sessão.
+2. Encerrar o agendamento de sincronização.
+3. Aguardar operações em andamento ou invalidar seus resultados.
+4. Tentar sincronizar a outbox.
+5. Se houver pendências, oferecer uma decisão explícita.
+6. Se o usuário sair sem concluir, preservar dados e operações em uma área de recuperação isolada por conta.
+7. Limpar o cache ativo da conta.
+8. Encerrar a sessão e voltar ao login.
+
+- [ ] Implementar o fluxo acima na ordem, sem apagar o cache antes das etapas de proteção.
+- [ ] Tornar a área de recuperação inacessível a outra conta e protegida pelo armazenamento seguro.
+- [ ] Excluir o pacote de recuperação só após sincronização confirmada ou decisão explícita.
+- [ ] Teste: logout com outbox pendente não perde operações nem permite cruzar contas.
+
+**Critério:** logout nunca provoca perda silenciosa e nunca aplica operações de uma conta em outra.
+
+#### F2.17 — Fase 3: modularização
+
+**Objetivo:** reduzir acoplamento sem alterar o comportamento observável.
+
+Estrutura destino (implementação gradual; não criar todos os arquivos de uma vez):
+
+```text
+src-tauri/dist/js/
+├── config.js
+├── core/
+│   ├── auth/
+│   │   ├── authClient.js
+│   │   ├── sessionManager.js
+│   │   └── deepLinkHandler.js
+│   ├── storage/
+│   │   ├── storageAdapter.js
+│   │   ├── namespaceManager.js
+│   │   ├── outboxRepository.js
+│   │   ├── migrationManager.js
+│   │   └── backupManager.js
+│   ├── sync/
+│   │   ├── syncEngine.js
+│   │   ├── remoteAdapter.js
+│   │   ├── pushService.js
+│   │   ├── pullService.js
+│   │   ├── mergeResolver.js
+│   │   ├── conflictManager.js
+│   │   └── retryManager.js
+│   └── errors/
+│       ├── authErrors.js
+│       ├── storageErrors.js
+│       └── syncErrors.js
+├── actions/
+├── screens/
+├── flows/
+├── main.js
+└── vendor/
+```
+
+| Módulo | Responsabilidade |
+| --- | --- |
+| `authClient` | Comunicação com Supabase Auth |
+| `sessionManager` | Restaurar e acompanhar sessão |
+| `deepLinkHandler` | Tratar callbacks OAuth |
+| `storageAdapter` | Abstrair persistência local |
+| `namespaceManager` | Isolar dados por usuário |
+| `outboxRepository` | Gerenciar operações pendentes |
+| `migrationManager` | Migrações de dados locais |
+| `syncEngine` | Coordenar sincronização |
+| `pushService` | Enviar alterações |
+| `pullService` | Buscar alterações |
+| `mergeResolver` | Aplicar regras de conciliação |
+| `conflictManager` | Preservar e resolver conflitos |
+| `retryManager` | Gerenciar tentativas e backoff |
+
+- [ ] Congelar os contratos públicos `createAuth()`, `createStorage()`, `createSync()` e `createSupabaseRemote()`.
+- [ ] Extrair `auth/` preservando o comportamento do login, refresh e deep link.
+- [ ] Extrair `storage/` preservando chaves, formato e compatibilidade.
+- [ ] Extrair `sync/` preservando push, pull, merge, retry e status.
+- [ ] Criar `errors/` somente se houver erros distintos a classificar.
+- [ ] Mover uma responsabilidade por vez, mantendo `npm test` verde.
+- [ ] Não criar abstração nova sem problema identificado.
+- [ ] Ao final, mapear código morto/exports não usados e remover apenas com cobertura e validação.
+- [ ] Confirmar que telas e actions continuam usando os mesmos contratos.
+
+**Critério:** reorganizar arquivos, isoladamente, não altera o comportamento observável do app.
+
+#### F2.18 — Fase 4: armazenamento local e migrações
+
+- [ ] Adotar versão explícita do formato dos dados locais.
+- [ ] Validar dados antes de substituir o estado atual.
+- [ ] Separar persistência, serialização e regras de negócio.
+- [ ] Garantir gravações consistentes de cache, outbox e cursores.
+- [ ] Avaliar criptografia em repouso, com custo/benefício e impacto no keyring definidos antes de implementar.
+- [ ] Preservar compatibilidade com formatos antigos (`nomande.data`, `nomande.chats`, `nomande.messages.*`, `nomande.tags.*`).
+- [ ] Manter exportação e importação de backups.
+- [ ] Migração de dados antigos: detectar, mostrar contagens, aguardar escolha, executar, confirmar persistência e só então marcar como concluída.
+- [ ] Nunca apagar a origem antes de confirmar a integridade do destino.
+- [ ] Prever recuperação em caso de falha durante a migração.
+
+**Critério:** dados antigos continuam abrindo, e nenhuma migração apaga a origem antes de validar o destino.
+
+#### F2.19 — Fase 5: Supabase e segurança
+
+**5.1 Banco de dados**
+
+- [ ] Preservar as tabelas `profiles`, `chats`, `messages` e `tags`.
+- [ ] Avaliar `revision`, mecanismos de conflito, registro de operações, índices incrementais e retenção de tombstones.
+- [ ] Definir o contrato de escrita/atualização antes de alterar o schema.
+
+**5.2 Migrations**
+
+Sequência prevista (nomes ilustrativos; criar apenas o que for necessário):
+
+```text
+supabase/migrations/
+├── 0001_accounts_and_sync.sql   (existente)
+├── 0002_sync_revision.sql       (prevista)
+├── 0003_conflict_handling.sql   (prevista)
+└── 0004_sync_indexes.sql        (prevista)
+```
+
+- [ ] Cada migration deve ser incremental, revisada, sem apagar dados e testada em desenvolvimento.
+- [ ] Cada migration deve ter instruções de validação e recuperação.
+- [ ] Nenhuma migration roda em produção sem revisão e backup.
+
+**5.3 Segurança**
+
+- [ ] Manter RLS em todas as tabelas com dados de usuário.
+- [ ] Garantir `user_id = auth.uid()` em select/insert/update/delete.
+- [ ] Garantir que notas/tags só possam ser anexadas a conversa do mesmo usuário.
+- [ ] Não usar `service_role` no cliente.
+- [ ] Não versionar secrets, keystore ou `config.js`.
+- [ ] Testar isolamento real com duas contas distintas.
+- [ ] Revisar permissões de Storage se o app passar a guardar arquivos.
+
+#### F2.20 — Fase 6: testes e validação
+
+**6.1 Testes unitários**
+
+- [ ] Normalização dos dados.
+- [ ] Isolamento de namespaces.
+- [ ] Validade das operações da outbox.
+- [ ] Transições de estado de autenticação.
+- [ ] Comparação de versões.
+- [ ] Tratamento de tombstones.
+- [ ] Resolução de conflitos.
+- [ ] Cursor composto.
+- [ ] Recuperação de falhas.
+
+**6.2 Testes de integração**
+
+- [ ] Login real com Google e callback PKCE.
+- [ ] Restauração de sessão.
+- [ ] CRUD autenticado.
+- [ ] RLS com duas contas.
+- [ ] Migrations SQL.
+- [ ] Sincronização entre dispositivos.
+- [ ] Recuperação depois de falha de rede.
+- [ ] Logout com operações pendentes.
+
+**6.3 Cenários críticos**
+
+| Cenário | Resultado esperado |
+| --- | --- |
+| Logout durante sincronização | Nenhuma gravação em namespace incorreto |
+| Duas contas no mesmo aparelho | Dados isolados |
+| Edição offline | Operação preservada até sincronizar |
+| Exclusão em outro aparelho | Registro não é ressuscitado automaticamente |
+| Duas edições simultâneas | Conflito identificado e preservado |
+| Falha durante push | Outbox não é apagada |
+| Falha durante pull | Cursor não avança indevidamente |
+| Reinstalação | Dados podem ser recuperados após login |
+| Sessão revogada | Volta à autenticação sem apagar dados remotos |
+
+**6.4 Plataformas**
+
+- [ ] Android: login, deep link, keyring/keystore, offline, fechamento forçado, build debug e release.
+- [ ] Desktop: login, callback, armazenamento de sessão, navegação, sync e logout.
+
+**Critério:** todos os cenários críticos e a suíte existente passam; falhas de plataforma são registradas com passos de reprodução.
+
+#### F2.21 — Fase 7: documentação e release
+
+- [ ] Atualizar `docs/CONTAS_E_SINCRONIZACAO.md` nas seções afetadas (outbox, sessão, logout, conflitos, schema, erros).
+- [ ] Atualizar `ARCHITECTURE.md` e `README.md` somente depois da implementação aprovada.
+- [ ] Atualizar este checklist e os critérios finais.
+- [ ] Rodar o checklist de publicação: `npm test`, `git diff --check`, revisão de segredos.
+- [ ] Pedir a porta ADB atual antes do build/instalação.
+- [ ] Buildar, instalar e validar no Galaxy A05.
+- [ ] Registrar resultado e pendências.
+
+#### Política de commits desta frente
+
+Uma entrega por commit, sem misturar refatoração estrutural com mudança de comportamento. Exemplos:
+
+```text
+test: add sync lifecycle regression tests
+fix: prevent stale sync writes after logout
+fix: preserve pending operations during logout
+fix: prevent stale upserts from reviving tombstones
+refactor: extract sync push and pull services
+refactor: centralize session management
+feat: add revision-based conflict handling
+test: validate multi-device synchronization
+```
+
+#### Critérios finais da refatoração
+
+- [ ] Login obrigatório continua funcionando.
+- [ ] OAuth PKCE funciona no Android e no desktop.
+- [ ] Dados locais são isolados por usuário.
+- [ ] Migração antiga exige autorização.
+- [ ] Nenhuma operação pendente é descartada silenciosamente.
+- [ ] Logout limpa o cache ativo sem perder alterações recuperáveis.
+- [ ] Sincronização não escreve em namespaces incorretos.
+- [ ] Exclusões são preservadas entre dispositivos.
+- [ ] Conflitos são identificados e tratados.
+- [ ] Cursor e paginação não perdem registros.
+- [ ] RLS protege os dados.
+- [ ] Os módulos possuem responsabilidades bem definidas.
+- [ ] Backup e restauração continuam funcionando.
+- [ ] Testes automatizados passam.
+- [ ] Android e desktop foram validados.
+- [ ] Documentação técnica reflete a implementação real.
+
+#### Riscos e cuidados
+
+- **Escopo:** não transformar a refatoração em reescrita; cada abstração precisa resolver um problema identificado.
+- **Dados:** não renomear chaves nem mudar o formato de `nomande.data` sem migração compatível.
+- **Concorrência:** o logout não pode competir com pull/push em andamento.
+- **Tombstones:** não reintroduzir `deleted_at: null` automático no upsert.
+- **Relógio:** não usar apenas o timestamp local como versão.
+- **Segurança:** preservar escaping/XSS, RLS e a regra de nunca usar `service_role` no cliente.
+- **Segredos:** nunca commitar `config.js`, keystore, `keystore.properties`, `google-oauth.json`, tokens ou `supabase/.temp`.
+- **Validação real:** sync entre dois aparelhos e instalação do APK release continuam pendentes e não podem ser considerados concluídos só por teste headless.
+- **ADB:** a porta muda quando o Wi-Fi é reciclado; pedir a porta atual antes de instalar.
+- **Commit/push:** só com pedido explícito.
+
 ---
 
 ## Feature 3 — Refatoração em fluxo de navegação (telas + mapa declarativo)
