@@ -20,8 +20,8 @@ function validateFlow(flow) {
   });
 }
 
-function stateFor(kind, node, params) {
-  return { __nomande: true, kind, node, params: params || {} };
+function stateFor(kind, node, params, epoch) {
+  return { __nomande: true, epoch, kind, node, params: params || {} };
 }
 
 export function createNavigator({ flow, screens, overlays, chrome, applyChrome }) {
@@ -32,6 +32,7 @@ export function createNavigator({ flow, screens, overlays, chrome, applyChrome }
   let currentOverlay = null;
   let pending = null;
   let starting = true;
+  let epoch = 0;
   const screenHistory = [];
 
   const getNode = name => flow.nodes[name];
@@ -94,7 +95,7 @@ export function createNavigator({ flow, screens, overlays, chrome, applyChrome }
     callScreenEnter(name, currentParams, { reenter });
 
     if (push && !starting) {
-      history.pushState(stateFor("screen", name, currentParams), "");
+      history.pushState(stateFor("screen", name, currentParams, epoch), "");
     }
   }
 
@@ -118,7 +119,7 @@ export function createNavigator({ flow, screens, overlays, chrome, applyChrome }
     callOverlayEnter(name, params || {});
 
     if (push) {
-      history.replaceState(stateFor("overlay", name, params || {}), "");
+      history.replaceState(stateFor("overlay", name, params || {}, epoch), "");
     }
   }
 
@@ -133,10 +134,31 @@ export function createNavigator({ flow, screens, overlays, chrome, applyChrome }
 
     currentOverlay = name;
     callOverlayEnter(name, params || {});
-    history.pushState(stateFor("overlay", name, params || {}), "");
+    history.pushState(stateFor("overlay", name, params || {}, epoch), "");
   }
 
-  function dispatch(event, params = {}) {
+  function resetToScreen(name, params) {
+    const node = getNode(name);
+    if (!node || node.type !== "screen") {
+      throw new Error(`Destino "${name}" não é uma tela.`);
+    }
+
+    if (currentOverlay) closeOverlayNow();
+    if (currentScreen && currentScreen !== name) callScreenExit(currentScreen);
+
+    pending = null;
+    epoch += 1;
+    screenHistory.length = 0;
+    screenHistory.push({ node: name, params: params || {} });
+    currentScreen = name;
+    currentParams = params || {};
+    applyScreenChrome(name);
+    callScreenEnter(name, currentParams, { reenter: true, reset: true });
+    history.replaceState(stateFor("screen", name, currentParams, epoch), "");
+    starting = false;
+  }
+
+  function dispatch(event, params = {}, { resetHistory = false } = {}) {
     const sourceName = currentOverlay || currentScreen;
     const source = getNode(sourceName);
     const targetName = source && source.on ? source.on[event] : null;
@@ -146,6 +168,14 @@ export function createNavigator({ flow, screens, overlays, chrome, applyChrome }
     }
 
     const target = getNode(targetName);
+
+    if (resetHistory) {
+      if (target.type !== "screen") {
+        throw new Error(`Reset de histórico só pode ir para uma tela, não para "${targetName}".`);
+      }
+      resetToScreen(targetName, params);
+      return;
+    }
 
     if (target.type === "overlay") {
       if (currentOverlay) {
@@ -232,6 +262,14 @@ export function createNavigator({ flow, screens, overlays, chrome, applyChrome }
     const state = event.state;
     if (!state || !state.__nomande) return;
 
+    if (state.epoch !== epoch) {
+      // Um limite de sessão (login/logout) invalidou a pilha anterior. O
+      // navegador pode ter recuado para uma entrada antiga; mantém a tela
+      // atual e reescreve o estado para não vazar telas protegidas.
+      history.replaceState(stateFor("screen", currentScreen, currentParams, epoch), "");
+      return;
+    }
+
     if (state.kind === "overlay") {
       if (currentOverlay) closeOverlayNow();
       if (state.node !== currentOverlay) {
@@ -250,14 +288,18 @@ export function createNavigator({ flow, screens, overlays, chrome, applyChrome }
   window.addEventListener("popstate", handlePopState);
 
   return {
-    start(params = {}) {
-      const initial = flow.initial;
+    start({ initial = flow.initial, params = {} } = {}) {
+      if (!flow.nodes[initial] || flow.nodes[initial].type !== "screen") {
+        throw new Error(`Tela inicial "${initial}" não existe no fluxo.`);
+      }
+
+      epoch += 1;
       screenHistory.push({ node: initial, params });
       currentScreen = initial;
       currentParams = params;
       applyScreenChrome(initial);
       callScreenEnter(initial, params, { initial: true });
-      history.replaceState(stateFor("screen", initial, params), "");
+      history.replaceState(stateFor("screen", initial, params, epoch), "");
       starting = false;
     },
 

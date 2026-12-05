@@ -2,6 +2,21 @@
 export const appFlow = {
   initial: "chats",
   nodes: {
+    auth: {
+      type: "screen",
+      chrome: { hidden: true },
+      on: {
+        signedIn: "chats",
+        needsMigration: "migration",
+      },
+    },
+    migration: {
+      type: "screen",
+      chrome: { hidden: true },
+      on: {
+        done: "chats",
+      },
+    },
     chats: {
       type: "screen",
       chrome: { menu: true, back: false, search: true, fab: true },
@@ -29,7 +44,7 @@ export const appFlow = {
     profile: {
       type: "screen",
       chrome: { menu: false, back: true, search: false, fab: false },
-      on: { back: "chats", imported: "chats" },
+      on: { back: "chats", imported: "chats", loggedOut: "auth" },
       actions: { backup: "file" },
     },
 

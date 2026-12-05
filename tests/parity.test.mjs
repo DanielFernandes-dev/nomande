@@ -6,6 +6,8 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 
 const ROOT = path.resolve("src-tauri/dist");
+const TEST_UID = "test-user";
+const DATA_KEY = `nomande.data.${TEST_UID}`;
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -26,6 +28,19 @@ function startServer() {
         response.end();
         return;
       }
+
+      // Os testes nunca devem falar com o Supabase real: serve o config.js
+      // com as credenciais zeradas, mantendo o comportamento offline.
+      if (pathname === "/js/config.js") {
+        const source = fs
+          .readFileSync(path.join(ROOT, "js/config.js"), "utf8")
+          .replace(/supabaseUrl:\s*"[^"]*"/, 'supabaseUrl: ""')
+          .replace(/supabaseAnonKey:\s*\n?\s*"[^"]*"/, 'supabaseAnonKey: ""');
+        response.writeHead(200, { "content-type": MIME[".js"] });
+        response.end(source);
+        return;
+      }
+
       const file = path.join(ROOT, pathname);
 
       if (!file.startsWith(ROOT) || !fs.existsSync(file)) {
@@ -46,13 +61,38 @@ function startServer() {
   });
 }
 
-async function openPage({ blank = false, seed = null, touch = false } = {}) {
+async function openPage({
+  blank = false,
+  seed = null,
+  touch = false,
+  session = true,
+  migrationDone = true,
+} = {}) {
   const context = await browser.newContext({
     viewport: { width: 420, height: 820 },
     hasTouch: touch,
     isMobile: touch,
   });
   if (seed) await context.addInitScript(seed);
+  if (session) {
+    await context.addInitScript(({ uid, migrationDone }) => {
+      localStorage.setItem(
+        "nomande.session",
+        JSON.stringify({
+          user: {
+            id: uid,
+            email: "teste@nomande.app",
+            name: "Conta de teste",
+            avatar_url: "",
+          },
+          access_token: "test-token",
+          refresh_token: "test-refresh",
+          expires_at: 4102444800,
+        })
+      );
+      if (migrationDone) localStorage.setItem(`nomande.migration.${uid}`, "done");
+    }, { uid: TEST_UID, migrationDone });
+  }
   const page = await context.newPage();
   const errors = [];
 
@@ -71,7 +111,7 @@ async function openPage({ blank = false, seed = null, touch = false } = {}) {
 
   await page.goto(blank ? baseUrl : baseUrl, { waitUntil: "load" });
   if (!blank) {
-    await page.waitForSelector("#app-content .empty-state, #app-content .chat-list-item", { timeout: 10000 });
+    await page.waitForSelector("#app-content > *", { timeout: 10000 });
   } else {
     await page.waitForTimeout(120);
   }
@@ -147,21 +187,35 @@ test("paridade e contratos da refatoração", async t => {
       ]));
     };
 
-    const { context, page, errors } = await openPage({ seed });
+    const { context, page, errors } = await openPage({ seed, migrationDone: false });
+    await page.waitForSelector("#migration-device");
+    assert.match(await page.locator("#app-content").innerText(), /Este aparelho/);
+
+    await page.click("#migration-device");
+    await page.waitForSelector(".chat-list-item");
     assert.equal(await page.locator(".chat-name").innerText(), "Legada");
 
-    const stored = await page.evaluate(() => {
-      const data = JSON.parse(localStorage.getItem("nomande.data"));
+    const stored = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
       return {
         data,
-        legacyKeys: Object.keys(localStorage).filter(key => key !== "nomande.data"),
+        legacyKeys: Object.keys(localStorage).filter(
+          name =>
+            name === "nomande.chats" ||
+            name.startsWith("nomande.messages.") ||
+            name.startsWith("nomande.tags.")
+        ),
       };
-    });
+    }, DATA_KEY);
 
     assert.equal(stored.data.chats[0].id, "c1");
     assert.equal(stored.data.messages.c1[0].content, "nota legada");
     assert.equal(stored.data.tags.c1[0].name, "antiga");
     assert.deepEqual(stored.legacyKeys, []);
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem("nomande.data")),
+      null
+    );
 
     await page.locator(".chat-main").click();
     assert.equal(await page.locator(".message-text").innerText(), "nota legada");
@@ -176,8 +230,8 @@ test("paridade e contratos da refatoração", async t => {
     await page.fill("#message-input", "nota formatada");
     await page.click("#send-btn");
 
-    const stored = await page.evaluate(() => {
-      const data = JSON.parse(localStorage.getItem("nomande.data"));
+    const stored = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
       const chat = data.chats[0];
       return {
         keys: Object.keys(data).sort(),
@@ -185,16 +239,20 @@ test("paridade e contratos da refatoração", async t => {
         chatName: chat.name,
         messageKeys: Object.keys(data.messages[chat.id][0]).sort(),
         messageContent: data.messages[chat.id][0].content,
-        localStorageKeys: Object.keys(localStorage),
+        localStorageKeys: Object.keys(localStorage).sort(),
       };
-    });
+    }, DATA_KEY);
 
     assert.deepEqual(stored.keys, ["chats", "messages", "tags"]);
     assert.deepEqual(stored.chatKeys, ["created_at", "id", "name", "updated_at"]);
     assert.equal(stored.chatName, "Formato");
-    assert.deepEqual(stored.messageKeys, ["content", "created_at", "id", "is_own"]);
+    assert.deepEqual(stored.messageKeys, ["content", "created_at", "id", "is_own", "updated_at"]);
     assert.equal(stored.messageContent, "nota formatada");
-    assert.deepEqual(stored.localStorageKeys, ["nomande.data"]);
+    assert.deepEqual(stored.localStorageKeys, [
+      DATA_KEY,
+      `nomande.migration.${TEST_UID}`,
+      "nomande.session",
+    ]);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -491,6 +549,232 @@ test("paridade e contratos da refatoração", async t => {
     await page.waitForFunction(() => document.querySelector("#toast")?.textContent === "Erro ao importar dados");
     await page.click("#header-back");
     assert.equal(await page.locator(".chat-name").innerText(), "Preservada");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("sem sessão o app mostra login e esconde os dados", async () => {
+    const { context, page, errors } = await openPage({ session: false });
+    assert.equal(await page.locator("#google-signin").isVisible(), true);
+    assert.equal(await page.locator("#app-header").isVisible(), false);
+    assert.equal(await page.locator("#new-chat-fab").isVisible(), false);
+    assert.equal(await page.locator(".chat-list-item").count(), 0);
+    assert.match(await page.locator("#app-content").innerText(), /Contas ainda não configuradas/);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("logout apaga o cache da conta e volta ao login", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Cache local");
+    await goToList(page);
+    await page.click("#menu-btn");
+    await page.click("#sidebar-profile");
+    await page.waitForSelector("#logout-btn");
+
+    await page.click("#logout-btn");
+    await page.locator("#action-sheet").getByRole("button", { name: "Sair", exact: true }).click();
+    await page.waitForSelector("#google-signin");
+
+    const stored = await page.evaluate(key => ({
+      data: localStorage.getItem(key),
+      session: localStorage.getItem("nomande.session"),
+    }), DATA_KEY);
+
+    assert.equal(stored.data, null);
+    assert.equal(stored.session, null);
+
+    await historyBack(page);
+    assert.equal(await page.locator("#google-signin").isVisible(), true);
+    assert.equal(await page.locator("#app-content .chat-list-item").count(), 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("namespace isola dados de contas diferentes", async () => {
+    const { context, page } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const storage = createStorage();
+
+      storage.setNamespace("conta-a");
+      storage.saveChats([
+        {
+          id: "a1",
+          name: "Da conta A",
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-01T00:00:00.000Z",
+        },
+      ]);
+
+      storage.setNamespace("conta-b");
+      const bBefore = storage.getChats().length;
+
+      storage.setNamespace("conta-a");
+      return {
+        bBefore,
+        aAfter: storage.getChats().map(chat => chat.name),
+      };
+    });
+
+    assert.equal(result.bBefore, 0);
+    assert.deepEqual(result.aAfter, ["Da conta A"]);
+    await context.close();
+  });
+
+  await t.test("callback do login valida scheme, host, path e código", async () => {
+    const { context, page } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { parseCallback } = await import("/js/core/auth.js");
+      let errorMessage = "";
+
+      try {
+        parseCallback("com.nomande.app://auth/callback?error=access_denied");
+      } catch (error) {
+        errorMessage = error.message;
+      }
+
+      return {
+        ok: parseCallback("com.nomande.app://auth/callback?code=abc123"),
+        wrongScheme: parseCallback("https://auth/callback?code=abc"),
+        wrongHost: parseCallback("com.nomande.app://evil/callback?code=abc"),
+        wrongPath: parseCallback("com.nomande.app://auth/other?code=abc"),
+        errorMessage,
+      };
+    });
+
+    assert.equal(result.ok, "abc123");
+    assert.equal(result.wrongScheme, null);
+    assert.equal(result.wrongHost, null);
+    assert.equal(result.wrongPath, null);
+    assert.equal(result.errorMessage, "access_denied");
+    await context.close();
+  });
+
+  await t.test("outbox compacta, merge LWW vence e tombstones removem", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [
+          {
+            id: "c1",
+            name: "Local",
+            created_at: "2026-01-01T00:00:00.000Z",
+            updated_at: "2026-01-02T00:00:00.000Z",
+          },
+          {
+            id: "c3",
+            name: "Remover",
+            created_at: "2026-01-01T00:00:00.000Z",
+            updated_at: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+        messages: {
+          c3: [
+            {
+              id: "m3",
+              content: "nota removida",
+              is_own: true,
+              created_at: "2026-01-01T00:00:00.000Z",
+              updated_at: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        },
+        tags: {
+          c3: [
+            {
+              id: "t3",
+              name: "tag removida",
+              created_at: "2026-01-01T00:00:00.000Z",
+              updated_at: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        },
+      });
+
+      const pushed = [];
+      const tombstoned = [];
+      const remote = {
+        async push(table, rows) {
+          pushed.push({ table, rows });
+        },
+        async tombstone(table, ids, now) {
+          tombstoned.push({ table, ids, now });
+        },
+        async pull(table) {
+          if (table !== "chats") return [];
+          return [
+            {
+              id: "c1",
+              name: "Remoto antigo",
+              created_at: "2026-01-01T00:00:00.000Z",
+              updated_at: "2026-01-01T12:00:00.000Z",
+              deleted_at: null,
+            },
+            {
+              id: "c2",
+              name: "Novo remoto",
+              created_at: "2026-01-03T00:00:00.000Z",
+              updated_at: "2026-01-03T00:00:00.000Z",
+              deleted_at: null,
+            },
+            {
+              id: "c3",
+              name: "Remover",
+              created_at: "2026-01-01T00:00:00.000Z",
+              updated_at: "2026-01-03T00:00:00.000Z",
+              deleted_at: "2026-01-03T00:00:00.000Z",
+            },
+          ];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+
+      sync.record("chats", "upsert", "c1", "2026-01-02T00:00:00.000Z");
+      sync.record("chats", "upsert", "c1", "2026-01-02T01:00:00.000Z");
+      sync.record("chats", "delete", "c3", "2026-01-02T02:00:00.000Z");
+
+      const pendingBefore = sync.getStatus().pending;
+      await sync.flush();
+
+      const data = storage.getAll();
+      const status = sync.getStatus();
+
+      return {
+        pendingBefore,
+        pendingAfter: status.pending,
+        state: status.state,
+        pushChats: pushed.find(item => item.table === "chats")?.rows.map(row => row.id) || [],
+        tombstoned: tombstoned.find(item => item.table === "chats")?.ids || [],
+        chats: data.chats
+          .map(chat => ({ id: chat.id, name: chat.name }))
+          .sort((a, b) => a.id.localeCompare(b.id)),
+        messagesC3: data.messages.c3 || [],
+        tagsC3: data.tags.c3 || [],
+        storedChats: JSON.parse(localStorage.getItem("nomande.data.u1")).chats.length,
+        cursors: JSON.parse(localStorage.getItem("nomande.lastSync.u1")),
+      };
+    });
+
+    assert.equal(result.pendingBefore, 2);
+    assert.deepEqual(result.pushChats, ["c1"]);
+    assert.deepEqual(result.tombstoned, ["c3"]);
+    assert.deepEqual(result.chats, [
+      { id: "c1", name: "Local" },
+      { id: "c2", name: "Novo remoto" },
+    ]);
+    assert.deepEqual(result.messagesC3, []);
+    assert.deepEqual(result.tagsC3, []);
+    assert.equal(result.pendingAfter, 0);
+    assert.equal(result.state, "idle");
+    assert.equal(result.storedChats, 2);
+    assert.deepEqual(result.cursors, { chats: "2026-01-03T00:00:00.000Z" });
     assert.deepEqual(errors, []);
     await context.close();
   });

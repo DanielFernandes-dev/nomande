@@ -16,6 +16,12 @@ src-tauri/gen/
 .env
 *.env.local
 
+# Live Supabase client config (use config.example.js as template)
+src-tauri/dist/js/config.js
+
+# Supabase CLI local state
+supabase/.temp/
+
 # IDE
 .idea/
 .vscode/
@@ -29,3 +35,6 @@ Thumbs.db
 
 # Android
 android/local.properties
+*.jks
+*.keystore
+src-tauri/gen/android/keystore.properties

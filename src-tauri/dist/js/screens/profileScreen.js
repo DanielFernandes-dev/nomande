@@ -1,8 +1,59 @@
-import { $ } from "../core/dom.js";
+import { $, escapeHtml } from "../core/dom.js";
 import { showToast } from "../core/toast.js";
 
-export function profileScreen({ storage, actions, nav }) {
+const STATE_LABEL = {
+  local: "Somente neste aparelho",
+  idle: "Sincronizado",
+  syncing: "Enviando…",
+  offline: "Offline",
+  error: "Erro ao sincronizar",
+};
+
+function formatLastSync(value) {
+  if (!value) return "Nunca sincronizado";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Nunca sincronizado";
+  return date.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function avatarMarkup(user) {
+  if (user?.avatar_url) {
+    return `<img class="profile-avatar" src="${escapeHtml(user.avatar_url)}" alt="">`;
+  }
+  const initial = (user?.name || user?.email || "N").trim().charAt(0).toUpperCase();
+  return `<span class="profile-avatar profile-avatar-initial">${escapeHtml(initial)}</span>`;
+}
+
+export function profileScreen({
+  storage,
+  actions,
+  nav,
+  ui = null,
+  auth = null,
+  getSync = () => null,
+  onLogout = async () => {},
+}) {
   const content = $("#app-content");
+  let unsubscribe = null;
+
+  function renderStatus() {
+    const stateEl = $("#sync-state");
+    const lastEl = $("#sync-last");
+    if (!stateEl || !lastEl) return;
+
+    const sync = getSync();
+    const status = sync ? sync.getStatus() : { state: "local", pending: 0, lastSync: null };
+    const pending = status.pending ? ` · ${status.pending} pendente(s)` : "";
+
+    stateEl.textContent = `${STATE_LABEL[status.state] || status.state}${pending}`;
+    stateEl.className = `sync-state sync-${status.state}`;
+    lastEl.textContent = `Último sync: ${formatLastSync(status.lastSync)}`;
+  }
 
   function exportData() {
     const data = actions.backup.export();
@@ -27,6 +78,7 @@ export function profileScreen({ storage, actions, nav }) {
       const reader = new FileReader();
       reader.onload = readEvent => {
         if (actions.backup.import(readEvent.target.result)) {
+          getSync()?.enqueueAll();
           showToast("Dados importados com sucesso");
           nav.dispatch("imported");
         } else {
@@ -38,15 +90,104 @@ export function profileScreen({ storage, actions, nav }) {
     input.click();
   }
 
+  async function syncNow() {
+    const sync = getSync();
+    if (!sync || sync.getStatus().state === "local") {
+      showToast("Sincronização não configurada");
+      return;
+    }
+
+    const button = $("#sync-now-btn");
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Sincronizando…";
+    }
+
+    const status = await sync.flush();
+
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Sincronizar agora";
+    }
+
+    renderStatus();
+    showToast(
+      status.state === "error"
+        ? "Erro ao sincronizar"
+        : status.pending
+          ? "Ainda há alterações pendentes"
+          : "Sincronizado"
+    );
+  }
+
+  async function confirmLogout() {
+    const sync = getSync();
+    const pending = sync ? sync.getStatus().pending : 0;
+
+    if (pending > 0 && sync) {
+      await sync.flush();
+    }
+
+    const remaining = sync ? sync.getStatus().pending : 0;
+
+    if (remaining > 0) {
+      if (ui?.actionSheet) {
+        ui.actionSheet.open({
+          title: `${remaining} alteração(ões) ainda não sincronizada(s). Sair mesmo assim?`,
+          showCancel: true,
+          actions: [
+            {
+              label: "Sair e descartar alterações",
+              danger: true,
+              onClick: () => onLogout(),
+            },
+          ],
+        });
+      } else if (window.confirm("Há alterações não sincronizadas. Sair mesmo assim?")) {
+        await onLogout();
+      }
+      return;
+    }
+
+    if (ui?.actionSheet) {
+      ui.actionSheet.open({
+        title: "Sair da conta? O cache local deste aparelho será apagado.",
+        showCancel: true,
+        actions: [
+          {
+            label: "Sair",
+            danger: true,
+            onClick: () => onLogout(),
+          },
+        ],
+      });
+    } else if (window.confirm("Sair da conta? O cache local será apagado.")) {
+      await onLogout();
+    }
+  }
+
   return {
     onEnter() {
       const chats = storage.getChats();
       const totalMessages = storage.getTotalMessages();
+      const user = auth?.getUser() || null;
 
       content.innerHTML = `
         <div class="profile-content">
           <div class="profile-card">
-            <h2>Perfil</h2>
+            <div class="profile-account">
+              ${avatarMarkup(user)}
+              <div class="profile-account-text">
+                <strong>${escapeHtml(user?.name || "Conta Nômade")}</strong>
+                <span>${escapeHtml(user?.email || "")}</span>
+              </div>
+            </div>
+
+            <div class="profile-sync">
+              <span id="sync-state" class="sync-state">…</span>
+              <span id="sync-last" class="sync-last"></span>
+            </div>
+
             <div class="profile-stats">
               <div class="stat">
                 <span class="stat-value">${chats.length}</span>
@@ -57,16 +198,30 @@ export function profileScreen({ storage, actions, nav }) {
                 <span class="stat-label">Notas</span>
               </div>
             </div>
+
             <div class="profile-actions">
+              <button id="sync-now-btn" class="btn-primary">Sincronizar agora</button>
               <button id="export-btn" class="btn-secondary">Exportar dados</button>
               <button id="import-btn" class="btn-secondary">Importar dados</button>
+              <button id="logout-btn" class="btn-secondary btn-danger">Sair</button>
             </div>
           </div>
         </div>
       `;
 
+      $("#sync-now-btn").addEventListener("click", syncNow);
       $("#export-btn").addEventListener("click", exportData);
       $("#import-btn").addEventListener("click", importData);
+      $("#logout-btn").addEventListener("click", confirmLogout);
+
+      renderStatus();
+      const sync = getSync();
+      if (sync) unsubscribe = sync.subscribe(renderStatus);
+    },
+
+    onExit() {
+      if (unsubscribe) unsubscribe();
+      unsubscribe = null;
     },
   };
 }

@@ -1,5 +1,9 @@
-import { createStorage } from "./core/storage.js";
+import { createStorage, emptyData, migrateLegacyKeys } from "./core/storage.js";
+import { createSecureStore } from "./core/secureStore.js";
+import { createAuth } from "./core/auth.js";
+import { createSync, createSupabaseRemote } from "./core/sync.js";
 import { createNavigator } from "./core/navigate.js";
+import { config } from "./config.js";
 import { appFlow } from "./flows/appFlow.js";
 import { applyChrome } from "./ui/chrome.js";
 import { createModal } from "./ui/modal.js";
@@ -12,13 +16,29 @@ import { createBackupActions } from "./actions/backup.js";
 import { chatsScreen } from "./screens/chatsScreen.js";
 import { chatScreen } from "./screens/chatScreen.js";
 import { profileScreen } from "./screens/profileScreen.js";
+import { authScreen } from "./screens/authScreen.js";
+import { migrationScreen } from "./screens/migrationScreen.js";
 import { createOverlays } from "./ui/overlays.js";
 
+migrateLegacyKeys();
+
 const storage = createStorage();
+const secureStore = createSecureStore();
+const auth = createAuth({ config, store: secureStore });
+
+let currentUid = null;
+let sync = null;
+
+const changes = {
+  record(...args) {
+    sync?.record(...args);
+  },
+};
+
 const actions = {
-  chats: createChatActions(storage),
-  messages: createMessageActions(storage),
-  tags: createTagActions(storage),
+  chats: createChatActions(storage, changes),
+  messages: createMessageActions(storage, changes),
+  tags: createTagActions(storage, changes),
   backup: createBackupActions(storage),
 };
 
@@ -38,10 +58,119 @@ const nav = createNavigator({
   applyChrome,
 });
 
+function needsMigration() {
+  return Boolean(
+    currentUid &&
+      !storage.isMigrationDone(currentUid) &&
+      storage.hasPreAccountData()
+  );
+}
+
+function createSyncEngine() {
+  sync?.stop();
+
+  const remote = auth.client ? createSupabaseRemote(auth.client) : null;
+  sync = createSync({
+    remote,
+    storage,
+    getUserId: () => currentUid,
+    intervalMs: config.syncIntervalMs,
+  });
+
+  return sync;
+}
+
+function activateSession(session) {
+  currentUid = session?.user?.id || null;
+  storage.setNamespace(currentUid);
+  createSyncEngine();
+}
+
+async function resolveMigration(choice) {
+  if (!currentUid) throw new Error("Sessão não encontrada.");
+
+  if (choice === "device" || choice === "merge") {
+    storage.adoptPreAccountData();
+    if (choice === "merge") sync?.resetCursor();
+    storage.markMigrationDone(currentUid);
+    sync?.enqueueAll();
+  } else {
+    storage.replaceAll(emptyData());
+    storage.saveOutbox({});
+    storage.markMigrationDone(currentUid);
+    sync?.resetCursor();
+  }
+
+  // A decisão foi explícita: remove a cópia pré-contas para não oferecê-la
+  // novamente a outra conta neste aparelho. O cache da conta já está gravado.
+  storage.discardPreAccountData();
+  sync?.start();
+}
+
+async function completeLogin(session) {
+  activateSession(session);
+
+  if (needsMigration()) {
+    if (nav.current().screen === "auth") {
+      nav.dispatch("needsMigration", {}, { resetHistory: true });
+    }
+    return;
+  }
+
+  sync?.start();
+
+  if (nav.current().screen === "auth") {
+    nav.dispatch("signedIn", {}, { resetHistory: true });
+  }
+}
+
+async function logout() {
+  sync?.stop();
+  const uid = currentUid;
+
+  await auth.signOut();
+
+  if (uid) storage.clearNamespace(uid);
+  currentUid = null;
+  storage.setNamespace(null);
+  sync = null;
+
+  if (nav.current().screen !== "auth") {
+    nav.dispatch("loggedOut", {}, { resetHistory: true });
+  }
+}
+
+async function handleDeepLink(url) {
+  if (nav.current().screen === "auth") screens.auth?.showConnecting();
+
+  try {
+    const session = await auth.handleUrl(url);
+    if (session) await completeLogin(session);
+  } catch (error) {
+    if (nav.current().screen === "auth") screens.auth?.showError(error);
+    else console.error("Falha ao concluir o login:", error);
+  }
+}
+
 Object.assign(screens, {
+  auth: authScreen({ auth }),
+  migration: migrationScreen({
+    storage,
+    nav,
+    getSync: () => sync,
+    onResolve: resolveMigration,
+  }),
   chats: chatsScreen({ storage, nav }),
   chat: chatScreen({ storage, actions, nav }),
-  profile: profileScreen({ storage, actions, nav }),
+  profile: profileScreen({
+    storage,
+    actions,
+    nav,
+    ui,
+    auth,
+    getSync: () => sync,
+    onLogout: logout,
+  }),
 });
 
 Object.assign(overlays, createOverlays({ storage, actions, ui, nav }));
@@ -63,4 +192,35 @@ document.querySelector("#new-chat-fab").addEventListener("click", () => {
   nav.dispatch("newChat");
 });
 
-nav.start();
+async function bootstrap() {
+  let session = null;
+
+  try {
+    session = await auth.restore();
+  } catch (error) {
+    console.error("Falha ao restaurar a sessão:", error);
+  }
+
+  if (session) {
+    activateSession(session);
+
+    if (needsMigration()) {
+      nav.start({ initial: "migration" });
+    } else {
+      nav.start({ initial: "chats" });
+      sync?.start();
+    }
+  } else {
+    storage.setNamespace(null);
+    nav.start({ initial: "auth" });
+  }
+
+  await auth.watchDeepLinks(handleDeepLink);
+
+  const startUrls = await auth.getStartUrls();
+  for (const url of startUrls) {
+    await handleDeepLink(url);
+  }
+}
+
+bootstrap();

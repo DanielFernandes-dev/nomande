@@ -42,8 +42,21 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 
 - O botão de resumo gera uma prévia do conteúdo da conversa e mostra em um **toast**, sem abrir outra tela.
 
+### Conta e sincronização
+
+- **Conta obrigatória:** não existe modo visitante. Sem sessão, o app abre na tela de login.
+- Login com **Google** pelo navegador do sistema, com **PKCE** e retorno pelo deep link `com.nomande.app://auth/callback`.
+- Sessão guardada em armazenamento protegido (Android Keystore, Keychain, Credential Manager ou Secret Service) via `tauri-plugin-keyring-store`.
+- Dados isolados por conta no cache local; o app continua funcionando **offline** depois do primeiro login.
+- Sincronização automática com o Supabase por uma fila local (`outbox`) e mesclagem **last-write-wins** por registro.
+- Exclusões usam tombstones (`deleted_at` no servidor e operação `delete` na outbox) para não reaparecerem em outro aparelho.
+- Status de sincronização e último sync aparecem no Perfil, com o botão **Sincronizar agora**.
+- No primeiro login, dados anteriores às contas podem ser enviados, mesclados ou descartados **somente com confirmação explícita**.
+- **Sair** apaga o cache local daquela conta e volta para a tela de login. Se houver alterações pendentes, o app tenta sincronizar antes e avisa.
+
 ### Perfil e dados
 
+- Mostra avatar, nome e e-mail da conta Google, além do status de sincronização.
 - Exportar os dados em JSON.
 - Importar um JSON validado; dados inválidos não substituem os atuais.
 - No Android, a exportação mostra “Dados exportados”, mas **não salva arquivo** (limitação do WebView/wry). O comportamento é preservado de propósito.
@@ -59,11 +72,14 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 | --- | --- |
 | **App (Mobile/Desktop)** | Tauri 2 |
 | **Frontend** | HTML, CSS e JavaScript em módulos ES |
-| **Persistência** | `localStorage` (100% offline) |
+| **Autenticação** | Google OAuth via Supabase Auth (PKCE) |
+| **Backend** | Supabase (Postgres + RLS) |
+| **Persistência local** | `localStorage` por conta, com outbox e cursores de sync |
+| **Sessão** | `tauri-plugin-keyring-store` (armazenamento protegido do sistema) |
 | **Testes** | `node:test` + `playwright-core` (Chrome do sistema) |
 | **Android** | Build oficial em `src-tauri/gen/android` |
 
-Sem framework, sem bundler e sem dependências de runtime no frontend.
+Sem framework, sem bundler e sem dependências de runtime no frontend. O SDK do Supabase é vendorizado em `src-tauri/dist/js/vendor/supabase.js` (versão fixa, sem CDN).
 
 ## Arquitetura
 
@@ -86,20 +102,26 @@ src-tauri/dist/
 ├── css/
 │   ├── base.css               # variáveis, reset, layout, cabeçalho
 │   ├── components.css         # FAB, sidebar, tags, modal, sheet, toast
-│   └── screens.css            # lista, conversa e perfil
+│   └── screens.css            # lista, conversa, perfil, login e migração
 └── js/
-    ├── main.js                # composição das dependências
+    ├── main.js                # composição das dependências e bootstrap
+    ├── config.js              # URL/anon key pública do Supabase
     ├── core/
     │   ├── dom.js             # $, $$, uid, escapeHtml, formatTime
-    │   ├── storage.js         # localStorage e migração
+    │   ├── storage.js         # cache por usuário, migração, outbox e cursores
+    │   ├── secureStore.js     # sessão no keyring (localStorage fora do Tauri)
+    │   ├── auth.js            # Supabase Auth, PKCE, deep link e sessão
+    │   ├── sync.js            # outbox, push/pull, merge LWW e tombstones
     │   ├── navigate.js        # navegador, overlays e History API
     │   └── toast.js
     ├── flows/
     │   └── appFlow.js         # o fluxograma (só dados)
     ├── screens/
+    │   ├── authScreen.js      # login Google
+    │   ├── migrationScreen.js # escolha dos dados pré-contas
     │   ├── chatsScreen.js
     │   ├── chatScreen.js
-    │   └── profileScreen.js
+    │   └── profileScreen.js   # conta, sync, backup e logout
     ├── ui/
     │   ├── chrome.js          # menu, voltar, busca e FAB por tela
     │   ├── modal.js
@@ -107,6 +129,8 @@ src-tauri/dist/
     │   ├── longPress.js
     │   ├── sidebar.js
     │   └── overlays.js        # comportamento dos nós overlay
+    ├── vendor/
+    │   └── supabase.js        # supabase-js vendorizado (v2.120.0)
     └── actions/
         ├── chats.js
         ├── messages.js
@@ -114,16 +138,26 @@ src-tauri/dist/
         └── backup.js
 ```
 
+O SQL de contas, tabelas e políticas RLS fica em [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migrations/0001_accounts_and_sync.sql).
+
 ### Fluxograma
 
 ```mermaid
 flowchart TD
-  boot([abrir app]) --> chats
+  boot([abrir app]) --> session{tem sessão?}
+  session -- não --> auth[Login Google]
+  session -- sim --> pending{tem dados pré-contas?}
+  auth -- autenticado --> pending
+  pending -- sim --> migration[Escolher dados]
+  pending -- não --> chats
+  migration --> chats
 
   subgraph telas [Telas]
+    auth
+    migration
     chats[Lista de conversas]
     chat[Conversa / notas]
-    profile[Perfil e dados]
+    profile[Perfil e conta]
   end
 
   subgraph overlays [Overlays]
@@ -142,6 +176,7 @@ flowchart TD
     share[Compartilhar → inerte]
     tags[Tags → diálogo nativo]
     backup[Exportar/importar]
+    sync[Sincronização automática/manual]
   end
 
   chats -- menu --> sidebar
@@ -149,6 +184,7 @@ flowchart TD
   sidebar -- fechar --> chats
   profile -- voltar --> chats
   profile -- importar com sucesso --> chats
+  profile -- sair --> auth
 
   chats -- tocar conversa --> chat
   chats -- botão + --> newChat
@@ -179,6 +215,8 @@ flowchart TD
   chat -. compartilhar .-> share
   chat -. tags .-> tags
   profile -. exportar/importar .-> backup
+  chats -. escrita/login/online .-> sync
+  profile -. sincronizar agora .-> sync
 ```
 
 ### Modelo de navegação
@@ -232,8 +270,10 @@ Assim, o `appFlow.js` é a fonte oficial: não há navegação lateral escondida
 Cada tela e cada overlay empilham um estado próprio:
 
 ```js
-{ __nomande: true, kind: "screen" | "overlay", node, params }
+{ __nomande: true, epoch, kind: "screen" | "overlay", node, params }
 ```
+
+O `epoch` é incrementado em login/logout e em resets de fluxo. Se o Android voltar para uma entrada antiga de outra sessão, o navegador mantém a tela atual em vez de reabrir uma tela protegida com os dados errados.
 
 O botão voltar do Android dispara `popstate` no WebView. O navegador então:
 
@@ -242,6 +282,27 @@ O botão voltar do Android dispara `popstate` no WebView. O navegador então:
 3. na tela inicial, deixa o sistema fechar o app.
 
 Isso substitui o comportamento antigo em que o botão voltar fechava o app imediatamente.
+
+### Conta, sessão e sincronização
+
+- O bootstrap restaura a sessão protegida antes de escolher a tela inicial.
+- Sem sessão, somente a tela `auth` é montada; as telas de dados não são acessíveis.
+- O login abre o navegador do sistema com PKCE e escuta o deep link no cold start (`get_current`) e com o app aberto (`deep-link://new-url`).
+- Callbacks duplicados e URLs fora de `com.nomande.app://auth/callback` são ignorados.
+- A sessão é persistida via `secureStore`; no Tauri ela usa o keyring do sistema e, fora dele (testes/desenvolvimento), cai no `localStorage`.
+- Cada conta tem seu próprio namespace de cache; trocar de conta recarrega o `storage` e zera a fila em memória.
+- A sincronização usa três tabelas (`chats`, `messages`, `tags`), com `updated_at` do servidor como referência e `deleted_at` como tombstone.
+- A outbox compacta operações por `(tabela, id)`, tenta novamente com backoff e não é realimentada pelo merge.
+- O motor sincroniza no login, na abertura, a cada 30 s em foreground, ao voltar a conexão, após escritas (com debounce) e pelo botão manual.
+
+### Segurança e privacidade
+
+- O SQL do Supabase habilita RLS em `profiles`, `chats`, `messages` e `tags`; cada linha só é visível/alterável pelo próprio `auth.uid()`.
+- Mensagens e tags têm FK composta para a conversa do mesmo usuário, evitando escrita cruzada entre contas.
+- O app usa somente a **anon key**; a `service_role` nunca vai para o cliente.
+- A CSP limita `connect-src` ao próprio app e ao domínio do Supabase.
+- Conteúdo do usuário continua escapado na renderização; o login não altera essa regra.
+- O `config.js` não contém segredos: URL e anon key são públicas, e a proteção real é o RLS.
 
 ### Regras de dependência
 
@@ -253,15 +314,16 @@ ui/       →  core/dom.js
 actions/  →  core/storage.js, core/toast.js
 core/     →  nada de screens, actions ou ui
 flows/    →  nada (só dados)
-main.js   →  tudo (composição)
+main.js   →  tudo (composição, auth, sync e sessão)
 ```
 
 - Telas leem do `storage`; escrevem somente via `actions/`.
+- Actions gravam `updated_at` e chamam `changes.record(...)`; o `main.js` liga isso à outbox.
 - Telas navegam apenas por eventos declarados em `appFlow.js`.
 - `ui/` não importa `actions/`; recebe callbacks.
-- `core/` não conhece regra de negócio.
+- `core/` não conhece regra de negócio; `auth.js` e `sync.js` só falam com Supabase e `storage`.
 - `flows/appFlow.js` não importa nada.
-- `main.js` é o único que monta as dependências e aplica o `chrome`.
+- `main.js` é o único que monta as dependências, restaura a sessão e aplica o `chrome`.
 
 ### Renderização e segurança
 
@@ -273,16 +335,21 @@ main.js   →  tudo (composição)
 
 ### Persistência e compatibilidade
 
-- Chave oficial: **`nomande.data`**
-- Formato: `{ chats: [], messages: {}, tags: {} }`
+- Cache de cada conta: **`nomande.data.<uid>`**.
+- Fila de sincronização: **`nomande.outbox.<uid>`**.
+- Cursores de sync por tabela: **`nomande.lastSync.<uid>`**.
+- Decisão de migração: **`nomande.migration.<uid>`**.
+- Formato do cache: `{ chats: [], messages: {}, tags: {} }`, agora com `created_at`/`updated_at` em cada registro.
+- A chave antiga **`nomande.data`** (sem conta) é usada apenas como fonte de migração e removida depois da decisão explícita do usuário.
 - Migração preservada para as chaves antigas:
   - `nomande.chats`
   - `nomande.messages.<chatId>`
   - `nomande.tags.<chatId>`
 - Após migrar, as chaves antigas são removidas.
 - Excluir uma conversa também limpa suas mensagens e tags.
+- No logout, `nomande.data.<uid>`, `nomande.outbox.<uid>` e `nomande.lastSync.<uid>` são apagados.
 
-**Não renomeie nem remova essas chaves.** O formato é compatível com versões anteriores e com backups já exportados. Dados inválidos no `localStorage` caem no estado padrão sem quebrar a UI.
+**Não renomeie nem remova as chaves antigas sem manter a migração.** O formato continua compatível com backups já exportados; dados inválidos no `localStorage` caem no estado padrão sem quebrar a UI.
 
 ### Comportamentos preservados
 
@@ -299,7 +366,7 @@ main.js   →  tudo (composição)
 
 ### Testes e validação
 
-A suíte e o comando estão em [Testes](#testes). Ela serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração e formato de `nomande.data`, overlays e History API, segurança de conteúdo, exportação/importação e validação de transições/parâmetros.
+A suíte e o comando estão em [Testes](#testes). Ela serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração e formato de `nomande.data`, overlays e History API, gate de autenticação, namespace por conta, callback/deep link, outbox, merge LWW, tombstones, logout, segurança de conteúdo, exportação/importação e validação de transições/parâmetros.
 
 ### Build e validação no aparelho
 
@@ -320,6 +387,17 @@ O comando, o caminho do APK e a instalação via ADB estão em [Build Android](#
 npm install
 ```
 
+### Configurar Supabase e Google
+
+1. Crie um projeto no Supabase e guarde **Project URL** e **anon key**.
+2. Rode o SQL de [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migrations/0001_accounts_and_sync.sql) no SQL Editor (ou `supabase db push`).
+3. No Google Cloud, crie um OAuth Client ID do tipo **Web application** e autorize `https://<project-ref>.supabase.co/auth/v1/callback`.
+4. Em Supabase → Auth → Providers → Google, informe Client ID/Secret.
+5. Em Supabase → Auth → URL Configuration, adicione `com.nomande.app://auth/callback`.
+6. Copie `src-tauri/dist/js/config.example.js` para `src-tauri/dist/js/config.js` e preencha `supabaseUrl` e `supabaseAnonKey`. O `config.js` fica fora do git; nunca use `service_role` no app.
+
+Enquanto a configuração estiver vazia, o app mostra a tela de login com aviso e não entra em modo visitante. Os testes headless injetam uma sessão falsa e continuam no `localStorage`.
+
 ### Desktop
 
 ```bash
@@ -332,7 +410,7 @@ npm run tauri -- dev
 npm test
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, XSS, importação/exportação e contratos do navegador. Estado atual: **19/19 testes passando**.
+A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, outbox, merge LWW, tombstones e logout. Estado atual: **24/24 testes passando**.
 
 ### Build Android
 
@@ -345,6 +423,20 @@ APK gerado em:
 ```text
 src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
 ```
+
+### Build Android de release
+
+```bash
+npm run tauri -- android build --apk --target aarch64
+```
+
+APK assinado em:
+
+```text
+src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+```
+
+A assinatura lê `src-tauri/gen/android/keystore.properties` (ignorado pelo git). Nesta máquina ele aponta para `~/.config/nomande/keystore.properties`, e a keystore fica em `~/.config/nomande/nomande-release.jks`, com backup em `~/.config/nomande/nomande-release-backup.jks`. **Nunca** commite a keystore nem o arquivo de propriedades; guarde uma cópia do backup fora do computador.
 
 ### Instalar e abrir no aparelho
 
@@ -391,8 +483,8 @@ Regras do projeto:
 Detalhes completos, critérios de aceite e checklists ficam no [`TODO.md`](TODO.md).
 
 - ✅ **Feature 1 — Toque longo para editar/excluir** conversas e notas, com validação no Galaxy A05.
-- ✅ **Feature 3 — Refatoração em telas + fluxo declarativo**, com 19 testes headless e validação no aparelho.
-- 📋 **Feature 2 — Login Google + sincronização** (planejada, aguardando aprovação). A proposta é offline-first: `localStorage` continua como cache local e o backend recomendado é Supabase, com login Google fora do WebView e retorno por deep link.
+- ✅ **Feature 3 — Refatoração em telas + fluxo declarativo**, com testes headless e validação no aparelho.
+- 🔄 **Feature 2 — Conta obrigatória, Google OAuth, Supabase e sincronização** — implementada e coberta por **24 testes headless**; backend Supabase/Google validado (OAuth PKCE, perfil, CRUD e RLS). Falta instalar no Galaxy A05 e validar login real, offline, sync entre aparelhos, logout e reinstalação.
 - ⏳ Próximas features aguardando definição.
 
 ## Visão

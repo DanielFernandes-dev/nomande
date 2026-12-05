@@ -17,7 +17,9 @@
         "fullscreen": false
       }
     ],
-    "security": {}
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co"
+    }
   },
   "bundle": {
     "active": true,
@@ -28,5 +30,20 @@
     "android": {
       "minSdkVersion": 26
     }
+  },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": ["com.nomande.app"],
+          "host": "auth",
+          "pathPrefix": ["/callback"]
+        }
+      ],
+      "desktop": {
+        "schemes": ["com.nomande.app"]
+      }
+    },
+    "opener": {}
   }
 }
