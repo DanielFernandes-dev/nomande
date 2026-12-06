@@ -381,7 +381,9 @@ Exemplos:
 
 Regras:
 
-- Sessão ausente ou inválida → `null` → tela de login.
+- Sessão ausente ou inválida em `nomande.session`, com cliente Supabase → tenta
+  `client.auth.getSession()`; se o SDK ainda tiver a sessão, reconstrói e regrava o retrato
+  normalizado. Se o SDK também não tiver sessão → `null` → tela de login.
 - `expires_at` ausente ou dentro de 30 s de expirar → considera expirada.
 - Sessão não expirada → usa e regrava o retrato normalizado.
 - Sessão expirada, com cliente Supabase:
@@ -393,8 +395,9 @@ Regras:
 - Sem cliente Supabase (config ausente/testes), usa a sessão local mesmo expirada.
 
 Ponto de diagnóstico importante: o gate olha **`nomande.session`**, não diretamente
-`nomande.auth`. Se `nomande.session` sumir mas a sessão do SDK continuar em `nomande.auth`, o app
-abre no login mesmo tendo uma sessão no SDK. Um novo login sobrescreve as duas.
+`nomande.auth`. Se `nomande.session` sumir mas a sessão do SDK continuar em `nomande.auth`,
+`restore()` tenta reconstruir o retrato a partir de `client.auth.getSession()`; se essa recuperação
+também falhar, o app abre no login. Um novo login sobrescreve as duas representações.
 
 Revogação de sessão **não apaga o cache de dados**. O usuário precisa entrar de novo, mas os
 dados locais continuam no namespace até um logout explícito ou limpeza dos dados do app.
@@ -702,7 +705,9 @@ Além disso:
 - Voltar a ficar online chama `flush()`.
 - Abrir o app (bootstrap) chama `sync.start()` e, portanto, flush imediato.
 
-`sync.stop()` limpa timers e listeners. É chamado no logout e antes de recriar o motor.
+`sync.stop()` limpa timers e listeners, invalida a geração atual (descartando resultados de
+requisições em voo) e bloqueia novos flushes até `start()`. É chamado no logout e antes de recriar
+o motor.
 
 ### 7.5 Flush (push + pull)
 
@@ -710,15 +715,16 @@ Sequência:
 
 ```text
 flush()
-  ├─ se não há remoto/namespace → retorna
-  ├─ se já está flushing → retorna o status atual
+  ├─ se não há remoto/namespace ou o motor foi parado → retorna
+  ├─ se já está flushing → marca “rodar de novo” e retorna o status atual
   ├─ se navigator.onLine === false → status offline e retorna
   ├─ limpa retry pendente
+  ├─ captura geração + namespace de origem
   ├─ status = syncing
   ├─ snapshot = clone da outbox
   ├─ data = storage.getAll()
   ├─ pushOutbox(snapshot, data, userId)
-  ├─ pullAll()
+  ├─ pullAll()                      // aborta sem gravar se a geração mudou
   ├─ clearSyncedEntries(snapshot)   // só remove entradas inalteradas
   ├─ retryDelay = 2000
   └─ status = idle, pending = contagem atual
@@ -737,9 +743,8 @@ Observações:
   upserts/tombstones, o que é seguro.
 - Se uma entrada mudar durante o flush, ela não é removida por `clearSyncedEntries` e permanece
   pendente.
-- Se um `flush` for chamado enquanto outro está em andamento, ele retorna imediatamente sem
-  agendar outro. A próxima oportunidade é o debounce já agendado, o intervalo de 30 s ou um novo
-  evento. Isso explica pendências que demoram alguns segundos para zerar.
+- Um `flush` chamado enquanto outro está em andamento não é descartado: marca “rodar de novo” e
+  dispara um novo ciclo assim que o atual termina (exceto após erro, que já agenda retry).
 - `pullNow()` é um flush somente de pull, sem push e sem limpar a outbox.
 
 ### 7.6 Push
@@ -760,16 +765,16 @@ Mapeamento local → remoto:
 
 | Tabela | Campos enviados |
 |---|---|
-| `chats` | `id`, `user_id`, `name`, `created_at`, `updated_at`, `deleted_at: null` |
-| `messages` | `id`, `user_id`, `chat_id`, `content`, `is_own`, `created_at`, `updated_at`, `deleted_at: null` |
-| `tags` | `id`, `user_id`, `chat_id`, `name`, `created_at`, `updated_at`, `deleted_at: null` |
+| `chats` | `id`, `user_id`, `name`, `created_at`, `updated_at` |
+| `messages` | `id`, `user_id`, `chat_id`, `content`, `is_own`, `created_at`, `updated_at` |
+| `tags` | `id`, `user_id`, `chat_id`, `name`, `created_at`, `updated_at` |
 
 Pontos críticos:
 
 - `user_id` vem de `getUserId()` (o uid ativo), nunca do registro local.
-- Upsert envia `deleted_at: null`. Isso **revive** uma linha que tenha tombstone no servidor.
-  Combinado com LWW, um aparelho offline com uma cópia antiga pode ressuscitar uma exclusão feita
-  em outro aparelho. É uma limitação do desenho atual.
+- O upsert **não envia** `deleted_at`. Em uma linha já existente, omitir a coluna preserva o
+  tombstone remoto; em uma linha nova, a coluna assume o default `null`. Não há restauração
+  automática: reativar um registro exige uma operação explícita que envie `deleted_at: null`.
 - `updated_at` enviado pelo cliente é sobrescrito pelo trigger do servidor.
 - `created_at` enviado pelo cliente não é protegido por trigger; em upsert ele pode sobrescrever o
   `created_at` remoto. O app sempre usa os valores do registro local.
@@ -785,11 +790,21 @@ Pontos críticos:
 2. Lê os cursores por tabela.
 3. Para cada tabela:
    - calcula o cursor de partida com **10 s de sobreposição**;
-   - busca páginas de 1000 linhas com `updated_at > cursor`, em ordem crescente;
+   - busca páginas de 1000 linhas em ordem crescente de `(updated_at, id)`;
+   - a primeira página usa `updated_at > início`; as seguintes usam o cursor composto
+     `updated_at > at OR (updated_at = at AND id > id)`;
    - para no máximo 50 páginas ou quando a página vier incompleta;
-   - faz merge das linhas;
-   - grava o cursor da tabela como o `updated_at` da última linha recebida.
+   - faz merge das linhas em memória;
+   - guarda `{ updated_at, id }` da última linha recebida como próximo cursor, sem persistir
+     ainda.
 4. `storage.replaceAll(data)` grava o resultado consolidado.
+5. Só depois de a gravação local dar certo, os cursores pendentes são salvos.
+
+O `id` no cursor evita perder linhas que compartilham o mesmo `updated_at` na borda de uma
+página. Cursores antigos, salvos apenas como data, continuam aceitos: entram como
+`{ updated_at, id: null }` e usam a consulta simples com sobreposição.
+
+Se a gravação local falhar, os cursores não avançam e o próximo pull refaz a mesma janela.
 
 A sobreposição de 10 s protege contra:
 
@@ -799,8 +814,8 @@ A sobreposição de 10 s protege contra:
 
 O pull traz tombstones (`deleted_at` não nulo), pois a consulta não filtra por isso.
 
-O cursor salvo é o `updated_at` da última linha retornada, não o horário da tentativa. Se um pull
-não retorna linhas, o cursor daquela tabela não avança.
+O cursor salvo é o par `(updated_at, id)` da última linha retornada, não o horário da tentativa. Se
+um pull não retorna linhas, o cursor daquela tabela não avança.
 
 ### 7.8 Merge LWW e tombstones
 
@@ -830,8 +845,9 @@ Consequências:
 
 - Excluir uma conversa no servidor esconde também notas/tags no cliente, mesmo que as linhas
   filhas não tenham tombstone.
-- Se uma conversa for “revivida” por um upsert posterior, as notas/tags que ainda existem no
-  servidor podem voltar.
+- O upsert não revive mais um registro com tombstone: uma conversa só volta se houver uma
+  restauração explícita. Quando isso acontecer, as notas/tags que ainda existem no servidor
+  podem reaparecer.
 - LWW é por registro inteiro: uma edição local e uma edição remota concorrentes não se combinam;
   uma sobrescreve a outra.
 - Empate de timestamp mantém o valor local; o pull não força o valor remoto.
@@ -981,7 +997,8 @@ Com um JWT de usuário, o RLS limita as linhas ao próprio `auth.uid()`.
    `user_id` vindo de JSON importado.
 3. **A conversa precisa existir antes dos filhos.** A FK composta é validada no insert/update.
 4. **Exclusão é lógica.** `deleted_at` não remove a linha; tombstones continuam ocupando espaço e
-   podem ser reativados por um upsert que envie `deleted_at: null`.
+   só podem ser reativados por uma operação explícita de restauração que envie `deleted_at: null`.
+   O sync normal não envia essa coluna.
 5. **`id` é PK global da tabela, não por usuário.** Um id colidido entre contas não pode coexistir;
    um upsert com o mesmo id de outra conta tende a falhar no RLS/constraint. Os ids gerados são
    suficientemente aleatórios para tornar isso improvável em uso normal, mas importações manuais
@@ -1101,8 +1118,9 @@ verificar o desenho.
    linhas novas não atualiza o valor.
 4. **LWW por registro inteiro.** Não há merge por campo, nem tela de conflito.
 5. **Empate de timestamp mantém o local.** O critério é `>` estrito.
-6. **Upsert revive tombstones.** Um aparelho offline com uma cópia antiga pode reenviar um registro
-   excluído em outro aparelho e desfazer a exclusão.
+6. **Tombstones sobrevivem ao upsert, sem restauração automática.** O payload não envia mais
+   `deleted_at`, então uma cópia antiga não desfaz a exclusão feita em outro aparelho. Ainda não há
+   fluxo explícito de restauração na interface.
 7. **`id` é PK global por tabela.** Colisões entre contas são improváveis com os ids gerados, mas
    importações manuais podem provocá-las.
 8. **Tombstones não são purgados automaticamente.** Não há job de retenção/limpeza.
@@ -1119,13 +1137,10 @@ verificar o desenho.
 17. **Sem modo visitante.** Decisão de produto.
 18. **O pull tem limite de 50 páginas de 1000 por tabela por ciclo.** Volumes maiores que 50 mil
     linhas por tabela em um único intervalo precisam de mais ciclos.
-19. **Sair da conta durante um flush em andamento é uma corrida** (identificada por leitura de
-    código, não reproduzida nos testes). `sync.stop()` limpa timers e listeners, mas não aborta uma
-    requisição já em voo. Se um pull terminar depois da troca de namespace, ele pode gravar o
-    resultado no namespace ativo naquele momento — inclusive o pré-conta (`nomande.data`). Sintoma
-    possível: tela de migração reaparecer ou dados antigos surgirem após o logout. Evite sair
-    enquanto o estado for `syncing`; se ocorrer, limpe os dados do app e investigue o timing. O
-    logout normal já tenta sincronizar pendências antes, mas isso não cancela um ciclo concorrente.
+19. **Flush em voo é invalidado no logout, mas a requisição HTTP não é abortada.** `sync.stop()`
+    incrementa uma geração; ao voltar, o flush antigo compara geração e namespace antes de
+    qualquer gravação e descarta o resultado. A requisição continua ocupando rede até terminar.
+    Coberto por teste de troca de namespace durante o pull.
 20. **Relógio do aparelho influencia o LWW local.** O `updated_at` local é gerado pelo cliente, e
     o push não devolve o timestamp do servidor para atualizar o cache. Um relógio adiantado pode
     fazer uma cópia local parecer mais nova e ignorar uma edição remota legítima no próximo merge.
@@ -1186,7 +1201,7 @@ Antes de investigar a fundo, responda:
 | “Erro ao sincronizar” genérico | 401/403, RLS, FK, schema ausente, 5xx ou timeout. | Ver `status.error` no console/DevTools e logs do Supabase. | Tratar conforme as linhas abaixo; o retry é automático. |
 | Pendências não zeram | Flush em andamento, offline, erro persistente ou entrada alterada durante o flush. | `pending`, estado, logs; tentar **Sincronizar agora**. | Corrigir a causa; aguardar o intervalo/retry; reabrir o app. |
 | “Sincronizado”, mas o outro aparelho não recebe | O outro aparelho não sincronizou, está com cursor adiantado ou o registro não foi enviado. | Ver `updated_at` no servidor e o cursor local do outro aparelho. | Abrir/sincronizar o outro aparelho; se necessário, resetar o cursor (dev). |
-| Exclusão reaparece | Um upsert antigo (com `deleted_at: null`) reviveu o registro. | Comparar `updated_at`/`deleted_at` no servidor e a outbox do aparelho antigo. | Sincronizar o aparelho antigo antes de excluir; apagar de novo após o upsert; é uma limitação do LWW. |
+| Exclusão reaparece | Um upsert antigo reviveu o registro (versões anteriores enviavam `deleted_at: null`). | Conferir `deleted_at` no servidor e a versão do app no aparelho antigo. | Atualizar o app, apagar de novo e deixar o tombstone propagar; não reativar sem operação explícita. |
 | Notas/tags não sobem | Conversa pai ausente no servidor; upsert órfão é ignorado. | `pending`, logs de FK, conferir se a conversa existe no servidor. | Sincronizar a conversa primeiro; corrigir o JSON importado; recriar o vínculo. |
 | Erro de FK `messages_chat_owner_fk`/`tags_chat_owner_fk` | `chat_id` não existe ou pertence a outro usuário. | Consultar a conversa no servidor; ver se o id do filho está órfão. | Corrigir/remover o órfão; garantir push da conversa antes; validar importação. |
 | “new row violates row-level security policy” | `user_id` diferente de `auth.uid()`, sessão errada, projeto errado ou filho sem conversa. | Logs do PostgREST; conferir `auth.uid()` com o JWT real. | Usar o uid da sessão; entrar na conta correta; validar RLS; não usar anon. |

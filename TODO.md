@@ -548,7 +548,7 @@ Supabase:
 
 ### Refatoração planejada — F2.14 a F2.21
 
-**Status:** 📋 planejada — nenhum código alterado; executar depois de fechar as pendências externas da Feature 2 (sync entre dois aparelhos e decisão sobre o APK release)
+**Status:** 🚧 em andamento — F2.14 concluída e primeiras correções da F2.15 implementadas; fases com schema/backend continuam pendentes
 **Prioridade:** 2.1
 **Referências:** `docs/CONTAS_E_SINCRONIZACAO.md` (comportamento atual) e commit `308cd58`
 **Objetivo:** melhorar organização interna, segurança e confiabilidade da sincronização sem perder dados nem alterar as funcionalidades existentes.
@@ -558,7 +558,7 @@ Supabase:
 > - Refatoração estrutural e mudança de comportamento ficam em commits separados.
 > - Nenhuma alteração de chave, formato local ou schema sem migração compatível.
 > - Nenhum commit/push, migration em produção ou instalação no aparelho sem pedido explícito.
-> - A suíte atual (24/24) é o piso mínimo; cada fase relevante adiciona regressão própria.
+> - A suíte atual é o piso mínimo (24/24 no início; 30/30 após as primeiras correções); cada fase relevante adiciona regressão própria.
 
 #### Decisões de produto preservadas
 
@@ -609,17 +609,28 @@ tests/parity.test.mjs
 supabase/migrations/
 ```
 
-- [ ] Conferir estrutura de diretórios, commit atual, histórico recente e arquivos ignorados pelo Git.
-- [ ] Ler os módulos de autenticação, sessão, storage, sync, actions, screens, flows e `main.js`.
-- [ ] Conferir dependências, scripts de build/teste e migrations SQL existentes.
-- [ ] Confirmar URL/anon key, Google Provider, callback OAuth, redirect permitido, tabelas, triggers, índices e policies (sem imprimir segredos).
-- [ ] Verificar se o schema remoto é compatível com o código atual.
-- [ ] Rodar `npm install`, `npm test` e `git diff --check`; registrar a linha de base.
-- [ ] Registrar falhas/erros pré-existentes para não atribuí-las à refatoração.
-- [ ] Confirmar que a suíte não fala com o Supabase real (config com credenciais zeradas).
-- [ ] Registrar o relatório da fase com commit, data, testes e pendências.
+- [x] Conferir estrutura de diretórios, commit atual, histórico recente e arquivos ignorados pelo Git.
+- [x] Ler os módulos de autenticação, sessão, storage, sync, actions, screens, flows e `main.js`.
+- [x] Conferir dependências, scripts de build/teste e migrations SQL existentes.
+- [x] Confirmar URL/anon key, Google Provider, callback OAuth, redirect permitido, tabelas, triggers, índices e policies (sem imprimir segredos). (config presente; `google` habilitado no `/auth/v1/settings`; anon sem acesso às tabelas; redirect exato não exposto pela API pública)
+- [x] Verificar se o schema remoto é compatível com o código atual. (`supabase migration list --linked`: local e remoto em `0001`)
+- [x] Rodar `npm install`, `npm test` e `git diff --check`; registrar a linha de base. (24/24 antes das mudanças)
+- [x] Registrar falhas/erros pré-existentes para não atribuí-las à refatoração. (nenhuma falha na linha de base)
+- [x] Confirmar que a suíte não fala com o Supabase real (config com credenciais zeradas).
+- [x] Registrar o relatório da fase com commit, data, testes e pendências. (ver “Resultado parcial” abaixo)
 
 **Critério de conclusão:** existe um relatório reproduzível da situação atual, incluindo o que já falhava antes.
+
+**Resultado parcial (2026-12-06):**
+
+- Commit de partida: `fd2ce35` (branch `main`, árvore limpa).
+- Linha de base: `npm install` sem mudanças; `npm test` **24/24**; `git diff --check` limpo.
+- Falhas pré-existentes: nenhuma na suíte. O `ERR_NAME_NOT_RESOLVED` observado no aparelho era DNS/Doze, não regressão do app.
+- Suíte hermetizada: o servidor de teste serve `config.js` com credenciais zeradas; nenhum teste fala com o Supabase real.
+- Schema remoto: `supabase migration list --linked` confirma `0001` local e remoto; `auth/v1/health` responde e `google` aparece habilitado em `/auth/v1/settings`.
+- Segurança do schema: `anon` recebe `401` nas tabelas (grants revogados); `authenticated` tem os grants previstos na migration.
+- Após as primeiras correções da F2.15: `npm test` **30/30** (6 regressões novas).
+- Pendente fora do código: confirmar o redirect OAuth exato no painel, sync real entre dois aparelhos e decisão sobre o APK release.
 
 #### F2.15 — Fase 1: integridade dos dados e sincronização
 
@@ -627,14 +638,14 @@ supabase/migrations/
 
 **1.1 Concorrência entre sincronização e logout** (`core/sync.js`, `main.js`)
 
-- [ ] Introduzir um identificador de sessão/geração por ciclo de vida (login/logout) no motor de sync.
-- [ ] Associar cada flush/pull ao `user_id` e ao namespace de origem.
-- [ ] Validar uid/namespace antes de cada persistência (cache, cursor e outbox), não só no início do flush.
-- [ ] Descartar resultados de gerações antigas sem tocar no estado atual.
-- [ ] Invalidar/abortar requisições em voo quando o transporte permitir.
-- [ ] Fazer o logout aguardar ou invalidar o ciclo antes de limpar o namespace.
-- [ ] Garantir que um flush solicitado durante outro em andamento não seja perdido (fila ou flag de “rodar de novo”).
-- [ ] Teste de regressão: pull da conta A terminando após logout não escreve em B nem em `nomande.data`.
+- [x] Introduzir um identificador de sessão/geração por ciclo de vida (login/logout) no motor de sync.
+- [x] Associar cada flush/pull ao `user_id` e ao namespace de origem.
+- [x] Validar uid/namespace antes de cada persistência (cache, cursor e outbox), não só no início do flush.
+- [x] Descartar resultados de gerações antigas sem tocar no estado atual.
+- [ ] Invalidar/abortar requisições em voo quando o transporte permitir. (hoje os resultados são descartados, mas a requisição HTTP não é abortada)
+- [x] Fazer o logout aguardar ou invalidar o ciclo antes de limpar o namespace. (invalida via `stop()` + geração)
+- [x] Garantir que um flush solicitado durante outro em andamento não seja perdido (fila ou flag de “rodar de novo”).
+- [x] Teste de regressão: pull da conta A terminando após logout não escreve em B nem em `nomande.data`.
 
 **Critério:** um pull iniciado na conta A nunca modifica o armazenamento da conta B ou o namespace pré-conta.
 
@@ -672,13 +683,13 @@ Modelo conceitual (proposta; exige migração compatível com a outbox atual):
 
 Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro excluído em outro aparelho.
 
-- [ ] Separar atualização de restauração; o upsert não deve restaurar por padrão.
-- [ ] Definir uma política explícita de restauração.
+- [x] Separar atualização de restauração; o upsert não deve restaurar por padrão. (payload não envia mais `deleted_at`)
+- [x] Definir uma política explícita de restauração. (não há restauração automática; qualquer restauração futura precisa ser explícita)
 - [ ] Comparar `baseRevision` com a versão vigente no servidor.
-- [ ] Preservar tombstones e impedir remoção prematura.
+- [ ] Preservar tombstones e impedir remoção prematura. (o `deleted_at` remoto é preservado no upsert, mas ainda falta o controle de versão)
 - [ ] Avaliar `revision` ou função transacional no Postgres que confira a versão esperada.
 - [ ] Em conflito, retornar o conflito em vez de sobrescrever silenciosamente.
-- [ ] Teste: exclusão feita em A não é ressuscitada por um B que estava offline.
+- [ ] Teste: exclusão feita em A não é ressuscitada por um B que estava offline. (há teste do payload sem `deleted_at`, mas falta o cenário completo)
 
 **1.4 Melhorar a resolução de conflitos**
 
@@ -691,12 +702,12 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 
 **1.5 Pull, cursores e paginação**
 
-- [ ] Avaliar cursor composto por `(updated_at, id)` e ordenação estável.
-- [ ] Não avançar o cursor antes de persistir os dados correspondentes.
+- [x] Avaliar cursor composto por `(updated_at, id)` e ordenação estável. (implementado com compatibilidade para cursores antigos)
+- [x] Não avançar o cursor antes de persistir os dados correspondentes.
 - [ ] Tratar ciclos que excedam o limite de páginas (não fingir que terminaram).
 - [ ] Registrar métricas de linhas recebidas, processadas e ignoradas.
-- [ ] Garantir que tombstones também sejam processados.
-- [ ] Testes de empate de timestamp, falha parcial e troca de sessão.
+- [x] Garantir que tombstones também sejam processados. (comportamento existente coberto pelo teste de merge)
+- [x] Testes de empate de timestamp, falha parcial e troca de sessão. (cursor composto, falha de persistência e troca de sessão cobertos)
 
 **Critério da fase:** nenhuma linha pode desaparecer da sincronização por empate de timestamp, falha parcial ou troca de sessão; exclusões não são desfeitas por cópias antigas.
 
