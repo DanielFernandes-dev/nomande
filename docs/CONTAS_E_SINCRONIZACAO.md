@@ -291,8 +291,8 @@ Consequências:
 - `detectSessionInUrl: false`: o app faz a troca manual do `code` no deep link; não depende de
   detecção automática de URL.
 - `storageKey: "nomande.auth"`: o SDK guarda a sessão bruta nessa chave, através do `secureStore`.
-- O app também mantém um retrato normalizado em `nomande.session`, que é a fonte usada pelo gate
-  de inicialização.
+- O app também mantém um retrato normalizado em `nomande.session`. O gate de inicialização usa o
+  resultado de `restore()`, que prefere a sessão do SDK e usa o retrato como reserva.
 
 ### 4.2 Bootstrap e gate
 
