@@ -558,7 +558,7 @@ Supabase:
 > - Refatoração estrutural e mudança de comportamento ficam em commits separados.
 > - Nenhuma alteração de chave, formato local ou schema sem migração compatível.
 > - Nenhum commit/push, migration em produção ou instalação no aparelho sem pedido explícito.
-> - A suíte atual é o piso mínimo (24/24 no início; 31/31 após as primeiras correções); cada fase relevante adiciona regressão própria.
+> - A suíte atual é o piso mínimo (24/24 no início; 35/35 após as correções); cada fase relevante adiciona regressão própria.
 
 #### Decisões de produto preservadas
 
@@ -725,16 +725,16 @@ Hoje existem duas representações: `nomande.auth` (SDK) e `nomande.session` (re
 
 - [x] Definir claramente a fonte de verdade da sessão (ou derivar o retrato do SDK de forma consistente). (SDK primeiro; retrato como reserva)
 - [x] Evitar que o gate dependa de uma cópia potencialmente desatualizada. (gate usa o resultado de `restore()`)
-- [ ] Centralizar normalização e validação do usuário.
-- [ ] Unificar expiração, refresh e revogação em um único fluxo.
-- [ ] Garantir que o callback PKCE ocorra no mesmo armazenamento que iniciou a autenticação.
+- [x] Centralizar normalização e validação do usuário. (`normalizeSession` para SDK e retrato)
+- [x] Unificar expiração, refresh e revogação em um único fluxo. (`useStoredIfPossible`)
+- [x] Garantir que o callback PKCE ocorra no mesmo armazenamento que iniciou a autenticação. (cliente criado com o mesmo `store`)
 
 **2.2 Melhorar a recuperação de sessão**
 
 - [ ] Validar o keyring no Android e no desktop. (exige teste no aparelho)
 - [x] Não cair silenciosamente para memória: informar na UI/log quando a sessão não for persistente. (aviso no Perfil + `isPersistent()`)
 - [x] Tratar divergência entre sessão do SDK e sessão normalizada. (teste com as duas presentes)
-- [ ] Testar reinício, expiração e revogação. (divergência coberta; falta reinício real e revogação)
+- [x] Testar reinício, expiração e revogação. (divergência, expiração/refresh e revogação cobertos; reinício real no aparelho ainda pendente)
 
 **2.3 Logout seguro**
 
@@ -758,9 +758,9 @@ Fluxo proposto:
 
 **Resultado parcial (2026-12-06):**
 
-- Concluído: fonte de verdade no SDK, aviso de sessão não persistente, recuperação isolada por conta, escolha explícita entre guardar e descartar pendências e teste de regressão.
-- Pendente: validação real do keyring, refresh/revogação, sincronização antes do logout, proteção da recuperação pelo armazenamento seguro, centralização de normalização/validação e confirmação de sync antes de excluir o pacote.
-- `npm test` **33/33**.
+- Concluído: fonte de verdade no SDK, aviso de sessão não persistente, recuperação isolada por conta, escolha explícita entre guardar e descartar pendências, centralização da normalização, fluxo único de expiração/refresh/revogação e testes de regressão.
+- Pendente: validação real do keyring, reinício real no aparelho, sincronização antes do logout, proteção da recuperação pelo armazenamento seguro e confirmação de sync antes de excluir o pacote.
+- `npm test` **35/35**.
 
 #### F2.17 — Fase 3: modularização
 
