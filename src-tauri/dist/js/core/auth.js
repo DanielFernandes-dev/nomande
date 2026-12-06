@@ -1,33 +1,15 @@
 import { createSecureStore } from "./secureStore.js";
+import {
+  getStartUrls,
+  parseCallback,
+  watchDeepLinks,
+} from "./auth/deepLinkHandler.js";
 import { isExpired, isRevokedError, normalizeSession } from "./auth/sessionManager.js";
+
+export { parseCallback };
 
 const SESSION_KEY = "nomande.session";
 const AUTH_STORAGE_KEY = "nomande.auth";
-const CALLBACK_SCHEME = "com.nomande.app:";
-const CALLBACK_HOST = "auth";
-const CALLBACK_PATH = "/callback";
-
-export function parseCallback(rawUrl) {
-  if (typeof rawUrl !== "string") return null;
-
-  let url;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    return null;
-  }
-
-  if (url.protocol !== CALLBACK_SCHEME) return null;
-  if (url.host !== CALLBACK_HOST) return null;
-  if (url.pathname !== CALLBACK_PATH) return null;
-
-  const error = url.searchParams.get("error_description") || url.searchParams.get("error");
-  if (error) {
-    throw new Error(error);
-  }
-
-  return url.searchParams.get("code") || null;
-}
 
 function tauriInvoke(command, args) {
   const invoke = globalThis.__TAURI__?.core?.invoke;
@@ -94,30 +76,6 @@ export function createAuth({ config, store = createSecureStore() }) {
       return;
     }
     window.open(url, "_blank", "noopener,noreferrer");
-  }
-
-  async function getStartUrls() {
-    try {
-      const urls = await tauriInvoke("plugin:deep-link|get_current");
-      return Array.isArray(urls) ? urls : [];
-    } catch {
-      return [];
-    }
-  }
-
-  async function watchDeepLinks(callback) {
-    const listen = globalThis.__TAURI__?.event?.listen;
-    if (!listen) return () => {};
-
-    try {
-      return await listen("deep-link://new-url", event => {
-        const payload = event?.payload;
-        const urls = Array.isArray(payload) ? payload : payload?.urls || [];
-        urls.forEach(callback);
-      });
-    } catch {
-      return () => {};
-    }
   }
 
   async function useStoredIfPossible(stored) {
