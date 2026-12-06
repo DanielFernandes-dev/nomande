@@ -711,6 +711,12 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 
 **Critério da fase:** nenhuma linha pode desaparecer da sincronização por empate de timestamp, falha parcial ou troca de sessão; exclusões não são desfeitas por cópias antigas.
 
+**Resultado parcial (2026-12-06):**
+
+- Concluído: 1.1 (geração/nempace no flush), 1.3 parcial (upsert sem `deleted_at`), 1.5 (cursor composto, persistência antes do cursor, teto de páginas).
+- Pendente: 1.2 (outbox versionada), 1.3/1.4 (revisão e conflito, dependem da migration da F2.19), 1.5 (métricas).
+- Commits: `302b546`, `3945505`, `4be822a`, `7185e21`; `npm test` **31/31**.
+
 #### F2.16 — Fase 2: autenticação, sessão e logout
 
 **2.1 Simplificar a gestão de sessão** (`core/auth.js`, `core/secureStore.js`, `main.js`)
