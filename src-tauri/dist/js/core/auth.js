@@ -212,8 +212,26 @@ export function createAuth({ config, store = createSecureStore() }) {
     return session;
   }
 
+  async function readSdkSession() {
+    if (!client) return null;
+    try {
+      const { data } = await client.auth.getSession();
+      return normalizeSession(data?.session);
+    } catch {
+      return null;
+    }
+  }
+
   async function restore() {
-    return useStoredIfPossible(await readStoredSession());
+    const stored = await readStoredSession();
+    if (stored) return useStoredIfPossible(stored);
+
+    // Recuperação: se o retrato normalizado sumiu mas o SDK ainda tem a
+    // sessão (por exemplo, após uma falha parcial de gravação), reconstrói
+    // `nomande.session` em vez de mandar o usuário para o login.
+    const fromSdk = await readSdkSession();
+    if (!fromSdk) return null;
+    return useStoredIfPossible(fromSdk);
   }
 
   async function signIn() {

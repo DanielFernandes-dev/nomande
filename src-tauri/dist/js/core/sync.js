@@ -18,10 +18,20 @@ function isNewer(candidate, current) {
   return a > b;
 }
 
-function cursorWithOverlap(value) {
+function cursorWithOverlap(cursor) {
+  const value = typeof cursor === "string" ? cursor : cursor?.updated_at;
   const parsed = value ? Date.parse(value) : NaN;
-  if (Number.isNaN(parsed)) return EPOCH;
-  return new Date(parsed - PULL_OVERLAP_MS).toISOString();
+  if (Number.isNaN(parsed)) return { updated_at: EPOCH, id: null };
+
+  // A sobreposição reabre a janela: o `id` do cursor antigo não vale mais como
+  // desempate, então o primeiro pull da rodada usa só `updated_at`.
+  return { updated_at: new Date(parsed - PULL_OVERLAP_MS).toISOString(), id: null };
+}
+
+// Valores em filtros `or` do PostgREST precisam de aspas quando contêm
+// vírgulas, parênteses ou outros caracteres reservados.
+function quoted(value) {
+  return `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 export function createSupabaseRemote(client) {
@@ -40,11 +50,23 @@ export function createSupabaseRemote(client) {
     },
 
     async pull(table, cursor) {
-      const { data, error } = await client
-        .from(table)
-        .select("*")
-        .gt("updated_at", cursor)
+      let query = client.from(table).select("*");
+
+      if (cursor?.id && cursor?.updated_at) {
+        // Cursor composto: a próxima página começa depois de (updated_at, id).
+        // Isso evita pular linhas que compartilham o mesmo timestamp.
+        const at = quoted(cursor.updated_at);
+        const id = quoted(cursor.id);
+        query = query.or(
+          `updated_at.gt.${at},and(updated_at.eq.${at},id.gt.${id})`
+        );
+      } else if (cursor?.updated_at) {
+        query = query.gt("updated_at", cursor.updated_at);
+      }
+
+      const { data, error } = await query
         .order("updated_at", { ascending: true })
+        .order("id", { ascending: true })
         .limit(PAGE_SIZE);
       if (error) throw error;
       return data || [];
@@ -67,6 +89,9 @@ export function createSync({
     error: null,
   };
   let flushing = false;
+  let pendingFlush = false;
+  let generation = 0;
+  let stopped = false;
   let started = false;
   let debounceTimer = null;
   let retryTimer = null;
@@ -103,7 +128,7 @@ export function createSync({
   }
 
   function canSync() {
-    return Boolean(remote && storage.getNamespace());
+    return Boolean(!stopped && remote && storage.getNamespace());
   }
 
   function record(table, op, id, at = new Date().toISOString()) {
@@ -168,7 +193,6 @@ export function createSync({
         name: row.name,
         created_at: row.created_at,
         updated_at: row.updated_at,
-        deleted_at: null,
       };
     }
 
@@ -181,10 +205,11 @@ export function createSync({
         is_own: row.is_own !== false,
         created_at: row.created_at,
         updated_at: row.updated_at,
-        deleted_at: null,
       };
     }
 
+    // Não enviamos deleted_at: em um upsert existente, omitir a coluna
+    // preserva o tombstone remoto em vez de ressuscitá-lo com null.
     return {
       id: row.id,
       user_id: userId,
@@ -192,7 +217,6 @@ export function createSync({
       name: row.name,
       created_at: row.created_at,
       updated_at: row.updated_at,
-      deleted_at: null,
     };
   }
 
@@ -303,7 +327,11 @@ export function createSync({
       if (!batch.length) break;
 
       rows = rows.concat(batch);
-      nextCursor = batch[batch.length - 1].updated_at;
+      const last = batch[batch.length - 1];
+      nextCursor = {
+        updated_at: last.updated_at,
+        id: typeof last.id === "string" && last.id ? last.id : null,
+      };
 
       if (batch.length < PAGE_SIZE) break;
     }
@@ -311,9 +339,10 @@ export function createSync({
     return { rows, cursor: nextCursor };
   }
 
-  async function pullAll() {
+  async function pullAll(isCurrent) {
     const data = clone(storage.getAll());
     const cursors = storage.getSyncCursors();
+    const nextCursors = {};
 
     for (const table of TABLES) {
       const { rows, cursor } = await pullTable(
@@ -321,17 +350,28 @@ export function createSync({
         cursorWithOverlap(cursors[table])
       );
 
+      // A conta pode ter sido trocada durante a paginação. Nenhuma escrita
+      // local pode acontecer depois disso.
+      if (!isCurrent()) return false;
+
       if (rows.length === 0) continue;
 
       if (table === "chats") mergeChats(data, rows);
       else mergeList(data, table, rows);
 
-      const last = rows[rows.length - 1].updated_at;
-      if (cursor && last) storage.saveSyncCursor(table, last);
+      if (cursor?.updated_at) nextCursors[table] = cursor;
     }
 
+    if (!isCurrent()) return false;
+
+    // Persiste os dados antes de avançar os cursores: se a gravação falhar,
+    // o próximo pull refaz a mesma janela em vez de perder linhas.
     storage.replaceAll(data);
+    Object.entries(nextCursors).forEach(([table, value]) => {
+      storage.saveSyncCursor(table, value);
+    });
     refreshLastSync();
+    return true;
   }
 
   function clearSyncedEntries(snapshot) {
@@ -355,7 +395,13 @@ export function createSync({
   }
 
   async function flush({ pullOnly = false } = {}) {
-    if (!canSync() || flushing) {
+    if (!canSync()) {
+      return status;
+    }
+
+    if (flushing) {
+      // Não descarta o pedido: roda de novo assim que o ciclo atual terminar.
+      pendingFlush = true;
       return status;
     }
 
@@ -369,6 +415,11 @@ export function createSync({
       retryTimer = null;
     }
 
+    const myGeneration = generation;
+    const namespace = storage.getNamespace();
+    const isCurrent = () =>
+      !stopped && generation === myGeneration && storage.getNamespace() === namespace;
+
     flushing = true;
     setStatus({ state: "syncing", error: null });
 
@@ -379,11 +430,14 @@ export function createSync({
 
       if (!pullOnly) {
         await pushOutbox(snapshot, data, userId);
+        if (!isCurrent()) return status;
       }
 
-      await pullAll();
+      const applied = await pullAll(isCurrent);
+      if (!applied) return status;
 
       if (!pullOnly) {
+        if (!isCurrent()) return status;
         clearSyncedEntries(snapshot);
       }
 
@@ -399,6 +453,11 @@ export function createSync({
       scheduleRetry();
     } finally {
       flushing = false;
+      const shouldRerun = pendingFlush && canSync() && status.state !== "error";
+      pendingFlush = false;
+      if (shouldRerun) {
+        setTimeout(() => flush(), 0);
+      }
     }
 
     return status;
@@ -455,6 +514,7 @@ export function createSync({
   function start() {
     if (started) return;
     started = true;
+    stopped = false;
 
     if (typeof window !== "undefined") {
       window.addEventListener("online", handleOnline);
@@ -475,6 +535,10 @@ export function createSync({
 
   function stop() {
     started = false;
+    stopped = true;
+    // Invalida qualquer flush em voo: ele não pode gravar no próximo namespace.
+    generation += 1;
+    pendingFlush = false;
     if (debounceTimer) clearTimeout(debounceTimer);
     if (retryTimer) clearTimeout(retryTimer);
     if (interval) clearInterval(interval);

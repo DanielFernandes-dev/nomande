@@ -91,6 +91,29 @@ function parseData(raw) {
   }
 }
 
+// O cursor por tabela passou a ser composto por `updated_at` e `id` para não
+// perder linhas empatadas na borda de uma página. Cursores gravados por versões
+// anteriores (apenas a data) continuam válidos: `id` fica nulo e o primeiro
+// pull usa somente `updated_at` com a sobreposição normal.
+function normalizeCursor(value) {
+  if (typeof value === "string" && value) {
+    return { updated_at: value, id: null };
+  }
+
+  if (
+    isObject(value) &&
+    typeof value.updated_at === "string" &&
+    value.updated_at
+  ) {
+    return {
+      updated_at: value.updated_at,
+      id: typeof value.id === "string" && value.id ? value.id : null,
+    };
+  }
+
+  return null;
+}
+
 function parseCursors(raw) {
   if (!raw) return {};
 
@@ -99,9 +122,8 @@ function parseCursors(raw) {
     if (isObject(parsed)) {
       const cursors = {};
       SYNC_TABLES.forEach(table => {
-        if (typeof parsed[table] === "string" && parsed[table]) {
-          cursors[table] = parsed[table];
-        }
+        const cursor = normalizeCursor(parsed[table]);
+        if (cursor) cursors[table] = cursor;
       });
       return cursors;
     }
@@ -109,12 +131,14 @@ function parseCursors(raw) {
     // Formato antigo: uma única data para todas as tabelas.
   }
 
-  return Object.fromEntries(SYNC_TABLES.map(table => [table, raw]));
+  const legacy = normalizeCursor(raw);
+  if (!legacy) return {};
+  return Object.fromEntries(SYNC_TABLES.map(table => [table, legacy]));
 }
 
 function latestCursor(cursors) {
   return SYNC_TABLES.reduce((latest, table) => {
-    const value = cursors[table];
+    const value = cursors[table]?.updated_at;
     if (!value) return latest;
     if (!latest) return value;
 
@@ -334,7 +358,8 @@ export function createStorage() {
       if (!SYNC_TABLES.includes(table)) return;
 
       const cursors = parseCursors(localStorage.getItem(lastSyncKey()));
-      if (value) cursors[table] = value;
+      const cursor = normalizeCursor(value);
+      if (cursor) cursors[table] = cursor;
       else delete cursors[table];
 
       if (Object.keys(cursors).length === 0) {
@@ -350,8 +375,9 @@ export function createStorage() {
     },
 
     saveLastSync(value) {
-      if (!value) return;
-      const cursors = Object.fromEntries(SYNC_TABLES.map(table => [table, value]));
+      const cursor = normalizeCursor(value);
+      if (!cursor) return;
+      const cursors = Object.fromEntries(SYNC_TABLES.map(table => [table, cursor]));
       localStorage.setItem(lastSyncKey(), JSON.stringify(cursors));
     },
 
