@@ -558,7 +558,7 @@ Supabase:
 > - Refatoração estrutural e mudança de comportamento ficam em commits separados.
 > - Nenhuma alteração de chave, formato local ou schema sem migração compatível.
 > - Nenhum commit/push, migration em produção ou instalação no aparelho sem pedido explícito.
-> - A suíte atual é o piso mínimo (24/24 no início; 30/30 após as primeiras correções); cada fase relevante adiciona regressão própria.
+> - A suíte atual é o piso mínimo (24/24 no início; 31/31 após as primeiras correções); cada fase relevante adiciona regressão própria.
 
 #### Decisões de produto preservadas
 
@@ -629,7 +629,7 @@ supabase/migrations/
 - Suíte hermetizada: o servidor de teste serve `config.js` com credenciais zeradas; nenhum teste fala com o Supabase real.
 - Schema remoto: `supabase migration list --linked` confirma `0001` local e remoto; `auth/v1/health` responde e `google` aparece habilitado em `/auth/v1/settings`.
 - Segurança do schema: `anon` recebe `401` nas tabelas (grants revogados); `authenticated` tem os grants previstos na migration.
-- Após as primeiras correções da F2.15: `npm test` **30/30** (6 regressões novas).
+- Após as primeiras correções da F2.15: `npm test` **31/31** (7 regressões novas).
 - Pendente fora do código: confirmar o redirect OAuth exato no painel, sync real entre dois aparelhos e decisão sobre o APK release.
 
 #### F2.15 — Fase 1: integridade dos dados e sincronização
@@ -704,7 +704,7 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 
 - [x] Avaliar cursor composto por `(updated_at, id)` e ordenação estável. (implementado com compatibilidade para cursores antigos)
 - [x] Não avançar o cursor antes de persistir os dados correspondentes.
-- [ ] Tratar ciclos que excedam o limite de páginas (não fingir que terminaram).
+- [x] Tratar ciclos que excedam o limite de páginas (não fingir que terminaram). (agenda novo ciclo automaticamente)
 - [ ] Registrar métricas de linhas recebidas, processadas e ignoradas.
 - [x] Garantir que tombstones também sejam processados. (comportamento existente coberto pelo teste de merge)
 - [x] Testes de empate de timestamp, falha parcial e troca de sessão. (cursor composto, falha de persistência e troca de sessão cobertos)

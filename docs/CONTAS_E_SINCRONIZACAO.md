@@ -794,6 +794,8 @@ Pontos críticos:
    - a primeira página usa `updated_at > início`; as seguintes usam o cursor composto
      `updated_at > at OR (updated_at = at AND id > id)`;
    - para no máximo 50 páginas ou quando a página vier incompleta;
+   - se o teto for atingido com a última página cheia, marca que há mais linhas e agenda
+     outro ciclo;
    - faz merge das linhas em memória;
    - guarda `{ updated_at, id }` da última linha recebida como próximo cursor, sem persistir
      ainda.
@@ -1136,7 +1138,9 @@ verificar o desenho.
 16. **Primeiro login exige rede.** Não há fila de autenticação offline.
 17. **Sem modo visitante.** Decisão de produto.
 18. **O pull tem limite de 50 páginas de 1000 por tabela por ciclo.** Volumes maiores que 50 mil
-    linhas por tabela em um único intervalo precisam de mais ciclos.
+    linhas por tabela em um único intervalo precisam de mais ciclos; ao atingir o teto com a
+    última página cheia, o motor agenda o próximo ciclo automaticamente em vez de marcar a tabela
+    como concluída.
 19. **Flush em voo é invalidado no logout, mas a requisição HTTP não é abortada.** `sync.stop()`
     incrementa uma geração; ao voltar, o flush antigo compara geração e namespace antes de
     qualquer gravação e descarta o resultado. A requisição continua ocupando rede até terminar.
