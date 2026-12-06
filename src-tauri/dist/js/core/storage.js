@@ -3,6 +3,8 @@ const LEGACY_CHAT_KEY = "nomande.chats";
 const OUTBOX_KEY = "nomande.outbox";
 const LAST_SYNC_KEY = "nomande.lastSync";
 const MIGRATION_KEY = "nomande.migration";
+const RECOVERY_KEY = "nomande.recovery";
+const RECOVERY_VERSION = 1;
 const SYNC_TABLES = ["chats", "messages", "tags"];
 
 function defaultData() {
@@ -89,6 +91,96 @@ function parseData(raw) {
   } catch {
     return null;
   }
+}
+
+function normalizeOutbox(value) {
+  if (!isObject(value)) return {};
+
+  const outbox = {};
+  SYNC_TABLES.forEach(table => {
+    const entries = value[table];
+    if (!isObject(entries)) return;
+
+    const clean = {};
+    Object.entries(entries).forEach(([id, entry]) => {
+      if (!id || !isObject(entry)) return;
+      if (entry.op !== "upsert" && entry.op !== "delete") return;
+      if (typeof entry.at !== "string" || !entry.at) return;
+      clean[id] = { op: entry.op, at: entry.at };
+    });
+
+    if (Object.keys(clean).length > 0) outbox[table] = clean;
+  });
+
+  return outbox;
+}
+
+function parseOutbox(raw) {
+  if (!raw) return {};
+  try {
+    return normalizeOutbox(JSON.parse(raw));
+  } catch {
+    return {};
+  }
+}
+
+function isNewerOrEqual(candidate, current) {
+  if (!current) return true;
+  const a = Date.parse(candidate);
+  const b = Date.parse(current);
+  if (Number.isNaN(b)) return true;
+  if (Number.isNaN(a)) return false;
+  return a >= b;
+}
+
+function pickNewer(incoming, current) {
+  if (!current) return incoming;
+  if (!incoming) return current;
+  return isNewerOrEqual(incoming.updated_at, current.updated_at) ? incoming : current;
+}
+
+function mergeData(base, incoming) {
+  const mergeList = (left, right) => {
+    const byId = new Map();
+    (left || []).forEach(row => byId.set(row.id, row));
+    (right || []).forEach(row => byId.set(row.id, pickNewer(row, byId.get(row.id))));
+    return [...byId.values()];
+  };
+
+  const chats = mergeList(base.chats, incoming.chats);
+  const messages = {};
+  const tags = {};
+
+  [["messages", messages], ["tags", tags]].forEach(([table, target]) => {
+    const chatIds = new Set([
+      ...Object.keys(base[table] || {}),
+      ...Object.keys(incoming[table] || {}),
+    ]);
+    chatIds.forEach(chatId => {
+      target[chatId] = mergeList(base[table]?.[chatId], incoming[table]?.[chatId]);
+    });
+  });
+
+  return { chats, messages, tags };
+}
+
+function mergeOutbox(base, incoming) {
+  const outbox = {};
+  const tables = new Set([...Object.keys(base || {}), ...Object.keys(incoming || {})]);
+
+  tables.forEach(table => {
+    const entries = {};
+    [base?.[table] || {}, incoming?.[table] || {}].forEach(source => {
+      Object.entries(source).forEach(([id, entry]) => {
+        if (isNewerOrEqual(entry.at, entries[id]?.at)) {
+          entries[id] = { op: entry.op, at: entry.at };
+        }
+      });
+    });
+    if (Object.keys(entries).length > 0) outbox[table] = entries;
+  });
+
+  return outbox;
 }
 
 // O cursor por tabela passou a ser composto por `updated_at` e `id` para não
@@ -230,6 +322,10 @@ export function createStorage() {
     return `${MIGRATION_KEY}.${ns}`;
   }
 
+  function recoveryKey(ns) {
+    return `${RECOVERY_KEY}.${ns}`;
+  }
+
   function load() {
     if (!data) {
       const parsed = parseData(localStorage.getItem(dataKey()));
@@ -240,6 +336,27 @@ export function createStorage() {
 
   function save() {
     localStorage.setItem(dataKey(), JSON.stringify(data));
+  }
+
+  function loadRecovery(ns = namespace) {
+    if (!ns) return null;
+
+    try {
+      const parsed = JSON.parse(localStorage.getItem(recoveryKey(ns)));
+      if (!isObject(parsed) || parsed.version !== RECOVERY_VERSION) return null;
+
+      const recovered = normalizeData(parsed.data);
+      const outbox = normalizeOutbox(parsed.outbox);
+      if (!recovered || Object.keys(outbox).length === 0) return null;
+
+      return {
+        data: recovered,
+        outbox,
+        savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : null,
+      };
+    } catch {
+      return null;
+    }
   }
 
   return {
@@ -295,6 +412,63 @@ export function createStorage() {
       localStorage.removeItem(outboxKey(ns));
       localStorage.removeItem(lastSyncKey(ns));
       if (ns === namespace) data = null;
+    },
+
+    // Preserva dados e operações pendentes antes do logout. A área é isolada
+    // por uid e só é restaurada ao entrar novamente na mesma conta.
+    saveRecovery(ns = namespace) {
+      if (!ns) return false;
+
+      const outbox = parseOutbox(localStorage.getItem(outboxKey(ns)));
+      if (Object.keys(outbox).length === 0) return false;
+
+      const data = parseData(localStorage.getItem(dataKey(ns))) || defaultData();
+      const previous = loadRecovery(ns);
+      const payload = {
+        version: RECOVERY_VERSION,
+        savedAt: new Date().toISOString(),
+        data: previous ? mergeData(previous.data, data) : data,
+        outbox: previous ? mergeOutbox(previous.outbox, outbox) : outbox,
+      };
+
+      try {
+        localStorage.setItem(recoveryKey(ns), JSON.stringify(payload));
+        return true;
+      } catch (error) {
+        console.error("Falha ao preservar pendências:", error);
+        return false;
+      }
+    },
+
+    hasRecovery(ns = namespace) {
+      return Boolean(ns && localStorage.getItem(recoveryKey(ns)));
+    },
+
+    readRecovery(ns = namespace) {
+      return loadRecovery(ns);
+    },
+
+    restoreRecovery(ns = namespace) {
+      if (!ns) return false;
+
+      const recovery = loadRecovery(ns);
+      if (!recovery) return false;
+
+      try {
+        localStorage.setItem(dataKey(ns), JSON.stringify(recovery.data));
+        localStorage.setItem(outboxKey(ns), JSON.stringify(recovery.outbox));
+        localStorage.removeItem(recoveryKey(ns));
+        if (ns === namespace) data = null;
+        return true;
+      } catch (error) {
+        console.error("Falha ao restaurar pendências:", error);
+        return false;
+      }
+    },
+
+    clearRecovery(ns = namespace) {
+      if (!ns) return;
+      localStorage.removeItem(recoveryKey(ns));
     },
 
     getAll() {

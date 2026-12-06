@@ -133,17 +133,25 @@ export function profileScreen({
     if (remaining > 0) {
       if (ui?.actionSheet) {
         ui.actionSheet.open({
-          title: `${remaining} alteração(ões) ainda não sincronizada(s). Sair mesmo assim?`,
+          title: `${remaining} alteração(ões) ainda não sincronizada(s).`,
           showCancel: true,
           actions: [
             {
+              label: "Sair e guardar alterações",
+              onClick: () => onLogout(),
+            },
+            {
               label: "Sair e descartar alterações",
               danger: true,
-              onClick: () => onLogout(),
+              onClick: () => onLogout({ discardPending: true }),
             },
           ],
         });
-      } else if (window.confirm("Há alterações não sincronizadas. Sair mesmo assim?")) {
+      } else if (
+        window.confirm(
+          "Há alterações não sincronizadas. Sair e guardar para a próxima sessão?"
+        )
+      ) {
         await onLogout();
       }
       return;
@@ -187,6 +195,10 @@ export function profileScreen({
               <span id="sync-state" class="sync-state">…</span>
               <span id="sync-last" class="sync-last"></span>
             </div>
+
+            ${auth && auth.isPersistent && !auth.isPersistent()
+              ? `<div class="profile-warning">A sessão não será mantida ao fechar o app.</div>`
+              : ""}
 
             <div class="profile-stats">
               <div class="stat">

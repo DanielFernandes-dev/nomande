@@ -223,15 +223,17 @@ export function createAuth({ config, store = createSecureStore() }) {
   }
 
   async function restore() {
+    // O SDK é a fonte de verdade quando está disponível; o retrato normalizado
+    // é a reserva para quando o SDK não existe ou não consegue ler a sessão.
+    const fromSdk = await readSdkSession();
+    if (fromSdk) return useStoredIfPossible(fromSdk);
+
+    // Se o SDK não tem sessão, ainda pode existir um retrato utilizável
+    // (por exemplo, falha parcial de gravação ou SDK indisponível).
     const stored = await readStoredSession();
     if (stored) return useStoredIfPossible(stored);
 
-    // Recuperação: se o retrato normalizado sumiu mas o SDK ainda tem a
-    // sessão (por exemplo, após uma falha parcial de gravação), reconstrói
-    // `nomande.session` em vez de mandar o usuário para o login.
-    const fromSdk = await readSdkSession();
-    if (!fromSdk) return null;
-    return useStoredIfPossible(fromSdk);
+    return null;
   }
 
   async function signIn() {
@@ -317,7 +319,10 @@ export function createAuth({ config, store = createSecureStore() }) {
     watchDeepLinks,
     parseCallback,
     isSecure() {
-      return store.isSecure();
+      return store.isSecure?.() ?? false;
+    },
+    isPersistent() {
+      return store.isPersistent?.() ?? true;
     },
   };
 }

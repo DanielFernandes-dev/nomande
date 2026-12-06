@@ -19,6 +19,7 @@ import { profileScreen } from "./screens/profileScreen.js";
 import { authScreen } from "./screens/authScreen.js";
 import { migrationScreen } from "./screens/migrationScreen.js";
 import { createOverlays } from "./ui/overlays.js";
+import { showToast } from "./core/toast.js";
 
 migrateLegacyKeys();
 
@@ -86,6 +87,18 @@ function activateSession(session) {
   createSyncEngine();
 }
 
+function restoreRecovery() {
+  if (!currentUid || !storage.hasRecovery(currentUid)) return false;
+
+  if (!storage.restoreRecovery(currentUid)) {
+    console.warn("Não foi possível restaurar as pendências da sessão anterior.");
+    return false;
+  }
+
+  showToast("Alterações pendentes restauradas");
+  return true;
+}
+
 async function resolveMigration(choice) {
   if (!currentUid) throw new Error("Sessão não encontrada.");
 
@@ -104,6 +117,7 @@ async function resolveMigration(choice) {
   // A decisão foi explícita: remove a cópia pré-contas para não oferecê-la
   // novamente a outra conta neste aparelho. O cache da conta já está gravado.
   storage.discardPreAccountData();
+  restoreRecovery();
   sync?.start();
 }
 
@@ -117,6 +131,7 @@ async function completeLogin(session) {
     return;
   }
 
+  restoreRecovery();
   sync?.start();
 
   if (nav.current().screen === "auth") {
@@ -124,13 +139,24 @@ async function completeLogin(session) {
   }
 }
 
-async function logout() {
+async function logout({ discardPending = false } = {}) {
+  const pending = sync ? sync.getStatus().pending : 0;
   sync?.stop();
   const uid = currentUid;
 
+  // Preserva as operações pendentes antes de apagar o cache. Se a preservação
+  // falhar, mantém o cache ativo em vez de descartar dados silenciosamente.
+  const shouldPreserve = Boolean(uid && pending > 0 && !discardPending);
+  const preserved = shouldPreserve ? storage.saveRecovery(uid) : true;
+
   await auth.signOut();
 
-  if (uid) storage.clearNamespace(uid);
+  if (uid) {
+    if (discardPending) storage.clearRecovery(uid);
+    if (preserved) storage.clearNamespace(uid);
+    else showToast("Não foi possível limpar o cache; as alterações foram mantidas.");
+  }
+
   currentUid = null;
   storage.setNamespace(null);
   sync = null;
@@ -207,6 +233,7 @@ async function bootstrap() {
     if (needsMigration()) {
       nav.start({ initial: "migration" });
     } else {
+      restoreRecovery();
       nav.start({ initial: "chats" });
       sync?.start();
     }

@@ -101,5 +101,8 @@ export function createSecureStore(platform = globalThis) {
     isSecure() {
       return mode === "keyring";
     },
+    isPersistent() {
+      return mode !== "memory";
+    },
   };
 }

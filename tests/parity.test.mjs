@@ -1232,6 +1232,174 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("SDK é a fonte de verdade quando as duas sessões existem", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const snapshot = {
+        user: { id: "old-user", email: "old@example.com" },
+        access_token: "old",
+        refresh_token: "old",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      };
+      const sdkSession = {
+        user: {
+          id: "sdk-user",
+          email: "sdk@example.com",
+          user_metadata: { full_name: "Usuário do SDK" },
+        },
+        access_token: "new",
+        refresh_token: "new",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      };
+
+      let persisted = null;
+      window.supabase = {
+        createClient: () => ({
+          auth: {
+            getSession: async () => ({ data: { session: sdkSession }, error: null }),
+            signOut: async () => ({ error: null }),
+          },
+        }),
+      };
+
+      const { createAuth } = await import("/js/core/auth.js");
+      const store = {
+        getItem: async key =>
+          key === "nomande.session" ? JSON.stringify(snapshot) : null,
+        setItem: async (key, value) => {
+          if (key === "nomande.session") persisted = JSON.parse(value);
+        },
+        removeItem: async () => {},
+      };
+
+      const auth = createAuth({
+        config: {
+          supabaseUrl: "https://example.supabase.co",
+          supabaseAnonKey: "anon-key",
+          redirectTo: "com.nomande.app://auth/callback",
+        },
+        store,
+      });
+
+      const session = await auth.restore();
+      delete window.supabase;
+
+      return {
+        userId: session?.user?.id,
+        persistedUserId: persisted?.user?.id,
+      };
+    });
+
+    assert.equal(result.userId, "sdk-user");
+    assert.equal(result.persistedUserId, "sdk-user");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("logout preserva pendências por conta e restaura na mesma conta", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const at = "2026-05-01T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Pendente", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+      storage.saveOutbox({ chats: { c1: { op: "upsert", at } } });
+
+      const saved = storage.saveRecovery("u1");
+      storage.clearNamespace("u1");
+      const afterClear = {
+        data: localStorage.getItem("nomande.data.u1"),
+        outbox: localStorage.getItem("nomande.outbox.u1"),
+        recovery: storage.hasRecovery("u1"),
+      };
+
+      const other = createStorage();
+      other.setNamespace("u2");
+      const restoredOther = other.restoreRecovery("u2");
+
+      const same = createStorage();
+      same.setNamespace("u1");
+      const restored = same.restoreRecovery("u1");
+      const resumed = {
+        chats: same.getAll().chats.map(chat => chat.id),
+        outbox: same.getOutbox(),
+        recoveryAfter: same.hasRecovery("u1"),
+      };
+
+      const empty = createStorage();
+      empty.setNamespace("u3");
+      empty.replaceAll({ chats: [], messages: {}, tags: {} });
+      empty.saveOutbox({});
+      const savedEmpty = empty.saveRecovery("u3");
+
+      const discarded = createStorage();
+      discarded.setNamespace("u4");
+      discarded.replaceAll({
+        chats: [{ id: "c4", name: "Descartar", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+      discarded.saveOutbox({ chats: { c4: { op: "upsert", at } } });
+      discarded.saveRecovery("u4");
+      discarded.clearRecovery("u4");
+
+      const merged = createStorage();
+      merged.setNamespace("u5");
+      merged.replaceAll({
+        chats: [{ id: "a", name: "A", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+      merged.saveOutbox({ chats: { a: { op: "upsert", at } } });
+      merged.saveRecovery("u5");
+      merged.clearNamespace("u5");
+      merged.replaceAll({
+        chats: [{ id: "b", name: "B", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+      merged.saveOutbox({ chats: { b: { op: "upsert", at } } });
+      merged.saveRecovery("u5");
+      const mergedRecovery = merged.readRecovery("u5");
+
+      return {
+        saved,
+        afterClear,
+        restoredOther,
+        restored,
+        resumed,
+        savedEmpty,
+        discardedRecovery: discarded.hasRecovery("u4"),
+        mergedOutbox: Object.keys(mergedRecovery?.outbox.chats || {}).sort(),
+        mergedChats: mergedRecovery?.data.chats.map(chat => chat.id).sort(),
+      };
+    });
+
+    assert.equal(result.saved, true);
+    assert.equal(result.afterClear.data, null);
+    assert.equal(result.afterClear.outbox, null);
+    assert.equal(result.afterClear.recovery, true);
+    assert.equal(result.restoredOther, false);
+    assert.equal(result.restored, true);
+    assert.deepEqual(result.resumed.chats, ["c1"]);
+    assert.deepEqual(result.resumed.outbox, {
+      chats: { c1: { op: "upsert", at: "2026-05-01T00:00:00.000Z" } },
+    });
+    assert.equal(result.resumed.recoveryAfter, false);
+    assert.equal(result.savedEmpty, false);
+    assert.equal(result.discardedRecovery, false);
+    assert.deepEqual(result.mergedOutbox, ["a", "b"]);
+    assert.deepEqual(result.mergedChats, ["a", "b"]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("contratos do navegador e do fluxo", async () => {
     const { context, page } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {
