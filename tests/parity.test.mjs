@@ -1232,6 +1232,139 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("sessão expirada é renovada pelo refresh token", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const expired = {
+        user: { id: "u1", email: "old@example.com" },
+        access_token: "old",
+        refresh_token: "refresh-old",
+        expires_at: Math.floor(Date.now() / 1000) - 60,
+      };
+      const renewed = {
+        user: {
+          id: "u1",
+          email: "new@example.com",
+          user_metadata: { full_name: "Renovado" },
+        },
+        access_token: "new",
+        refresh_token: "refresh-new",
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      };
+
+      let persisted = null;
+      const refreshCalls = [];
+      window.supabase = {
+        createClient: () => ({
+          auth: {
+            getSession: async () => ({ data: { session: null }, error: null }),
+            refreshSession: async options => {
+              refreshCalls.push(options);
+              return { data: { session: renewed }, error: null };
+            },
+            signOut: async () => ({ error: null }),
+          },
+        }),
+      };
+
+      const { createAuth } = await import("/js/core/auth.js");
+      const store = {
+        getItem: async key =>
+          key === "nomande.session" ? JSON.stringify(expired) : null,
+        setItem: async (key, value) => {
+          if (key === "nomande.session") persisted = JSON.parse(value);
+        },
+        removeItem: async () => {},
+      };
+
+      const auth = createAuth({
+        config: {
+          supabaseUrl: "https://example.supabase.co",
+          supabaseAnonKey: "anon-key",
+          redirectTo: "com.nomande.app://auth/callback",
+        },
+        store,
+      });
+
+      const session = await auth.restore();
+      delete window.supabase;
+
+      return {
+        email: session?.user?.email,
+        access: session?.access_token,
+        persistedEmail: persisted?.user?.email,
+        refreshCalls,
+      };
+    });
+
+    assert.equal(result.email, "new@example.com");
+    assert.equal(result.access, "new");
+    assert.equal(result.persistedEmail, "new@example.com");
+    assert.deepEqual(result.refreshCalls, [{ refresh_token: "refresh-old" }]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("sessão revogada limpa o retrato e volta ao login", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const expired = {
+        user: { id: "u1", email: "old@example.com" },
+        access_token: "old",
+        refresh_token: "revoked",
+        expires_at: Math.floor(Date.now() / 1000) - 60,
+      };
+
+      let removed = [];
+      let localSignOuts = 0;
+      window.supabase = {
+        createClient: () => ({
+          auth: {
+            getSession: async () => ({ data: { session: null }, error: null }),
+            refreshSession: async () => ({
+              data: { session: null },
+              error: { message: "Invalid Refresh Token: refresh_token_not_found" },
+            }),
+            signOut: async options => {
+              if (options?.scope === "local") localSignOuts += 1;
+              return { error: null };
+            },
+          },
+        }),
+      };
+
+      const { createAuth } = await import("/js/core/auth.js");
+      const store = {
+        getItem: async key =>
+          key === "nomande.session" ? JSON.stringify(expired) : null,
+        setItem: async () => {},
+        removeItem: async key => {
+          removed.push(key);
+        },
+      };
+
+      const auth = createAuth({
+        config: {
+          supabaseUrl: "https://example.supabase.co",
+          supabaseAnonKey: "anon-key",
+          redirectTo: "com.nomande.app://auth/callback",
+        },
+        store,
+      });
+
+      const session = await auth.restore();
+      delete window.supabase;
+
+      return { session, removed, localSignOuts };
+    });
+
+    assert.equal(result.session, null);
+    assert.ok(result.removed.includes("nomande.session"));
+    assert.equal(result.localSignOuts, 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("SDK é a fonte de verdade quando as duas sessões existem", async () => {
     const { context, page, errors } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {
