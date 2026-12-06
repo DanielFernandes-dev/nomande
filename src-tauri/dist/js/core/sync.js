@@ -1,5 +1,6 @@
 const TABLES = ["chats", "messages", "tags"];
 const PAGE_SIZE = 1000;
+const MAX_PAGES = 50;
 const EPOCH = "1970-01-01T00:00:00.000Z";
 const PULL_OVERLAP_MS = 10_000;
 const DEBOUNCE_MS = 1200;
@@ -321,10 +322,14 @@ export function createSync({
   async function pullTable(table, cursor) {
     let rows = [];
     let nextCursor = cursor;
+    let complete = true;
 
-    for (let page = 0; page < 50; page += 1) {
+    for (let page = 0; page < MAX_PAGES; page += 1) {
       const batch = await remote.pull(table, nextCursor);
-      if (!batch.length) break;
+      if (!batch.length) {
+        complete = true;
+        break;
+      }
 
       rows = rows.concat(batch);
       const last = batch[batch.length - 1];
@@ -333,27 +338,35 @@ export function createSync({
         id: typeof last.id === "string" && last.id ? last.id : null,
       };
 
-      if (batch.length < PAGE_SIZE) break;
+      if (batch.length < PAGE_SIZE) {
+        complete = true;
+        break;
+      }
+
+      // Chegou ao teto com a última página cheia: existem mais linhas.
+      if (page === MAX_PAGES - 1) complete = false;
     }
 
-    return { rows, cursor: nextCursor };
+    return { rows, cursor: nextCursor, complete };
   }
 
   async function pullAll(isCurrent) {
     const data = clone(storage.getAll());
     const cursors = storage.getSyncCursors();
     const nextCursors = {};
+    let more = false;
 
     for (const table of TABLES) {
-      const { rows, cursor } = await pullTable(
+      const { rows, cursor, complete } = await pullTable(
         table,
         cursorWithOverlap(cursors[table])
       );
 
       // A conta pode ter sido trocada durante a paginação. Nenhuma escrita
       // local pode acontecer depois disso.
-      if (!isCurrent()) return false;
+      if (!isCurrent()) return { applied: false, more: false };
 
+      if (!complete) more = true;
       if (rows.length === 0) continue;
 
       if (table === "chats") mergeChats(data, rows);
@@ -362,7 +375,7 @@ export function createSync({
       if (cursor?.updated_at) nextCursors[table] = cursor;
     }
 
-    if (!isCurrent()) return false;
+    if (!isCurrent()) return { applied: false, more: false };
 
     // Persiste os dados antes de avançar os cursores: se a gravação falhar,
     // o próximo pull refaz a mesma janela em vez de perder linhas.
@@ -371,7 +384,7 @@ export function createSync({
       storage.saveSyncCursor(table, value);
     });
     refreshLastSync();
-    return true;
+    return { applied: true, more };
   }
 
   function clearSyncedEntries(snapshot) {
@@ -433,13 +446,17 @@ export function createSync({
         if (!isCurrent()) return status;
       }
 
-      const applied = await pullAll(isCurrent);
-      if (!applied) return status;
+      const pulled = await pullAll(isCurrent);
+      if (!pulled.applied) return status;
 
       if (!pullOnly) {
         if (!isCurrent()) return status;
         clearSyncedEntries(snapshot);
       }
+
+      // O teto de páginas foi atingido: agenda outro ciclo em vez de fingir
+      // que a tabela terminou.
+      if (pulled.more) pendingFlush = true;
 
       retryDelay = 2000;
       setStatus({ state: "idle", pending: countPending(), error: null });

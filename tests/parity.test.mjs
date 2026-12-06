@@ -1046,6 +1046,63 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("teto de páginas agenda um novo ciclo em vez de fingir que terminou", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({ chats: [], messages: {}, tags: {} });
+
+      const row = {
+        id: "c1",
+        name: "Repetida",
+        created_at: "2026-04-01T00:00:00.000Z",
+        updated_at: "2026-04-01T00:00:00.000Z",
+        deleted_at: null,
+      };
+
+      let calls = 0;
+      const remote = {
+        async push() {},
+        async tombstone() {},
+        async pull(table) {
+          if (table !== "chats") return [];
+          calls += 1;
+          // 50 páginas cheias atingem o teto; a 51ª encerra o ciclo.
+          if (calls <= 50) return Array.from({ length: 1000 }, () => row);
+          return [row];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      await sync.flush();
+
+      for (let i = 0; i < 300 && calls < 51; i += 1) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+
+      const status = sync.getStatus();
+      sync.stop();
+
+      return {
+        calls,
+        chats: storage.getAll().chats.length,
+        state: status.state,
+        pending: status.pending,
+      };
+    });
+
+    assert.ok(result.calls >= 51);
+    assert.equal(result.chats, 1);
+    assert.equal(result.state, "idle");
+    assert.equal(result.pending, 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("adaptador remoto usa cursor composto e mantém compatibilidade", async () => {
     const { context, page, errors } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {
