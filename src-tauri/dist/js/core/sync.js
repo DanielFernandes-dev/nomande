@@ -1,31 +1,14 @@
+import { cursorWithOverlap, quoted } from "./sync/cursor.js";
 import { mergeChats, mergeList } from "./sync/mergeResolver.js";
 
 const TABLES = ["chats", "messages", "tags"];
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 50;
-const EPOCH = "1970-01-01T00:00:00.000Z";
-const PULL_OVERLAP_MS = 10_000;
 const DEBOUNCE_MS = 1200;
 const MAX_RETRY_MS = 60_000;
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
-}
-
-function cursorWithOverlap(cursor) {
-  const value = typeof cursor === "string" ? cursor : cursor?.updated_at;
-  const parsed = value ? Date.parse(value) : NaN;
-  if (Number.isNaN(parsed)) return { updated_at: EPOCH, id: null };
-
-  // A sobreposição reabre a janela: o `id` do cursor antigo não vale mais como
-  // desempate, então o primeiro pull da rodada usa só `updated_at`.
-  return { updated_at: new Date(parsed - PULL_OVERLAP_MS).toISOString(), id: null };
-}
-
-// Valores em filtros `or` do PostgREST precisam de aspas quando contêm
-// vírgulas, parênteses ou outros caracteres reservados.
-function quoted(value) {
-  return `"${String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
 export function createSupabaseRemote(client) {
