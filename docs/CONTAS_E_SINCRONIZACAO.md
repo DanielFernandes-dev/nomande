@@ -381,9 +381,10 @@ Exemplos:
 
 Regras:
 
-- Sessão ausente ou inválida em `nomande.session`, com cliente Supabase → tenta
-  `client.auth.getSession()`; se o SDK ainda tiver a sessão, reconstrói e regrava o retrato
-  normalizado. Se o SDK também não tiver sessão → `null` → tela de login.
+- Com cliente Supabase, `restore()` pergunta primeiro ao SDK (`client.auth.getSession()`). Se o
+  SDK tiver sessão, ela é a fonte de verdade e o retrato `nomande.session` é regravado.
+- Se o SDK não tiver sessão (ou estiver indisponível), usa o retrato `nomande.session` como
+  reserva. Se nenhum dos dois existir → `null` → tela de login.
 - `expires_at` ausente ou dentro de 30 s de expirar → considera expirada.
 - Sessão não expirada → usa e regrava o retrato normalizado.
 - Sessão expirada, com cliente Supabase:
@@ -394,10 +395,9 @@ Regras:
   4. se falhar por rede, mantém a sessão local para uso offline.
 - Sem cliente Supabase (config ausente/testes), usa a sessão local mesmo expirada.
 
-Ponto de diagnóstico importante: o gate olha **`nomande.session`**, não diretamente
-`nomande.auth`. Se `nomande.session` sumir mas a sessão do SDK continuar em `nomande.auth`,
-`restore()` tenta reconstruir o retrato a partir de `client.auth.getSession()`; se essa recuperação
-também falhar, o app abre no login. Um novo login sobrescreve as duas representações.
+Ponto de diagnóstico importante: o gate usa o resultado de `restore()`, que prefere a sessão do SDK
+em `nomande.auth` e reconstrói `nomande.session` quando necessário. Se o SDK não tiver sessão e o
+retrato também não existir, o app abre no login. Um novo login sobrescreve as duas representações.
 
 Revogação de sessão **não apaga o cache de dados**. O usuário precisa entrar de novo, mas os
 dados locais continuam no namespace até um logout explícito ou limpeza dos dados do app.
@@ -406,23 +406,30 @@ dados locais continuam no namespace até um logout explícito ou limpeza dos dad
 
 `logout()` em `main.js`:
 
-1. `sync.stop()` — para timers e listeners.
-2. `auth.signOut()` — tenta `client.auth.signOut()` global; se falhar, tenta `scope: "local"`.
-3. Remove `nomande.session` do armazenamento seguro.
-4. `storage.clearNamespace(uid)` — remove `nomande.data.<uid>`, `nomande.outbox.<uid>` e
-   `nomande.lastSync.<uid>`.
-5. `currentUid = null`, namespace nulo, motor de sync descartado.
-6. Navega para `auth` (`loggedOut`).
+1. Lê a contagem de operações pendentes e chama `sync.stop()` — para timers e listeners e invalida
+   qualquer flush em voo.
+2. Se há pendências e o usuário não escolheu descartar, grava uma cópia de recuperação em
+   `nomande.recovery.<uid>` com os dados e a outbox da conta.
+3. `auth.signOut()` — tenta `client.auth.signOut()` global; se falhar, tenta `scope: "local"`.
+4. Remove `nomande.session` do armazenamento seguro.
+5. `storage.clearNamespace(uid)` — remove `nomande.data.<uid>`, `nomande.outbox.<uid>` e
+   `nomande.lastSync.<uid>`. Se a preservação das pendências falhar, o namespace **não** é apagado
+   para não perder dados.
+6. `currentUid = null`, namespace nulo, motor de sync descartado.
+7. Navega para `auth` (`loggedOut`).
+
+No próximo login da **mesma conta**, `restoreRecovery()` devolve a cópia para o namespace ativo
+antes de iniciar o sync. A cópia é removida só depois de gravada no destino. Ela é isolada por uid:
+outra conta não a lê nem a restaura. Ao sair com pendências, a folha de ações oferece “Sair e guardar
+alterações” ou “Sair e descartar alterações”; sem a folha, o `confirm` só oferece guardar.
 
 O que **não** é removido no logout:
 
 - A flag `nomande.migration.<uid>`.
 - Caches de outras contas que já entraram neste aparelho.
 - Dados na nuvem.
+- A cópia de recuperação da conta (até ser restaurada ou descartada explicitamente).
 - `nomande.data` pré-conta (em geral já foi descartado na migração).
-
-> Atenção operacional: `sync.stop()` não aborta uma requisição já em andamento. Evite sair da
-> conta enquanto o estado for `syncing`; veja a limitação 19 para o sintoma e a mitigação.
 
 Para apagar **tudo** do aparelho, incluindo todas as contas e flags, é preciso limpar os dados do
 app (`adb shell pm clear com.nomande.app` ou Configurações → Apps → Nômade → Armazenamento →
@@ -478,6 +485,7 @@ profile ───────────────── loggedOut ───�
 | `nomande.data.<uid>` | JSON | Cache da conta. | Logout / limpeza do app. |
 | `nomande.outbox.<uid>` | JSON | Operações pendentes da conta. | Logout / limpeza do app. |
 | `nomande.lastSync.<uid>` | JSON | Cursores de pull por tabela. | Logout / reset de cursor. |
+| `nomande.recovery.<uid>` | JSON | Cópia de dados e outbox preservada no logout com pendências. | Restauração na mesma conta ou descarte explícito. |
 | `nomande.migration.<uid>` | Texto `done` | Migração pré-conta já resolvida. | **Não** é removida no logout. |
 | `nomande.session` | JSON (secure) | Retrato normalizado da sessão. | Logout / sessão revogada. |
 | `nomande.auth` | JSON (secure) | Sessão interna do SDK Supabase. | Logout / SDK. |

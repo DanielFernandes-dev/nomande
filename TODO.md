@@ -723,18 +723,18 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 
 Hoje existem duas representações: `nomande.auth` (SDK) e `nomande.session` (retrato normalizado usado pelo gate).
 
-- [ ] Definir claramente a fonte de verdade da sessão (ou derivar o retrato do SDK de forma consistente).
-- [ ] Evitar que o gate dependa de uma cópia potencialmente desatualizada.
+- [x] Definir claramente a fonte de verdade da sessão (ou derivar o retrato do SDK de forma consistente). (SDK primeiro; retrato como reserva)
+- [x] Evitar que o gate dependa de uma cópia potencialmente desatualizada. (gate usa o resultado de `restore()`)
 - [ ] Centralizar normalização e validação do usuário.
 - [ ] Unificar expiração, refresh e revogação em um único fluxo.
 - [ ] Garantir que o callback PKCE ocorra no mesmo armazenamento que iniciou a autenticação.
 
 **2.2 Melhorar a recuperação de sessão**
 
-- [ ] Validar o keyring no Android e no desktop.
-- [ ] Não cair silenciosamente para memória: informar na UI/log quando a sessão não for persistente.
-- [ ] Tratar divergência entre sessão do SDK e sessão normalizada.
-- [ ] Testar reinício, expiração e revogação.
+- [ ] Validar o keyring no Android e no desktop. (exige teste no aparelho)
+- [x] Não cair silenciosamente para memória: informar na UI/log quando a sessão não for persistente. (aviso no Perfil + `isPersistent()`)
+- [x] Tratar divergência entre sessão do SDK e sessão normalizada. (teste com as duas presentes)
+- [ ] Testar reinício, expiração e revogação. (divergência coberta; falta reinício real e revogação)
 
 **2.3 Logout seguro**
 
@@ -749,12 +749,18 @@ Fluxo proposto:
 7. Limpar o cache ativo da conta.
 8. Encerrar a sessão e voltar ao login.
 
-- [ ] Implementar o fluxo acima na ordem, sem apagar o cache antes das etapas de proteção.
-- [ ] Tornar a área de recuperação inacessível a outra conta e protegida pelo armazenamento seguro.
-- [ ] Excluir o pacote de recuperação só após sincronização confirmada ou decisão explícita.
-- [ ] Teste: logout com outbox pendente não perde operações nem permite cruzar contas.
+- [x] Implementar o fluxo acima na ordem, sem apagar o cache antes das etapas de proteção. (parcial: não tenta sincronizar a outbox antes da decisão)
+- [x] Tornar a área de recuperação inacessível a outra conta e protegida pelo armazenamento seguro. (parcial: isolada por uid; ainda em `localStorage`, não no keyring)
+- [x] Excluir o pacote de recuperação só após sincronização confirmada ou decisão explícita. (parcial: removido ao devolver para o namespace ativo; falta amarrar à confirmação de sync)
+- [x] Teste: logout com outbox pendente não perde operações nem permite cruzar contas.
 
 **Critério:** logout nunca provoca perda silenciosa e nunca aplica operações de uma conta em outra.
+
+**Resultado parcial (2026-12-06):**
+
+- Concluído: fonte de verdade no SDK, aviso de sessão não persistente, recuperação isolada por conta, escolha explícita entre guardar e descartar pendências e teste de regressão.
+- Pendente: validação real do keyring, refresh/revogação, sincronização antes do logout, proteção da recuperação pelo armazenamento seguro, centralização de normalização/validação e confirmação de sync antes de excluir o pacote.
+- `npm test` **33/33**.
 
 #### F2.17 — Fase 3: modularização
 
