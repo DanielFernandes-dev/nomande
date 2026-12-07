@@ -10,12 +10,16 @@ import {
   normalizeCursor,
   normalizeData,
   normalizeOutbox,
-  parseCursors,
-  parseData,
-  parseOutbox,
   summarizeData,
-  versionedData,
 } from "./storage/model.js";
+import {
+  deserializeCursors,
+  deserializeData,
+  deserializeOutbox,
+  serializeCursors,
+  serializeData,
+  serializeOutbox,
+} from "./storage/serializer.js";
 
 export { summarizeData };
 
@@ -51,11 +55,11 @@ export function migrateLegacyKeys() {
     const migrated = normalizeData(legacy);
     if (!migrated) throw new Error("Formato antigo inválido.");
 
-    localStorage.setItem(DATA_KEY, JSON.stringify(versionedData(migrated)));
+    localStorage.setItem(DATA_KEY, serializeData(migrated));
 
     // Confirma o destino antes de apagar a origem. Em caso de divergência,
     // remove o destino parcial e mantém as chaves antigas para a próxima carga.
-    const stored = parseData(localStorage.getItem(DATA_KEY));
+    const stored = deserializeData(localStorage.getItem(DATA_KEY));
     if (!stored || JSON.stringify(stored) !== JSON.stringify(migrated)) {
       localStorage.removeItem(DATA_KEY);
       throw new Error("Falha ao confirmar os dados migrados.");
@@ -108,7 +112,7 @@ export function createStorage() {
 
   function load() {
     if (!data) {
-      const parsed = parseData(localStorage.getItem(dataKey()));
+      const parsed = deserializeData(localStorage.getItem(dataKey()));
       data = parsed || defaultData();
     }
     return data;
@@ -120,22 +124,32 @@ export function createStorage() {
 
   // Grava, relê e confere antes de considerar o destino válido. Se a conferência
   // falhar, restaura o valor anterior em vez de deixar um cache parcial.
-  function persistData(next, key = dataKey()) {
+  function writeVerified(key, serialized, deserialize, expected, message) {
     const previous = localStorage.getItem(key);
-    localStorage.setItem(key, JSON.stringify(versionedData(next)));
+    localStorage.setItem(key, serialized);
 
-    const stored = parseData(localStorage.getItem(key));
-    if (!stored || JSON.stringify(stored) !== JSON.stringify(next)) {
+    const stored = deserialize(localStorage.getItem(key));
+    if (JSON.stringify(stored) !== JSON.stringify(expected)) {
       if (previous === null) localStorage.removeItem(key);
       else localStorage.setItem(key, previous);
-      throw new Error("Falha ao confirmar a gravação dos dados.");
+      throw new Error(message);
     }
 
     return stored;
   }
 
+  function persistData(next, key = dataKey()) {
+    return writeVerified(
+      key,
+      serializeData(next),
+      deserializeData,
+      next,
+      "Falha ao confirmar a gravação dos dados."
+    );
+  }
+
   function persistCursors(next) {
-    const cursors = parseCursors(localStorage.getItem(lastSyncKey()));
+    const cursors = deserializeCursors(localStorage.getItem(lastSyncKey()));
 
     SYNC_TABLES.forEach(table => {
       if (!next || !(table in next)) return;
@@ -149,7 +163,13 @@ export function createStorage() {
       return;
     }
 
-    localStorage.setItem(lastSyncKey(), JSON.stringify(cursors));
+    writeVerified(
+      lastSyncKey(),
+      serializeCursors(cursors),
+      deserializeCursors,
+      cursors,
+      "Falha ao confirmar a gravação dos cursores."
+    );
   }
 
   function loadRecovery(ns = namespace) {
@@ -188,22 +208,22 @@ export function createStorage() {
     },
 
     hasPreAccountData() {
-      return hasContent(parseData(localStorage.getItem(DATA_KEY)));
+      return hasContent(deserializeData(localStorage.getItem(DATA_KEY)));
     },
 
     readPreAccountData() {
-      return parseData(localStorage.getItem(DATA_KEY)) || defaultData();
+      return deserializeData(localStorage.getItem(DATA_KEY)) || defaultData();
     },
 
     countPreAccountData() {
-      return summarizeData(parseData(localStorage.getItem(DATA_KEY)));
+      return summarizeData(deserializeData(localStorage.getItem(DATA_KEY)));
     },
 
     adoptPreAccountData() {
       if (!namespace) return false;
 
       const raw = localStorage.getItem(DATA_KEY);
-      const parsed = parseData(raw);
+      const parsed = deserializeData(raw);
       if (raw !== null && !parsed) return false;
 
       try {
@@ -242,10 +262,10 @@ export function createStorage() {
     saveRecovery(ns = namespace) {
       if (!ns) return false;
 
-      const outbox = parseOutbox(localStorage.getItem(outboxKey(ns)));
+      const outbox = deserializeOutbox(localStorage.getItem(outboxKey(ns)));
       if (Object.keys(outbox).length === 0) return false;
 
-      const data = parseData(localStorage.getItem(dataKey(ns))) || defaultData();
+      const data = deserializeData(localStorage.getItem(dataKey(ns))) || defaultData();
       const previous = loadRecovery(ns);
       const payload = {
         version: RECOVERY_VERSION,
@@ -344,15 +364,22 @@ export function createStorage() {
     },
 
     getOutbox() {
-      return parseOutbox(localStorage.getItem(outboxKey()));
+      return deserializeOutbox(localStorage.getItem(outboxKey()));
     },
 
     saveOutbox(outbox) {
-      localStorage.setItem(outboxKey(), JSON.stringify(normalizeOutbox(outbox)));
+      const normalized = normalizeOutbox(outbox);
+      writeVerified(
+        outboxKey(),
+        serializeOutbox(normalized),
+        deserializeOutbox,
+        normalized,
+        "Falha ao confirmar a gravação da outbox."
+      );
     },
 
     getSyncCursors() {
-      return parseCursors(localStorage.getItem(lastSyncKey()));
+      return deserializeCursors(localStorage.getItem(lastSyncKey()));
     },
 
     saveSyncCursor(table, value) {
@@ -365,14 +392,14 @@ export function createStorage() {
     },
 
     getLastSync() {
-      return latestCursor(parseCursors(localStorage.getItem(lastSyncKey())));
+      return latestCursor(deserializeCursors(localStorage.getItem(lastSyncKey())));
     },
 
     saveLastSync(value) {
       const cursor = normalizeCursor(value);
       if (!cursor) return;
       const cursors = Object.fromEntries(SYNC_TABLES.map(table => [table, cursor]));
-      localStorage.setItem(lastSyncKey(), JSON.stringify(cursors));
+      localStorage.setItem(lastSyncKey(), serializeCursors(cursors));
     },
 
     clearLastSync() {
@@ -380,7 +407,7 @@ export function createStorage() {
     },
 
     export() {
-      return JSON.stringify(versionedData(load()), null, 2);
+      return serializeData(load(), 2);
     },
 
     import(json) {
