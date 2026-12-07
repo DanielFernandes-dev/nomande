@@ -859,6 +859,7 @@ src-tauri/dist/js/
 - O pull grava os dados antes dos cursores; os cursores são gravados em um único passo.
 - Criptografia em repouso foi avaliada e adiada com pré-requisitos documentados.
 - `npm test` **38/38**, cobrindo versão futura, `replaceAll` inválido e falha de gravação nas duas migrações.
+- Validado no Galaxy A05 (`SM-A055M`) via ADB `192.168.0.6:40795`: APK debug instalado com `adb install -r`, mesma assinatura da versão anterior, app abriu na lista, conversa abriu, perfil exibiu o sync e não houve crash. O `localStorage` do aparelho já contém `version: 1` em `nomande.data.<uid>`.
 
 #### F2.19 — Fase 5: Supabase e segurança
 
