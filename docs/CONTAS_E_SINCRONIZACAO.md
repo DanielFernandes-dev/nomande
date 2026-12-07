@@ -78,6 +78,7 @@ O que este sistema **não** faz:
 | `src-tauri/dist/js/core/secureStore.js` | Armazenamento de segredos: keyring, memória ou `localStorage` (fora do Tauri). |
 | `src-tauri/dist/js/core/storage.js` | Persistência local, namespace por usuário, outbox, cursores, migração legada, import/export. |
 | `src-tauri/dist/js/core/storage/model.js` | Validação, normalização, merge e cursores — sem `localStorage`. |
+| `src-tauri/dist/js/core/storage/serializer.js` | Conversão entre objetos validados e o texto gravado. |
 | `src-tauri/dist/js/core/sync.js` | Orquestração do motor de sincronização, retry e status. |
 | `src-tauri/dist/js/core/sync/remoteAdapter.js` | Adaptador Supabase (`push`, `tombstone`, `pull`). |
 | `src-tauri/dist/js/core/sync/cursor.js` | Cursor composto, sobreposição e quoting do PostgREST. |
@@ -509,6 +510,7 @@ profile ───────────────── loggedOut ───�
 
 ```json
 {
+  "version": 1,
   "chats": [
     {
       "id": "m3k9x1a2b",
@@ -543,6 +545,9 @@ profile ───────────────── loggedOut ───�
 
 Regras de normalização (`normalizeData`):
 
+- `version` identifica o formato. Ausente equivale ao formato antigo (versão 0); a
+  versão atual é **1**. Uma versão futura é recusada para não sobrescrever dados
+  desconhecidos. Ao gravar, o campo é sempre reescrito com a versão atual.
 - `chats` precisa ser array; cada item precisa de `id` e `name` strings.
 - `messages` e `tags` precisam ser objetos cujos valores são arrays.
 - Cada nota precisa de `id` e `content` strings.
@@ -550,7 +555,9 @@ Regras de normalização (`normalizeData`):
 - `is_own` ausente vira `true`.
 - `created_at`/`updated_at` ausentes ou inválidos são preenchidos com o horário atual.
 - JSON inválido não é aceito por `import`; a importação retorna `false` e mantém os dados atuais.
-- `replaceAll` com dados inválidos cai para dados vazios. Use apenas com dados já validados.
+- `replaceAll` com dados inválidos não altera o estado atual e retorna `null`. Use apenas com dados já validados.
+- Antes de considerar uma gravação concluída, o adaptador relê a chave e confere o conteúdo.
+  Se a conferência falhar, restaura o valor anterior.
 
 IDs são gerados no cliente:
 
@@ -578,10 +585,13 @@ Na carga do módulo, `migrateLegacyKeys()`:
 2. Se não existe `nomande.chats`, não faz nada.
 3. Lê `nomande.chats` e, para cada conversa, lê `nomande.messages.<chatId>` e
    `nomande.tags.<chatId>`.
-4. Monta `nomande.data` no formato atual.
-5. Remove as chaves antigas (`nomande.chats`, `nomande.messages.*`, `nomande.tags.*`).
-6. Se o JSON antigo estiver corrompido, registra `Migration failed:` no console e não remove as
-   chaves antigas.
+4. Valida o resultado e monta `nomande.data` no formato atual (com `version: 1`).
+5. Relê `nomande.data` e confere o conteúdo contra o que foi montado.
+6. Só depois da conferência remove as chaves antigas (`nomande.chats`, `nomande.messages.*`,
+   `nomande.tags.*`).
+7. Se o JSON antigo estiver corrompido, se a gravação falhar ou se a conferência divergir,
+   registra `Migration failed:` no console, remove o destino parcial e **não remove** as chaves
+   antigas. A próxima carga tenta de novo.
 
 Essa migração é **local e silenciosa**; não tem relação com a tela de migração pré-conta, que
 acontece depois do primeiro login.
@@ -591,11 +601,14 @@ acontece depois do primeiro login.
 - Exportar: serializa o namespace atual em JSON indentado e baixa `nomande-backup.json`.
 - Importar:
   1. lê o arquivo como texto;
-  2. valida com `normalizeData`;
+  2. valida com `normalizeData` (versões futuras são recusadas);
   3. se inválido, mostra “Erro ao importar dados” e não troca nada;
-  4. se válido, **substitui** os dados do namespace;
+  4. se válido, grava, relê e confere antes de **substituir** os dados do namespace;
   5. chama `sync.enqueueAll()` para enfileirar tudo como upsert;
   6. volta para a lista de conversas.
+
+O backup exportado inclui `version`. Backups antigos, sem o campo, continuam aceitos e são
+regravados na versão atual.
 
 A importação **não é um espelho da nuvem**:
 
@@ -604,6 +617,20 @@ A importação **não é um espelho da nuvem**:
 - Depois do próximo pull, linhas que existem apenas na nuvem podem reaparecer.
 - Para uma restauração limpa, o caminho mais previsível é importar em uma conta vazia. Em
   desenvolvimento, também é possível limpar o namespace e resetar o cursor antes de importar.
+
+### 5.6 Criptografia em repouso (avaliação)
+
+Decisão atual: **não** criptografar `nomande.data*` / `nomande.outbox*` nesta fase.
+
+- **Custo:** exigiria derivar ou guardar uma chave por conta, migrar caches existentes, lidar com
+  perda de chave (dados irrecuperáveis) e manter o formato legível para exportação/importação.
+- **Benefício:** protegeria o cache local em aparelho comprometido. O ganho é parcial porque o app
+  precisa decifrar para exibir e sincronizar; a sessão já fica no armazenamento seguro.
+- **Impacto no keyring:** a chave teria de viver no mesmo `secureStore` (keyring no Android,
+  memória/`localStorage` fora do Tauri). Sem keyring disponível, a criptografia seria apenas
+  ofuscação e criaria uma falsa sensação de segurança.
+- **Pré-requisito para implementar:** definir rotação/recuperação de chave, comportamento em
+  logout/troca de conta e migração versionada dos dados já gravados.
 
 ---
 
@@ -638,8 +665,11 @@ pull popula os dados da nuvem.
 
 Em todas as escolhas:
 
-- `markMigrationDone(uid)` grava `nomande.migration.<uid> = "done"`.
-- `discardPreAccountData()` remove `nomande.data`.
+- O destino é gravado, relido e conferido antes de a decisão valer.
+- Se a gravação ou a conferência falhar, a tela mostra o erro, `nomande.data` permanece e
+  `nomande.migration.<uid>` **não** é gravado; o usuário pode tentar de novo.
+- Depois do sucesso, `markMigrationDone(uid)` grava `nomande.migration.<uid> = "done"`.
+- `discardPreAccountData()` remove `nomande.data` somente depois do sucesso.
 - `sync.start()` é chamado ao final.
 
 “Mesclar” **não** é um merge de campo nem um diff sofisticado. É: adotar o local, empurrar tudo e

@@ -838,18 +838,27 @@ src-tauri/dist/js/
 
 #### F2.18 — Fase 4: armazenamento local e migrações
 
-- [ ] Adotar versão explícita do formato dos dados locais.
-- [ ] Validar dados antes de substituir o estado atual.
-- [ ] Separar persistência, serialização e regras de negócio.
-- [ ] Garantir gravações consistentes de cache, outbox e cursores.
-- [ ] Avaliar criptografia em repouso, com custo/benefício e impacto no keyring definidos antes de implementar.
-- [ ] Preservar compatibilidade com formatos antigos (`nomande.data`, `nomande.chats`, `nomande.messages.*`, `nomande.tags.*`).
-- [ ] Manter exportação e importação de backups.
-- [ ] Migração de dados antigos: detectar, mostrar contagens, aguardar escolha, executar, confirmar persistência e só então marcar como concluída.
-- [ ] Nunca apagar a origem antes de confirmar a integridade do destino.
-- [ ] Prever recuperação em caso de falha durante a migração.
+- [x] Adotar versão explícita do formato dos dados locais. (`DATA_VERSION = 1`; ausente = formato antigo)
+- [x] Validar dados antes de substituir o estado atual. (`replaceAll`/`import` não alteram o estado em caso inválido)
+- [x] Separar persistência, serialização e regras de negócio. (`storage.js`, `storage/serializer.js`, `storage/model.js`)
+- [x] Garantir gravações consistentes de cache, outbox e cursores. (gravação com releitura, conferência e rollback)
+- [x] Avaliar criptografia em repouso, com custo/benefício e impacto no keyring definidos antes de implementar. (decisão registrada na seção 5.6 do guia)
+- [x] Preservar compatibilidade com formatos antigos (`nomande.data`, `nomande.chats`, `nomande.messages.*`, `nomande.tags.*`).
+- [x] Manter exportação e importação de backups. (backup com `version`; import aceita formato antigo)
+- [x] Migração de dados antigos: detectar, mostrar contagens, aguardar escolha, executar, confirmar persistência e só então marcar como concluída.
+- [x] Nunca apagar a origem antes de confirmar a integridade do destino. (chaves legadas e `nomande.data` pré-conta)
+- [x] Prever recuperação em caso de falha durante a migração. (origem mantida, flag não gravada e erro na tela)
 
 **Critério:** dados antigos continuam abrindo, e nenhuma migração apaga a origem antes de validar o destino.
+
+**Resultado (2026-12-07):**
+
+- `nomande.data*` e os backups passaram a gravar `version: 1`; versões futuras são recusadas.
+- `replaceAll`/`import` validam, gravam, releem e conferem; falhas restauram o valor anterior.
+- `migrateLegacyKeys` e a migração pré-conta só removem a origem depois de confirmar o destino.
+- O pull grava os dados antes dos cursores; os cursores são gravados em um único passo.
+- Criptografia em repouso foi avaliada e adiada com pré-requisitos documentados.
+- `npm test` **38/38**, cobrindo versão futura, `replaceAll` inválido e falha de gravação nas duas migrações.
 
 #### F2.19 — Fase 5: Supabase e segurança
 
