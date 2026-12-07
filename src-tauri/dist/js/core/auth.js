@@ -1,4 +1,5 @@
 import { createSecureStore } from "./secureStore.js";
+import { createAuthClient, isAuthConfigured } from "./auth/authClient.js";
 import {
   getStartUrls,
   parseCallback,
@@ -9,7 +10,6 @@ import { isExpired, isRevokedError, normalizeSession } from "./auth/sessionManag
 export { parseCallback };
 
 const SESSION_KEY = "nomande.session";
-const AUTH_STORAGE_KEY = "nomande.auth";
 
 function tauriInvoke(command, args) {
   const invoke = globalThis.__TAURI__?.core?.invoke;
@@ -17,31 +17,10 @@ function tauriInvoke(command, args) {
 }
 
 export function createAuth({ config, store = createSecureStore() }) {
-  const isConfigured = Boolean(config?.supabaseUrl && config?.supabaseAnonKey);
-  let client = null;
+  const isConfigured = isAuthConfigured(config);
+  const client = createAuthClient({ config, store });
   let session = null;
   let lastHandledCode = null;
-
-  if (isConfigured) {
-    if (typeof window === "undefined" || !window.supabase?.createClient) {
-      console.error("SDK do Supabase não carregado.");
-    } else {
-      client = window.supabase.createClient(config.supabaseUrl, config.supabaseAnonKey, {
-        auth: {
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: false,
-          flowType: "pkce",
-          storageKey: AUTH_STORAGE_KEY,
-          storage: {
-            getItem: key => store.getItem(key),
-            setItem: (key, value) => store.setItem(key, value),
-            removeItem: key => store.removeItem(key),
-          },
-        },
-      });
-    }
-  }
 
   async function persist(value) {
     if (!value) return;
