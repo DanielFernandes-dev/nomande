@@ -14,6 +14,7 @@ import {
   parseData,
   parseOutbox,
   summarizeData,
+  versionedData,
 } from "./storage/model.js";
 
 export { summarizeData };
@@ -28,26 +29,37 @@ const RECOVERY_VERSION = 1;
 
 // Converte as chaves antigas (nomande.chats / nomande.messages.* /
 // nomande.tags.*) em nomande.data. Não mexe em outras chaves — em especial
-// na sessão.
+// na sessão. A origem só é removida depois de reler e conferir o destino.
 export function migrateLegacyKeys() {
-  if (localStorage.getItem(DATA_KEY)) return;
+  if (localStorage.getItem(DATA_KEY)) return false;
 
   const oldChats = localStorage.getItem(LEGACY_CHAT_KEY);
-  if (!oldChats) return;
+  if (!oldChats) return false;
 
   try {
-    const migrated = defaultData();
-    migrated.chats = JSON.parse(oldChats);
+    const legacy = defaultData();
+    legacy.chats = JSON.parse(oldChats);
 
-    migrated.chats.forEach(chat => {
+    legacy.chats.forEach(chat => {
       const msgs = localStorage.getItem(`nomande.messages.${chat.id}`);
-      if (msgs) migrated.messages[chat.id] = JSON.parse(msgs);
+      if (msgs) legacy.messages[chat.id] = JSON.parse(msgs);
 
       const tags = localStorage.getItem(`nomande.tags.${chat.id}`);
-      if (tags) migrated.tags[chat.id] = JSON.parse(tags);
+      if (tags) legacy.tags[chat.id] = JSON.parse(tags);
     });
 
-    localStorage.setItem(DATA_KEY, JSON.stringify(migrated));
+    const migrated = normalizeData(legacy);
+    if (!migrated) throw new Error("Formato antigo inválido.");
+
+    localStorage.setItem(DATA_KEY, JSON.stringify(versionedData(migrated)));
+
+    // Confirma o destino antes de apagar a origem. Em caso de divergência,
+    // remove o destino parcial e mantém as chaves antigas para a próxima carga.
+    const stored = parseData(localStorage.getItem(DATA_KEY));
+    if (!stored || JSON.stringify(stored) !== JSON.stringify(migrated)) {
+      localStorage.removeItem(DATA_KEY);
+      throw new Error("Falha ao confirmar os dados migrados.");
+    }
 
     Object.keys(localStorage).forEach(key => {
       if (
@@ -58,8 +70,11 @@ export function migrateLegacyKeys() {
         localStorage.removeItem(key);
       }
     });
+
+    return true;
   } catch (error) {
     console.error("Migration failed:", error);
+    return false;
   }
 }
 
@@ -100,7 +115,41 @@ export function createStorage() {
   }
 
   function save() {
-    localStorage.setItem(dataKey(), JSON.stringify(data));
+    data = persistData(data);
+  }
+
+  // Grava, relê e confere antes de considerar o destino válido. Se a conferência
+  // falhar, restaura o valor anterior em vez de deixar um cache parcial.
+  function persistData(next, key = dataKey()) {
+    const previous = localStorage.getItem(key);
+    localStorage.setItem(key, JSON.stringify(versionedData(next)));
+
+    const stored = parseData(localStorage.getItem(key));
+    if (!stored || JSON.stringify(stored) !== JSON.stringify(next)) {
+      if (previous === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, previous);
+      throw new Error("Falha ao confirmar a gravação dos dados.");
+    }
+
+    return stored;
+  }
+
+  function persistCursors(next) {
+    const cursors = parseCursors(localStorage.getItem(lastSyncKey()));
+
+    SYNC_TABLES.forEach(table => {
+      if (!next || !(table in next)) return;
+      const cursor = normalizeCursor(next[table]);
+      if (cursor) cursors[table] = cursor;
+      else delete cursors[table];
+    });
+
+    if (Object.keys(cursors).length === 0) {
+      localStorage.removeItem(lastSyncKey());
+      return;
+    }
+
+    localStorage.setItem(lastSyncKey(), JSON.stringify(cursors));
   }
 
   function loadRecovery(ns = namespace) {
@@ -152,10 +201,19 @@ export function createStorage() {
 
     adoptPreAccountData() {
       if (!namespace) return false;
-      const parsed = parseData(localStorage.getItem(DATA_KEY));
-      localStorage.setItem(dataKey(), JSON.stringify(parsed || defaultData()));
-      data = null;
-      return true;
+
+      const raw = localStorage.getItem(DATA_KEY);
+      const parsed = parseData(raw);
+      if (raw !== null && !parsed) return false;
+
+      try {
+        data = persistData(parsed || defaultData());
+        return true;
+      } catch (error) {
+        console.error("Falha ao adotar os dados pré-conta:", error);
+        data = null;
+        return false;
+      }
     },
 
     discardPreAccountData() {
@@ -241,9 +299,17 @@ export function createStorage() {
     },
 
     replaceAll(next) {
-      data = normalizeData(next) || defaultData();
-      save();
-      return data;
+      const parsed = normalizeData(next);
+      if (!parsed) return null;
+
+      try {
+        data = persistData(parsed);
+        return data;
+      } catch (error) {
+        console.error("Falha ao substituir os dados:", error);
+        data = null;
+        return null;
+      }
     },
 
     getChats() {
@@ -278,15 +344,11 @@ export function createStorage() {
     },
 
     getOutbox() {
-      try {
-        return JSON.parse(localStorage.getItem(outboxKey())) || {};
-      } catch {
-        return {};
-      }
+      return parseOutbox(localStorage.getItem(outboxKey()));
     },
 
     saveOutbox(outbox) {
-      localStorage.setItem(outboxKey(), JSON.stringify(outbox));
+      localStorage.setItem(outboxKey(), JSON.stringify(normalizeOutbox(outbox)));
     },
 
     getSyncCursors() {
@@ -295,18 +357,11 @@ export function createStorage() {
 
     saveSyncCursor(table, value) {
       if (!SYNC_TABLES.includes(table)) return;
+      persistCursors({ [table]: value });
+    },
 
-      const cursors = parseCursors(localStorage.getItem(lastSyncKey()));
-      const cursor = normalizeCursor(value);
-      if (cursor) cursors[table] = cursor;
-      else delete cursors[table];
-
-      if (Object.keys(cursors).length === 0) {
-        localStorage.removeItem(lastSyncKey());
-        return;
-      }
-
-      localStorage.setItem(lastSyncKey(), JSON.stringify(cursors));
+    saveSyncCursors(next) {
+      persistCursors(next);
     },
 
     getLastSync() {
@@ -325,17 +380,17 @@ export function createStorage() {
     },
 
     export() {
-      return JSON.stringify(load(), null, 2);
+      return JSON.stringify(versionedData(load()), null, 2);
     },
 
     import(json) {
       try {
         const parsed = normalizeData(JSON.parse(json));
         if (!parsed) return false;
-        data = parsed;
-        save();
+        data = persistData(parsed);
         return true;
       } catch {
+        data = null;
         return false;
       }
     },

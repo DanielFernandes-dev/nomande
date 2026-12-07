@@ -77,10 +77,13 @@ export function createPullService({
 
     // Persiste os dados antes de avançar os cursores: se a gravação falhar,
     // o próximo pull refaz a mesma janela em vez de perder linhas.
-    storage.replaceAll(data);
-    Object.entries(nextCursors).forEach(([table, value]) => {
-      storage.saveSyncCursor(table, value);
-    });
+    const applied = storage.replaceAll(data);
+    if (!applied) {
+      throw new Error("Falha ao gravar os dados sincronizados.");
+    }
+    if (Object.keys(nextCursors).length > 0) {
+      storage.saveSyncCursors(nextCursors);
+    }
     onApplied();
     return { applied: true, more };
   }

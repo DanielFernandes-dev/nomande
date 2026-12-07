@@ -224,6 +224,49 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("migração não apaga a origem quando a gravação falha", async () => {
+    const seed = () => {
+      const at = "2026-01-01T00:00:00.000Z";
+      localStorage.setItem(
+        "nomande.data",
+        JSON.stringify({
+          chats: [{ id: "c1", name: "Legada", created_at: at, updated_at: at }],
+          messages: {},
+          tags: {},
+        })
+      );
+
+      // Simula falta de espaço só na chave da conta.
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (String(key).startsWith("nomande.data.")) {
+          throw new Error("quota");
+        }
+        return original.call(this, key, value);
+      };
+    };
+
+    const { context, page } = await openPage({ seed, migrationDone: false });
+    await page.waitForSelector("#migration-device");
+    await page.click("#migration-device");
+    await page.waitForFunction(() =>
+      document.querySelector("#migration-status")?.textContent.includes("Não foi possível concluir")
+    );
+
+    const state = await page.evaluate(uid => ({
+      preAccount: localStorage.getItem("nomande.data") !== null,
+      account: localStorage.getItem(`nomande.data.${uid}`),
+      migrationDone: localStorage.getItem(`nomande.migration.${uid}`),
+      deviceEnabled: !document.querySelector("#migration-device").disabled,
+    }), TEST_UID);
+
+    assert.equal(state.preAccount, true);
+    assert.equal(state.account, null);
+    assert.equal(state.migrationDone, null);
+    assert.equal(state.deviceEnabled, true);
+    await context.close();
+  });
+
   await t.test("mantém o formato de nomande.data ao criar e editar", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Formato");
@@ -235,6 +278,7 @@ test("paridade e contratos da refatoração", async t => {
       const chat = data.chats[0];
       return {
         keys: Object.keys(data).sort(),
+        version: data.version,
         chatKeys: Object.keys(chat).sort(),
         chatName: chat.name,
         messageKeys: Object.keys(data.messages[chat.id][0]).sort(),
@@ -243,7 +287,8 @@ test("paridade e contratos da refatoração", async t => {
       };
     }, DATA_KEY);
 
-    assert.deepEqual(stored.keys, ["chats", "messages", "tags"]);
+    assert.deepEqual(stored.keys, ["chats", "messages", "tags", "version"]);
+    assert.equal(stored.version, 1);
     assert.deepEqual(stored.chatKeys, ["created_at", "id", "name", "updated_at"]);
     assert.equal(stored.chatName, "Formato");
     assert.deepEqual(stored.messageKeys, ["content", "created_at", "id", "is_own", "updated_at"]);
@@ -254,6 +299,106 @@ test("paridade e contratos da refatoração", async t => {
       "nomande.session",
     ]);
     assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("versiona o formato e recusa versões futuras", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const at = "2026-01-01T00:00:00.000Z";
+      const legacy = { chats: [], messages: {}, tags: {} };
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Atual", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      const before = localStorage.getItem("nomande.data.u1");
+      const exportVersion = JSON.parse(storage.export()).version;
+      const future = storage.import(
+        JSON.stringify({ ...legacy, version: 99 })
+      );
+      const afterFuture = localStorage.getItem("nomande.data.u1");
+      const invalidReplace = storage.replaceAll({
+        chats: [{ id: 1 }],
+        messages: {},
+        tags: {},
+      });
+      const afterReplace = localStorage.getItem("nomande.data.u1");
+      const importedLegacy = storage.import(JSON.stringify(legacy));
+      const afterLegacy = JSON.parse(localStorage.getItem("nomande.data.u1"));
+
+      return {
+        beforeVersion: JSON.parse(before).version,
+        exportVersion,
+        future,
+        futureKept: before === afterFuture,
+        invalidReplace,
+        replaceKept: before === afterReplace,
+        importedLegacy,
+        legacyVersion: afterLegacy.version,
+      };
+    });
+
+    assert.deepEqual(result, {
+      beforeVersion: 1,
+      exportVersion: 1,
+      future: false,
+      futureKept: true,
+      invalidReplace: null,
+      replaceKept: true,
+      importedLegacy: true,
+      legacyVersion: 1,
+    });
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("migração legada mantém a origem se a gravação falhar", async () => {
+    const { context, page } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { migrateLegacyKeys } = await import("/js/core/storage.js");
+      const at = "2026-01-01T00:00:00.000Z";
+
+      localStorage.setItem(
+        "nomande.chats",
+        JSON.stringify([{ id: "c1", name: "Antiga", created_at: at, updated_at: at }])
+      );
+      localStorage.setItem(
+        "nomande.messages.c1",
+        JSON.stringify([{ id: "m1", content: "nota", is_own: true, created_at: at }])
+      );
+
+      const original = Storage.prototype.setItem;
+      let migrated;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "nomande.data") throw new Error("quota");
+        return original.call(this, key, value);
+      };
+      try {
+        migrated = migrateLegacyKeys();
+      } finally {
+        Storage.prototype.setItem = original;
+      }
+
+      return {
+        migrated,
+        chats: localStorage.getItem("nomande.chats") !== null,
+        messages: localStorage.getItem("nomande.messages.c1") !== null,
+        data: localStorage.getItem("nomande.data"),
+      };
+    });
+
+    assert.deepEqual(result, {
+      migrated: false,
+      chats: true,
+      messages: true,
+      data: null,
+    });
     await context.close();
   });
 

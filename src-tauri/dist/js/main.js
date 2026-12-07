@@ -103,16 +103,25 @@ async function resolveMigration(choice) {
   if (!currentUid) throw new Error("Sessão não encontrada.");
 
   if (choice === "device" || choice === "merge") {
-    storage.adoptPreAccountData();
+    // A cópia só é considerada adotada depois de relida e conferida. Se falhar,
+    // a origem pré-conta permanece e a tela mostra o erro.
+    if (!storage.adoptPreAccountData()) {
+      throw new Error("Não foi possível gravar os dados do aparelho.");
+    }
+
     if (choice === "merge") sync?.resetCursor();
-    storage.markMigrationDone(currentUid);
     sync?.enqueueAll();
   } else {
-    storage.replaceAll(emptyData());
+    if (!storage.replaceAll(emptyData())) {
+      throw new Error("Não foi possível preparar os dados da conta.");
+    }
     storage.saveOutbox({});
-    storage.markMigrationDone(currentUid);
     sync?.resetCursor();
   }
+
+  // Só marca a migração como concluída depois que o destino foi gravado,
+  // conferido e (quando aplicável) enfileirado para sincronização.
+  storage.markMigrationDone(currentUid);
 
   // A decisão foi explícita: remove a cópia pré-contas para não oferecê-la
   // novamente a outra conta neste aparelho. O cache da conta já está gravado.

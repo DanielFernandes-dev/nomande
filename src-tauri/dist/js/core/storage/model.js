@@ -3,8 +3,21 @@
 
 export const SYNC_TABLES = ["chats", "messages", "tags"];
 
+// Versão do formato gravado em `nomande.data*` e nos backups. Dados antigos não
+// têm o campo; são tratados como versão 0 e reescritos na versão atual.
+export const DATA_VERSION = 1;
+
 export function defaultData() {
   return { chats: [], messages: {}, tags: {} };
+}
+
+export function versionedData(data) {
+  return {
+    version: DATA_VERSION,
+    chats: data.chats,
+    messages: data.messages,
+    tags: data.tags,
+  };
 }
 
 export function isObject(value) {
@@ -17,6 +30,18 @@ function timestamp(value) {
 
 export function normalizeData(value) {
   if (!isObject(value)) return null;
+
+  // Ausente = formato antigo (versão 0). Uma versão futura é recusada para não
+  // sobrescrever dados que esta build ainda não sabe interpretar.
+  if (value.version !== undefined) {
+    if (
+      !Number.isInteger(value.version) ||
+      value.version < 0 ||
+      value.version > DATA_VERSION
+    ) {
+      return null;
+    }
+  }
 
   const chats = Array.isArray(value.chats) ? value.chats : null;
   if (!chats) return null;
