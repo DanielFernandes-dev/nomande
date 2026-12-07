@@ -71,10 +71,18 @@ O que este sistema **não** faz:
 |---|---|
 | `src-tauri/dist/js/config.js` | Configuração viva do Supabase. **Ignorado pelo git.** |
 | `src-tauri/dist/js/config.example.js` | Template versionado da configuração. |
-| `src-tauri/dist/js/core/auth.js` | Cliente Supabase Auth, PKCE, restauração/refresh, deep link, login/logout. |
+| `src-tauri/dist/js/core/auth.js` | Fachada do Auth: cliente Supabase, PKCE, refresh, login/logout. |
+| `src-tauri/dist/js/core/auth/sessionManager.js` | Normalização, expiração e revogação da sessão. |
+| `src-tauri/dist/js/core/auth/deepLinkHandler.js` | Parsing do callback, URLs iniciais e escuta de deep links. |
 | `src-tauri/dist/js/core/secureStore.js` | Armazenamento de segredos: keyring, memória ou `localStorage` (fora do Tauri). |
-| `src-tauri/dist/js/core/storage.js` | Dados locais, namespace por usuário, outbox, cursores, migração legada, import/export. |
-| `src-tauri/dist/js/core/sync.js` | Motor de sincronização e adaptador Supabase (`push`, `tombstone`, `pull`). |
+| `src-tauri/dist/js/core/storage.js` | Persistência local, namespace por usuário, outbox, cursores, migração legada, import/export. |
+| `src-tauri/dist/js/core/storage/model.js` | Validação, normalização, merge e cursores — sem `localStorage`. |
+| `src-tauri/dist/js/core/sync.js` | Orquestração do motor de sincronização, retry e status. |
+| `src-tauri/dist/js/core/sync/remoteAdapter.js` | Adaptador Supabase (`push`, `tombstone`, `pull`). |
+| `src-tauri/dist/js/core/sync/cursor.js` | Cursor composto, sobreposição e quoting do PostgREST. |
+| `src-tauri/dist/js/core/sync/mergeResolver.js` | Conciliação LWW e tombstones no pull. |
+| `src-tauri/dist/js/core/sync/pushService.js` | Envio da outbox e mapeamento de linhas. |
+| `src-tauri/dist/js/core/sync/pullService.js` | Pull paginado, merge e avanço de cursores. |
 | `src-tauri/dist/js/main.js` | Composição do app, bootstrap, gate de sessão, ciclo de sync, migração e logout. |
 | `src-tauri/dist/js/screens/authScreen.js` | Tela de login e mensagens de erro/configuração. |
 | `src-tauri/dist/js/screens/migrationScreen.js` | Escolha entre dados do aparelho e dados da nuvem. |
