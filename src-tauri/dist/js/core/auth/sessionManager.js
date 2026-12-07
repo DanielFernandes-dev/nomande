@@ -1,7 +1,7 @@
 // Modelo de sessão do app: normalização do retrato, expiração e classificação
 // de erros de revogação. Não conhece o cliente Supabase.
 
-export function isObject(value) {
+function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
