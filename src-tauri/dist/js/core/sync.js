@@ -1,12 +1,12 @@
 import { createPullService } from "./sync/pullService.js";
 import { createPushService } from "./sync/pushService.js";
 import { createSupabaseRemote } from "./sync/remoteAdapter.js";
+import { createRetryManager } from "./sync/retryManager.js";
 
 export { createSupabaseRemote };
 
 const TABLES = ["chats", "messages", "tags"];
 const DEBOUNCE_MS = 1200;
-const MAX_RETRY_MS = 60_000;
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -32,8 +32,6 @@ export function createSync({
   let stopped = false;
   let started = false;
   let debounceTimer = null;
-  let retryTimer = null;
-  let retryDelay = 2000;
   let interval = null;
   const pushService = createPushService({ remote, tables: TABLES });
   const pullService = createPullService({
@@ -96,17 +94,10 @@ export function createSync({
     }, DEBOUNCE_MS);
   }
 
-  function scheduleRetry() {
-    if (!canSync()) return;
-    if (retryTimer) clearTimeout(retryTimer);
-
-    retryTimer = setTimeout(() => {
-      retryTimer = null;
-      flush();
-    }, retryDelay);
-
-    retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS);
-  }
+  const retryManager = createRetryManager({
+    canRetry: () => canSync(),
+    onRetry: () => flush(),
+  });
 
   function clearSyncedEntries(snapshot) {
     const current = storage.getOutbox();
@@ -144,10 +135,7 @@ export function createSync({
       return status;
     }
 
-    if (retryTimer) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
+    retryManager.clear();
 
     const myGeneration = generation;
     const namespace = storage.getNamespace();
@@ -179,7 +167,7 @@ export function createSync({
       // que a tabela terminou.
       if (pulled.more) pendingFlush = true;
 
-      retryDelay = 2000;
+      retryManager.reset();
       setStatus({ state: "idle", pending: countPending(), error: null });
       refreshLastSync();
     } catch (error) {
@@ -188,7 +176,7 @@ export function createSync({
         error: error?.message || String(error),
         pending: countPending(),
       });
-      scheduleRetry();
+      retryManager.schedule();
     } finally {
       flushing = false;
       const shouldRerun = pendingFlush && canSync() && status.state !== "error";
@@ -278,10 +266,9 @@ export function createSync({
     generation += 1;
     pendingFlush = false;
     if (debounceTimer) clearTimeout(debounceTimer);
-    if (retryTimer) clearTimeout(retryTimer);
+    retryManager.clear();
     if (interval) clearInterval(interval);
     debounceTimer = null;
-    retryTimer = null;
     interval = null;
 
     if (typeof window !== "undefined") {
