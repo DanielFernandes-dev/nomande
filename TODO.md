@@ -818,23 +818,23 @@ src-tauri/dist/js/
 | `retryManager` | Gerenciar tentativas e backoff |
 
 - [x] Congelar os contratos públicos `createAuth()`, `createStorage()`, `createSync()` e `createSupabaseRemote()`. (mantidos e cobertos pela suíte)
-- [x] Extrair `auth/` preservando o comportamento do login, refresh e deep link. (parcial: `sessionManager` e `deepLinkHandler`; `authClient` ainda na fachada)
+- [x] Extrair `auth/` preservando o comportamento do login, refresh e deep link. (`authClient`, `sessionManager`, `deepLinkHandler`)
 - [x] Extrair `storage/` preservando chaves, formato e compatibilidade. (parcial: `model.js` puro; persistência/chaves ainda em `storage.js`)
-- [x] Extrair `sync/` preservando push, pull, merge, retry e status. (parcial: `cursor`, `mergeResolver`, `remoteAdapter`, `pushService`, `pullService`; orquestração/retry em `sync.js`)
+- [x] Extrair `sync/` preservando push, pull, merge, retry e status. (`cursor`, `mergeResolver`, `remoteAdapter`, `pushService`, `pullService`, `retryManager`; orquestração/status em `sync.js`)
 - [x] Criar `errors/` somente se houver erros distintos a classificar. (não aplicável por enquanto)
 - [x] Mover uma responsabilidade por vez, mantendo `npm test` verde. (cada extração em commit próprio)
 - [x] Não criar abstração nova sem problema identificado. (extrações motivadas pelo acoplamento atual)
-- [ ] Ao final, mapear código morto/exports não usados e remover apenas com cobertura e validação.
+- [x] Ao final, mapear código morto/exports não usados e remover apenas com cobertura e validação. (removido export interno de `isObject`; demais exports têm consumidor)
 - [x] Confirmar que telas e actions continuam usando os mesmos contratos. (imports e testes de paridade verificados)
 
 **Critério:** reorganizar arquivos, isoladamente, não altera o comportamento observável do app.
 
 **Resultado parcial (2026-12-07):**
 
-- Extraídos: `core/auth/sessionManager.js`, `core/auth/deepLinkHandler.js`, `core/storage/model.js` e `core/sync/{cursor,mergeResolver,remoteAdapter,pushService,pullService}.js`.
+- Extraídos: `core/auth/{authClient,sessionManager,deepLinkHandler}.js`, `core/storage/model.js` e `core/sync/{cursor,mergeResolver,remoteAdapter,pushService,pullService,retryManager}.js`.
 - `createAuth`, `createStorage`, `createSync` e `createSupabaseRemote` continuam nos mesmos caminhos públicos; telas e actions não mudaram de contrato.
 - `npm test` **35/35** após cada extração.
-- Pendente: separar `authClient`, retry/status do motor, mapear exports não usados e concluir a extração de storage.
+- Pendente: concluir a extração de storage (namespace/chaves/persistência) e avaliar a separação do status do motor.
 
 #### F2.18 — Fase 4: armazenamento local e migrações
 
