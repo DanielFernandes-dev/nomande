@@ -1325,6 +1325,375 @@ export const appFlow = {
 - [x] Nenhum commit ou push sem comando explícito.
 
 ---
+
+## Feature 4 — Markdown nas notas
+
+**Status:** 📝 planejada — nenhum código alterado
+**Prioridade:** 4 (pode começar depois de fechar a F2.19 ou em paralelo, desde que não toque no contrato de sync)
+**Referências:** `docs/ESCRITA_DE_NOTAS.md`, `README.md` (conta/sync/persistência) e este checklist
+**Objetivo:** permitir escrever, editar e visualizar Markdown dentro das notas, mantendo o `content` como texto Markdown puro, o armazenamento local-first, a outbox, o LWW/tombstones e a compatibilidade com notas e backups antigos.
+
+> **Regras desta frente:**
+> - Uma fase por vez; só avançar com a suíte verde e o resultado registrado.
+> - Nenhuma alteração de schema, `DATA_VERSION`, outbox, cursores ou regras de merge por causa do Markdown.
+> - HTML renderizado **nunca** vai para o `localStorage` nem para o Supabase.
+> - Nenhum commit/push, migration ou instalação no aparelho sem pedido explícito.
+> - Pedir a porta ADB atual antes de qualquer build/instalação.
+
+### Diagnóstico confirmado no código
+
+- [x] O campo atual é `input type="text"` de linha única (`#message-input`) e o Enter envia (`chatScreen.js`).
+- [x] O envio passa por `actions.messages.send`, grava com `storage.saveMessages` e registra `messages/upsert` na outbox.
+- [x] A conversa recebe `updated_at` só no envio de nota nova; editar/excluir nota não reordena a lista.
+- [x] A renderização atual usa `escapeHtml(message.content)` dentro de `.message-text`; não há interpretação de marcação.
+- [x] A edição usa o modal genérico (`#modal-input`, linha única) e `actions.messages.edit`.
+- [x] O backup exporta o `content` como texto e a importação usa o mesmo normalizador.
+- [x] O sync envia `content` cru ao Supabase; o pull faz LWW por `updated_at` e tombstones por `deleted_at`.
+- [x] O projeto não tem bundler: são módulos ES estáticos em `src-tauri/dist/`, com dependências vendorizadas (ex.: `js/vendor/supabase.js`).
+- [x] O CSP é `script-src 'self'`, sem `unsafe-eval`; qualquer biblioteca precisa ser local e não pode depender de CDN.
+- [x] A suíte atual é **39/39**; o teste "conteúdo do usuário é renderizado como texto" é o principal contrato a preservar/adaptar.
+
+### Decisões adaptadas ao sistema atual
+
+| Tema | Instrução original | Decisão para o Nômade |
+| --- | --- | --- |
+| Dependências | Avaliar/instalar Marked + DOMPurify | Vendorizar builds ESM fixos em `js/vendor/` (como o Supabase), sem CDN e sem dependência nova de runtime no `package.json`. CSP continua `script-src 'self'`. |
+| Versões | "versões compatíveis" | Fixar as versões auditadas em 2026-12-08: **marked 18.4.1** (MIT) e **dompurify 3.5.1** (MPL-2.0 OR Apache-2.0). Revalidar antes do vendor. |
+| Modelo de dados | `content` em Markdown, sem HTML | Mantido. Nenhuma coluna nova, nenhuma migration, nenhum `DATA_VERSION` novo. |
+| HTML bruto | Desabilitado | O HTML escrito pelo usuário é exibido como **texto literal** (escapado no parser), não interpretado nem removido silenciosamente. O sanitizador é a segunda barreira. |
+| Imagens | Adiadas | Desabilitadas na v1, tanto `![](...)` quanto `<img>`. |
+| Enter | Enter quebra linha; Shift+Enter quebra linha | Em `textarea`, Enter e Shift+Enter quebram linha (comportamento nativo). **Ctrl+Enter / Cmd+Enter envia.** O botão de envio continua. |
+| Pré-visualização | Abas no Android; split no desktop | Abas **Escrever/Prévia** no celular e no desktop. Split view fica para depois. |
+| Barra de ferramentas | Negrito, itálico, título, lista, citação, código, link | Incluída na v1, inserindo a sintaxe na seleção. Atalhos de teclado (Ctrl+B etc.) ficam para depois. |
+| Rascunho | "Preservar rascunhos" | Rascunho **em memória, por conversa**, substituindo o campo único compartilhado atual. Não persiste após fechar o app e não vai para a outbox. |
+| Links | Protocolos controlados; abrir fora | Somente `http:` e `https:`. Renderizar com `rel="noopener noreferrer"` e abrir pelo mecanismo externo já usado no login (`plugin:opener\|open_url`, com fallback `window.open`). |
+| Testes | Parser isolado em Node | Testes no navegador (Playwright), porque o DOMPurify depende do DOM e os vendors ESM são `.js` em um pacote sem `"type": "module"`. |
+| Dois aparelhos | Validar em dois dispositivos | Simulação headless no plano; validação física continua pendente, como na Feature 2. |
+| Commits | Uma etapa por commit | Uma fase por vez, mas **commit só com pedido explícito** (regra do projeto). |
+
+**O que fica da instrução original:** sintaxe básica, módulos separados de parser/renderer/sanitizer, Marked + DOMPurify, sanitização obrigatória, edição pelo fluxo existente, `content` como Markdown, compatibilidade com notas antigas, backup/sync sem HTML, testes de segurança e fases separadas.
+
+**O que sai ou fica para depois:** tabelas, listas de tarefas, realce de sintaxe, índice automático, imagens, prévia de links, atalhos de teclado, visualização dividida no desktop e validação física entre dois aparelhos. Nada disso deve atrasar a v1.
+
+### Escopo da primeira versão
+
+| Sintaxe | Resultado |
+| --- | --- |
+| `# Título` … `######` | Títulos (h1–h6; o CSS hierarquiza) |
+| `**texto**` | Negrito |
+| `*texto*` / `_texto_` | Itálico |
+| `~~texto~~` | Riscado |
+| `- item` / `* item` | Lista não ordenada |
+| `1. item` | Lista ordenada |
+| `> texto` | Citação |
+| `` `código` `` | Código em linha |
+| Bloco com três crases | Bloco de código |
+| `[texto](https://...)` | Link http/https |
+| `---` | Separador horizontal |
+| Linha em branco | Parágrafo |
+
+**Fora da v1:** HTML interpretado, imagens, tabelas, task lists, realce de sintaxe, notas de rodapé, índice, prévia de link e split view.
+
+### Arquitetura proposta
+
+```text
+src-tauri/dist/js/
+├── core/
+│   ├── markdown/
+│   │   ├── markdownConfig.js      # opções, allowlist de tags/atributos, protocolos
+│   │   ├── markdownParser.js      # marked + HTML bruto literal + imagens desligadas
+│   │   ├── markdownSanitizer.js   # DOMPurify + hooks de link
+│   │   └── markdownRenderer.js    # render(markdown) → HTML seguro
+│   ├── openExternal.js            # extraído de auth.js (Tauri opener + fallback)
+│   ├── storage/
+│   └── sync/
+├── ui/
+│   ├── markdownEditor.js          # toolbar + abas + prévia (reutilizado no composer e no modal)
+│   └── overlays.js
+├── screens/
+│   └── chatScreen.js
+├── actions/
+│   └── messages.js                # sem mudança de contrato
+└── vendor/
+    ├── marked.esm.js              # marked 18.4.1
+    ├── purify.esm.js              # dompurify 3.5.1
+    └── README.md                  # versão, licença, origem e checksum
+```
+
+**Fluxo de renderização:**
+
+```text
+Markdown original (content)
+        ↓
+markdownParser (marked; gfm + breaks; HTML bruto escapado; sem imagens)
+        ↓
+markdownSanitizer (DOMPurify; allowlist restrita; links http/https)
+        ↓
+markdownRenderer
+        ↓
+HTML seguro → .message-text / prévia
+```
+
+**Contrato dos módulos:**
+
+- `markdownRenderer.render(markdown)` recebe string e devolve **somente HTML sanitizado**.
+- Parser e sanitizer não acessam storage, sync, DOM da tela nem `localStorage`.
+- A UI nunca insere `message.content` diretamente em `innerHTML`.
+- O `escapeHtml` continua obrigatório em nomes de conversa, tags, atributos `data-*` e qualquer conteúdo fora das notas; o renderer substitui apenas o texto da nota.
+- `actions.messages.send/edit` continuam recebendo/salvando **texto Markdown**, nunca HTML.
+
+**Sanitizador (mínimo):**
+
+- Tags permitidas: `p`, `br`, `strong`, `em`, `del`, `h1`–`h6`, `ul`, `ol`, `li`, `blockquote`, `code`, `pre`, `a`, `hr`.
+- Atributos permitidos: `href` e `title`; `target`/`rel` forçados nos links.
+- Sem `img`, `iframe`, `svg`, `math`, `style`, `script`, `object`, `embed`, `form`, `input`, `button`, `video`, `audio` ou `table`.
+- Sem `style`, `id`, `class`, `src`, `srcset` ou atributos `on*`.
+- Protocolos de link: apenas `http:` e `https:`; `javascript:`, `data:`, `vbscript:` e relativos perigosos são bloqueados.
+- O sanitizador roda também no conteúdo importado de backup e no que vem do Supabase.
+
+### Comportamento do editor
+
+- **Composer:** `textarea` multilinha, com crescimento automático até um limite (ex.: 30–40% da altura da tela) e rolagem interna depois.
+- **Teclas:** Enter/Shift+Enter quebram linha; Ctrl+Enter/Cmd+Enter envia; botão de envio sempre disponível.
+- **Vazio:** texto só com espaços continua não criando nota.
+- **Rascunho:** `Map<chatId, texto>` em memória; restaura ao reabrir a conversa; limpa ao enviar; não sincroniza.
+- **Abas:** “Escrever” mostra o textarea; “Prévia” mostra o HTML sanitizado atualizado a cada `input`. A prévia não é editável.
+- **Toolbar:** negrito, itálico, título, lista, citação, código e link; inserem a sintaxe na seleção (ou um placeholder, sem seleção) e devolvem o foco ao textarea.
+- **Modal de edição:** textarea multilinha + abas/prévia + toolbar, preenchido com o Markdown original; cancelar não altera; salvar chama `actions.messages.edit` (mesmo contrato/outbox).
+- **Acessibilidade:** botões com `aria-label`, abas com estado selecionado e foco visível.
+
+### Renderização e CSS
+
+- Trocar `escapeHtml(message.content)` por `markdownRenderer.render(message.content)` em `renderMessages()`.
+- Manter `.message-bubble`, `data-msg-id`, `own/other`, hora e eventos de editar/excluir/toque longo.
+- Adicionar uma classe compartilhada (ex.: `.markdown-body`) em `.message-text` e na prévia para centralizar os estilos.
+- Estilos: títulos, parágrafos, listas, citação, `code`/`pre`, links, `hr`, espaçamento e hierarquia.
+- Evitar transbordo horizontal: `overflow-wrap: anywhere` no corpo e `overflow-x: auto` em `pre`; testar em 420 px.
+- Links: delegar o clique em `.markdown-body a[href]`, bloquear navegação interna e abrir externamente; validar no Android.
+- **Desempenho:** `renderMessages()` reinterpreta todas as notas a cada envio. Medir com notas longas (ex.: 200 notas/2 KB); se necessário, memoizar por `id + updated_at` em um `Map` limitado. Não bloquear a v1 por isso.
+
+### Compatibilidade, backup e sincronização
+
+- Notas antigas são texto simples, que também é Markdown válido; continuam abrindo.
+- Caracteres que ativam Markdown (`#`, `*`, `-`, `>`, crases, links) passam a formatar. Isso é esperado; o texto original permanece intacto no `content` e no backup.
+- HTML bruto antigo (ex.: uma nota com `<b>`) aparece literalmente, não é interpretado.
+- Exportação/importação continuam copiando o `content` cru; nenhum HTML é gravado.
+- Um backup antigo importado é renderizado pelo mesmo pipeline sanitizado.
+- O pull continua trazendo Markdown cru; a renderização acontece só na tela.
+- **Não** alterar `DATA_VERSION`, chaves, outbox, cursores, LWW, tombstones, RLS, schema ou migrations.
+- O Markdown funciona offline porque toda a interpretação é local.
+
+### Segurança
+
+- [ ] Nenhum conteúdo do usuário é tratado como HTML confiável.
+- [ ] HTML bruto é exibido como texto (não interpretado).
+- [ ] O sanitizador usa allowlist, não blocklist.
+- [ ] `javascript:`, `data:`, `vbscript:` e URLs relativas perigosas são bloqueados.
+- [ ] Atributos de evento (`onerror`, `onclick`, etc.) nunca sobrevivem.
+- [ ] `img`, `iframe`, `script`, `style`, `svg`, `object`, `embed` e formulários são removidos.
+- [ ] Links externos usam `rel="noopener noreferrer"` e abrem fora do WebView.
+- [ ] O mesmo pipeline vale para notas antigas, importadas e vindas do Supabase.
+- [ ] O CSP continua sem `unsafe-eval`; nenhuma biblioteca usa CDN.
+
+**Vetores mínimos de teste:**
+
+```text
+<script>window.__xss = 1</script>
+<img src=x onerror="window.__xss = 2">
+<a href="javascript:window.__xss = 3">clique</a>
+[clique](javascript:window.__xss = 4)
+[clique](data:text/html,<script>...</script>)
+**<svg onload="window.__xss = 5">**
+`<img src=x onerror="window.__xss = 6">`
+```
+
+### Fases de implementação
+
+#### F4.0 — Auditoria e linha de base
+
+- [ ] Ler `chatScreen.js`, `actions/messages.js`, `storage.js`, `model.js`, `overlays.js`, `modal.js`, CSS do chat, `index.html`, `tauri.conf.json` e `tests/parity.test.mjs`.
+- [ ] Rodar `npm test` e registrar **39/39** antes de qualquer mudança.
+- [ ] Rodar `git status` e `git diff --check`; working tree limpo.
+- [ ] Confirmar que o teste de XSS atual (`.message-text` como texto) continua válido com HTML bruto literal.
+- [ ] Registrar versões/licenças de marked e dompurify e o tamanho dos arquivos vendorizados.
+- [ ] Nenhuma alteração de código nesta fase.
+
+**Aceite:** linha de base registrada e nenhum arquivo modificado.
+
+#### F4.1 — Vendor das bibliotecas
+
+- [ ] Copiar os builds ESM de **marked 18.4.1** e **dompurify 3.5.1** para `src-tauri/dist/js/vendor/`.
+- [ ] Usar extensão **`.js`** (não `.mjs`), porque o servidor de testes só mapeia `.js` para `text/javascript` e os módulos são carregados pelo navegador.
+- [ ] Criar `js/vendor/README.md` com versão, licença, origem, data e checksum dos dois arquivos.
+- [ ] Incluir os textos de licença (MIT / MPL-2.0 OR Apache-2.0).
+- [ ] Não adicionar dependência de runtime ao `package.json`; não usar CDN.
+- [ ] Smoke test: importar os dois módulos e chamar `marked.parse` + `DOMPurify.sanitize` sem erro no Chrome.
+- [ ] Confirmar que o CSP atual (`script-src 'self'`) é suficiente e registrar o tamanho no README do vendor.
+
+**Aceite:** páginas carregam as duas bibliotecas localmente, sem erro de console e sem alteração de CSP.
+
+#### F4.2 — Núcleo Markdown
+
+- [ ] Criar `core/markdown/markdownConfig.js` com opções (gfm, breaks), allowlist de tags/atributos e protocolos.
+- [ ] Criar `markdownParser.js` com marked; HTML bruto escapado; imagens desabilitadas; `async: false`.
+- [ ] Criar `markdownSanitizer.js` com DOMPurify, allowlist restrita, bloqueio de protocolos e hook de `target`/`rel`.
+- [ ] Criar `markdownRenderer.js` expondo `render(markdown)` → HTML seguro.
+- [ ] Garantir que texto vazio retorna string vazia (ou parágrafo vazio) sem erro.
+- [ ] Garantir que o parser não toca em storage/sync/DOM da tela.
+- [ ] Extrair `openExternal` de `auth.js` para `core/openExternal.js` e reutilizar no login e nos links.
+
+**Aceite:** renderizar cada sintaxe da v1 e bloquear os vetores de segurança, sem erros no console.
+
+#### F4.3 — Testes isolados do parser e da segurança
+
+- [ ] Adicionar testes de renderização para títulos, negrito, itálico, riscado, listas, citação, código, link, `hr` e múltiplos parágrafos.
+- [ ] Testar linhas simples, múltiplas linhas e texto antigo sem marcação.
+- [ ] Testar HTML bruto literal (`<b>`, `<script>`, `<img>` aparecem como texto).
+- [ ] Testar todos os vetores da seção de segurança e afirmar que `window.__xss` continua `undefined`.
+- [ ] Testar links `javascript:`, `data:` e `vbscript:` (não viram `href` clicável).
+- [ ] Testar código contendo HTML e caracteres especiais.
+- [ ] Atualizar/renomear o teste atual de XSS para cobrir o pipeline Markdown.
+- [ ] Manter o padrão Playwright; não importar os vendors ESM diretamente no Node.
+
+**Aceite:** novos testes passam e a suíte antiga continua verde.
+
+#### F4.4 — Editor multilinha no composer
+
+- [ ] Trocar `#message-input` de `input` para `textarea` (mesmo ID; ajustar CSS).
+- [ ] Enter/Shift+Enter quebram linha; Ctrl+Enter/Cmd+Enter envia; botão envia.
+- [ ] Manter `trim`, bloqueio de vazio, limpeza após envio, foco e rolagem.
+- [ ] Implementar rascunho em memória por `chatId` (salvar ao sair, restaurar ao entrar, limpar ao enviar).
+- [ ] Crescimento automático do textarea até um limite, com rolagem interna depois.
+- [ ] Ajustar `page.fill("#message-input", ...)` e os testes existentes se necessário.
+- [ ] Testar envio com Enter (deve criar parágrafo, não enviar) e com Ctrl/Cmd+Enter.
+
+**Aceite:** notas multilinha são criadas e persistidas; o envio acidental por Enter deixa de existir; rascunho por chat funciona na mesma sessão.
+
+#### F4.5 — Pré-visualização e barra de ferramentas
+
+- [ ] Adicionar abas “Escrever/Prévia” no composer, com estado acessível.
+- [ ] Prévia renderiza com `markdownRenderer` e atualiza a cada `input`, sem permitir edição.
+- [ ] Criar `ui/markdownEditor.js` reutilizável (textarea + abas + toolbar + preview).
+- [ ] Implementar a toolbar: negrito, itálico, título, lista, citação, código e link.
+- [ ] Inserir a sintaxe na seleção (ou placeholder) e devolver o foco/seleção ao textarea.
+- [ ] Garantir que a prévia também é sanitizada.
+- [ ] Testar no viewport de 420 px (sem overflow).
+
+**Aceite:** a prévia reflete o Markdown e a toolbar insere a sintaxe correta sem quebrar a seleção.
+
+#### F4.6 — Renderização das notas e CSS
+
+- [ ] Usar `markdownRenderer.render(message.content)` em `renderMessages()`.
+- [ ] Inserir o HTML sanitizado em `.message-text` (com `.markdown-body`), mantendo `data-msg-id`, `own/other`, hora e listeners.
+- [ ] Delegar cliques em links para `openExternal`; impedir navegação interna.
+- [ ] Adicionar estilos de títulos, parágrafos, listas, citação, código, links e `hr`.
+- [ ] Garantir `overflow-wrap` e `pre { overflow-x: auto }`; testar URLs e blocos longos em 420 px.
+- [ ] Manter o estado vazio “Nenhuma nota ainda” e o scroll para o fim.
+- [ ] Testar nota com Markdown, nota antiga, HTML bruto literal e link.
+
+**Aceite:** notas formatadas aparecem corretamente e continuam seguras; nada transborda na tela pequena.
+
+#### F4.7 — Edição multilinha
+
+- [ ] Estender o modal (ou criar um editor dedicado) para aceitar `textarea` multilinha.
+- [ ] Preencher com o Markdown original; abas de prévia e toolbar no modal.
+- [ ] Salvar via `actions.messages.edit` (sem segundo caminho de persistência).
+- [ ] Cancelar não altera a nota; editar para vazio mantém o comportamento atual (rejeita sem toast).
+- [ ] Preservar o fluxo de toque longo → Editar nota → Salvar.
+- [ ] Garantir que o conteúdo salvo é Markdown, não HTML.
+- [ ] Testar edição de nota multilinha, cancelamento e exclusão.
+
+**Aceite:** editar uma nota formatada preserva a sintaxe original e atualiza `updated_at`/outbox como antes.
+
+#### F4.8 — Compatibilidade com backup e sync
+
+- [ ] Confirmar que `content`, `DATA_VERSION`, chaves, outbox e cursores não mudaram.
+- [ ] Testar exportação/importação com Markdown e com backup antigo.
+- [ ] Testar pull/merge com `content` Markdown (sem HTML) e com nota antiga.
+- [ ] Confirmar que o push envia o Markdown cru e que nenhum HTML é gravado.
+- [ ] Simular edição offline e convergência com a nuvem.
+- [ ] Confirmar que a nota continua funcionando após reiniciar o app (persistência local).
+- [ ] Não alterar LWW, tombstones, schema ou migrations.
+
+**Aceite:** o contrato de dados/sync permanece idêntico; apenas a apresentação mudou.
+
+#### F4.9 — Regressão e segurança final
+
+- [ ] Rodar a suíte completa e registrar o novo total.
+- [ ] Revisar manualmente todos os vetores de XSS (incluindo importação e conteúdo remoto).
+- [ ] Confirmar ausência de erros no console e de violações de CSP.
+- [ ] Medir renderização de notas longas; memoizar se necessário.
+- [ ] Revisar acessibilidade do editor (foco, labels, abas).
+- [ ] Atualizar a contagem de testes no `README.md` e neste TODO.
+- [ ] Revisar o `docs/ESCRITA_DE_NOTAS.md` para refletir o novo fluxo.
+
+**Aceite:** suíte verde, sem regressão de segurança, performance aceitável e documentação sincronizada.
+
+#### F4.10 — Validação Android e desktop
+
+- [ ] Pedir a porta ADB atual antes do build.
+- [ ] Rodar `npm run tauri -- android build --debug --target aarch64`.
+- [ ] Instalar com `adb install -r` e abrir no Galaxy A05.
+- [ ] Validar: escrever multilinha, Enter versus Ctrl+Enter, prévia, toolbar, nota formatada, edição, exclusão, link externo, offline e reinício.
+- [ ] Validar tema/dark, teclado virtual, rolagem, blocos de código e URLs longas.
+- [ ] Validar no desktop (teclado e janela redimensionada).
+- [ ] Registrar resultado e pendências neste checklist.
+- [ ] Atualizar `README.md` (funcionalidades, estrutura, testes, limitações) e `ARCHITECTURE.md` se necessário.
+- [ ] Não commitar/push sem pedido explícito.
+
+**Aceite:** Markdown validado no aparelho e no desktop, com resultado registrado.
+
+### Critérios de aceite da Feature 4
+
+- [ ] Notas aceitam múltiplas linhas (Enter/Shift+Enter).
+- [ ] Ctrl+Enter/Cmd+Enter e o botão enviam a nota.
+- [ ] Markdown básico funciona: títulos, negrito, itálico, riscado, listas, citação, código, link e `hr`.
+- [ ] Pré-visualização funciona no composer e na edição.
+- [ ] A toolbar insere a sintaxe na seleção.
+- [ ] Edição preserva a sintaxe Markdown original.
+- [ ] Notas antigas continuam abrindo e podem ser editadas.
+- [ ] HTML bruto aparece como texto; imagens e HTML interpretado estão desabilitados.
+- [ ] O armazenamento continua usando `content`; nenhum HTML é salvo.
+- [ ] O Supabase recebe Markdown, não HTML.
+- [ ] Backup e importação preservam o Markdown.
+- [ ] A renderização é segura contra XSS (incluindo importação e nuvem).
+- [ ] Links só usam `http:`/`https:` e abrem fora do WebView.
+- [ ] O editor funciona offline.
+- [ ] Nenhuma mudança em `DATA_VERSION`, chaves, outbox, cursores, LWW, tombstones, RLS ou schema.
+- [ ] Android e desktop foram testados.
+- [ ] Todos os testes anteriores continuam passando.
+
+### Riscos e cuidados
+
+- **Código de terceiros:** vendorizar marked/dompurify exige fixar versão, licença e checksum; revisar atualizações de segurança manualmente.
+- **Compatibilidade entre versões:** marked e dompurify precisam ser testados juntos (HTML bruto, links, código).
+- **CSP:** confirmar que nenhuma biblioteca usa `eval`/`Function`; não relaxar o CSP.
+- **`innerHTML`:** só pode receber a saída do renderer sanitizado; nunca `message.content` cru.
+- **Regressão de XSS:** o teste atual de conteúdo como texto precisa continuar válido com HTML bruto literal.
+- **Desempenho:** reparsear todas as notas a cada envio pode pesar; medir antes de otimizar.
+- **Teclado móvel:** Enter deve quebrar linha; o envio fica no botão/Ctrl+Enter; testar no Android.
+- **Links:** o opener do Tauri pode falhar; manter fallback e não navegar o WebView para fora do app.
+- **Notas antigas:** caracteres Markdown passam a formatar; avisar na documentação e preservar o texto original no backup.
+- **Contrato de sync:** qualquer tentação de enviar HTML ou adicionar coluna deve ser rejeitada nesta feature.
+- **Testes:** usar `.js` nos vendors e manter os testes no navegador; não introduzir jsdom só para esta feature.
+
+### Ordem recomendada
+
+1. F4.0 — auditoria e linha de base.
+2. F4.1 — vendor das bibliotecas.
+3. F4.2 — núcleo (parser/sanitizer/renderer).
+4. F4.3 — testes do parser e segurança.
+5. F4.4 — composer multilinha.
+6. F4.5 — prévia e toolbar.
+7. F4.6 — renderização das notas e CSS.
+8. F4.7 — edição multilinha.
+9. F4.8 — compatibilidade com backup/sync.
+10. F4.9 — regressão e segurança final.
+11. F4.10 — Android/desktop e documentação.
+
+> Implementar **uma fase por pedido**, parando para registrar o resultado e validar antes de avançar. Sem commit/push sem autorização explícita.
+
+---
 ## Pendências imediatas
 
 1. **Sync entre dois aparelhos:** validar fisicamente com duas instalações (backend/RLS já validados com dois usuários temporários).
@@ -1333,9 +1702,10 @@ export const appFlow = {
 4. **APK release assinado:** decidir sobre desinstalar a build debug para instalar a release (a nuvem preserva os dados; o cache local e a sessão são apagados).
 5. **F2.19 — `revision` e conflitos:** definir contrato de escrita (`revision`, `baseRevision`, resposta de conflito) e migrations incrementais antes de produção.
 6. **Porta ADB:** solicitar a porta atual antes de qualquer build/instalação; ela muda quando o Wi-Fi é reciclado.
+7. **Feature 4 — Markdown:** plano e checklist prontos acima; começar pela F4.0 quando autorizado.
 
 ---
 
 ## Próximas features
 
-_Aguardando você enviar a próxima. Cada uma será adicionada aqui com o mesmo nível de detalhe antes da execução._
+_A próxima feature planejada é a **Feature 4 — Markdown nas notas** (seção acima). Ela será implementada por fases, uma por pedido, começando pela F4.0._
