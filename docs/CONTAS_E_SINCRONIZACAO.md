@@ -84,7 +84,7 @@ O que este sistema **não** faz:
 | `src-tauri/dist/js/core/sync/cursor.js` | Cursor composto, sobreposição e quoting do PostgREST. |
 | `src-tauri/dist/js/core/sync/mergeResolver.js` | Conciliação LWW e tombstones no pull. |
 | `src-tauri/dist/js/core/sync/pushService.js` | Envio da outbox e mapeamento de linhas. |
-| `src-tauri/dist/js/core/sync/pullService.js` | Pull paginado, merge e avanço de cursores. |
+| `src-tauri/dist/js/core/sync/pullService.js` | Pull paginado, merge sobre o estado atual e avanço de cursores. |
 | `src-tauri/dist/js/core/sync/retryManager.js` | Backoff exponencial das tentativas. |
 | `src-tauri/dist/js/main.js` | Composição do app, bootstrap, gate de sessão, ciclo de sync, migração e logout. |
 | `src-tauri/dist/js/screens/authScreen.js` | Tela de login e mensagens de erro/configuração. |
@@ -695,6 +695,7 @@ remova a flag manualmente e recrie `nomande.data`; isso não é um fluxo de prod
 - **Idempotência:** upsert por `id` e update de tombstones podem ser repetidos sem duplicar.
 - **Cursor por tabela:** `chats`, `messages` e `tags` têm cursores independentes.
 - **Servidor manda no relógio:** o trigger sobrescreve `updated_at` com `now()` do PostgreSQL.
+- **Merge sobre o estado atual:** o pull relê os dados imediatamente antes de gravar e aplica as linhas recebidas sobre essa leitura; edições locais feitas durante o ciclo não são descartadas.
 
 ### 7.2 Constantes
 

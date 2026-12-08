@@ -457,6 +457,8 @@ Supabase:
 - [ ] Adicionar testes de conflito local/remoto, falha de rede e sessão revogada.
 - [x] Documentar os testes manuais de RLS e deep link (ver F2.12 e `README.md`).
 
+**Resultado (2026-12-07):** `npm test` **39/39**. Novo teste “edição local durante o pull não é perdida” cobre a regressão encontrada no aparelho: o merge do pull passou a ser aplicado sobre o estado atual, relido no momento da gravação. Os testes manuais de sync, exportação, importação e conta estão registrados na F2.12.
+
 #### F2.12 — Build e validação no aparelho
 
 - [x] Solicitar a porta ADB antes do build. (Galaxy A05; a porta mudou para `192.168.0.6:36753` depois de reciclar o Wi-Fi)
@@ -469,6 +471,17 @@ Supabase:
 - [x] Validar logout, reinstalação e restauração. (logout apagou o cache local e voltou ao login; novo login Google restaurou conversas/notas do Supabase. Reinstalação do APK de release assinado ainda pendente de decisão)
 - [x] Validar com você e registrar o resultado.
 - [x] Testar o callback com `adb shell am start -a android.intent.action.VIEW -d "com.nomande.app://auth/callback" com.nomande.app`. (cold start com código inválido não derrubou a sessão nem apagou dados)
+
+**Resultado (2026-12-07 — sync, exportação, importação e conta):**
+
+- ADB `192.168.0.6:40795` (`SM-A055M`, Android 15). APK debug reinstalado com `adb install -r`, mesma assinatura, sem apagar dados.
+- Conta: sessão Google restaurada pelo keyring (`nomande.auth`), namespace `nomande.data.<uid>`, flag de migração e outbox presentes; Perfil exibiu nome, e-mail, 1 conversa, 3 notas e último sync.
+- Sync: renomear a conversa gerou outbox, push e pull; o nome refletiu no Supabase e o “Último sync” avançou de 05/12 para 07/12. Nome original restaurado ao final.
+- Exportação: `storage.export()` devolveu `version: 1` com `chats`, `messages`, `tags` (931 bytes).
+- Importação: round-trip do próprio backup manteve os dados idênticos; backup sem `version` (formato antigo) foi aceito; dados inválidos e `version` futura foram recusados sem alterar o estado.
+- Achado: uma edição local feita enquanto um pull estava em andamento era sobrescrita pelo snapshot antigo. Reproduzido de forma determinística atrasando só o GET do pull; corrigido na F2.15 com teste de regressão.
+- Após a correção, o mesmo cenário (pull atrasado + duas edições) preservou a segunda edição no aparelho e a enviou ao Supabase; nome original restaurado, outbox vazia e nenhum crash.
+- Nenhum crash no `logcat` durante os testes.
 
 #### F2.13 — Documentação e release
 
@@ -490,7 +503,7 @@ Supabase:
 - Bootstrap assíncrono, restauração de sessão, gate obrigatório, reset de histórico em login/logout e tratamento de deep link no cold start/app aberto.
 - Plugins Tauri (`deep-link`, `opener`, `keyring-store`, `single-instance` no desktop), capabilities e CSP.
 - SQL de `profiles`, `chats`, `messages`, `tags`, triggers, índices, FK composta e RLS em `supabase/migrations/0001_accounts_and_sync.sql`.
-- Testes headless: **24/24 passando**.
+- Testes headless: **24/24** naquela rodada; **39/39** após as correções das F2.15–F2.18.
 
 **Validado contra o backend real:**
 
@@ -510,6 +523,19 @@ Supabase:
 
 **Observação de segurança:** a sessão completa fica no armazenamento protegido do sistema via keyring-store; dentro do Tauri ela não é gravada no `localStorage` comum. Fora do Tauri, o fallback em `localStorage` existe apenas para desenvolvimento/testes.
 
+### Rodada de validação — conta, exportação e importação (2026-12-07/08)
+
+- Aparelho: Galaxy A05 (`SM-A055M`, Android 15). Portas ADB usadas: `192.168.0.6:40795` (07/12) e `192.168.0.6:35875` (08/12). APK debug reinstalado com `adb install -r`, mesma assinatura, dados preservados.
+- Conta/sessão: `nomande.auth` lido de volta do keyring; `/auth/v1/user` respondeu `200` com o mesmo `id` do namespace; provedor `google`; refresh token presente. `nomande.auth`/`nomande.session` não aparecem no `localStorage` comum.
+- Reinício real: `am force-stop` + reabrir restaurou a mesma sessão sem passar pelo login (`expires_at` igual), com namespace, flag de migração e outbox intactos.
+- Namespace/isolamento: apenas `nomande.data.<uid>`; sem chave pré-conta `nomande.data`; namespace inexistente não expõe dados (`hasData=false`).
+- Perfil: nome, e-mail, avatar, status “Sincronizado” e botão “Sair”; sem aviso de sessão não persistente.
+- Logout (UI, sem efetivar): diálogo “Sair da conta? O cache local deste aparelho será apagado.” com “Sair” e “Cancelar”; cancelar manteve o Perfil, a sessão válida e a chave de dados. A saída real não foi executada para não apagar o cache.
+- Exportação (UI e storage): toast “Dados exportados”; backup com `version: 1` e as três tabelas; dados locais inalterados. No Android o arquivo não é salvo (limitação documentada do WebView).
+- Importação (UI e storage): round-trip manteve os dados idênticos; formato antigo sem `version` foi aceito; inválido e versão futura foram recusados com toast de erro, sem alterar o estado.
+- Sync (rodada anterior, chats não retestados a pedido): renomear a conversa gerou outbox, push e pull, o nome refletiu no Supabase e o “Último sync” avançou. Achado e correção: edição local durante um pull em andamento era perdida; agora sobrevive e é enviada.
+- Testes automatizados: **39/39**, incluindo a regressão “edição local durante o pull não é perdida”.
+
 ### Critérios de aceite
 
 - [ ] “Entrar com Google” abre o navegador do sistema e retorna ao app.
@@ -521,7 +547,7 @@ Supabase:
 - [x] Logout apaga o cache local da conta e retorna ao login.
 - [x] Duas contas não enxergam os dados uma da outra (RLS). (validado no backend com duas contas temporárias)
 - [x] Os dados legados migrados aparecem após a decisão de migração.
-- [x] A suíte atual continua passando e os novos testes cobrem os fluxos headless (24/24).
+- [x] A suíte atual continua passando e os novos testes cobrem os fluxos headless (39/39).
 
 ### Riscos e cuidados
 
@@ -548,7 +574,7 @@ Supabase:
 
 ### Refatoração planejada — F2.14 a F2.21
 
-**Status:** 🚧 em andamento — F2.14 concluída e primeiras correções da F2.15 implementadas; fases com schema/backend continuam pendentes
+**Status:** 🚧 em andamento — F2.14 a F2.18 concluídas localmente (F2.18 validada no aparelho); F2.19 (schema/revision) pendente
 **Prioridade:** 2.1
 **Referências:** `docs/CONTAS_E_SINCRONIZACAO.md` (comportamento atual) e commit `308cd58`
 **Objetivo:** melhorar organização interna, segurança e confiabilidade da sincronização sem perder dados nem alterar as funcionalidades existentes.
@@ -558,7 +584,7 @@ Supabase:
 > - Refatoração estrutural e mudança de comportamento ficam em commits separados.
 > - Nenhuma alteração de chave, formato local ou schema sem migração compatível.
 > - Nenhum commit/push, migration em produção ou instalação no aparelho sem pedido explícito.
-> - A suíte atual é o piso mínimo (24/24 no início; 35/35 após as correções); cada fase relevante adiciona regressão própria.
+> - A suíte atual é o piso mínimo (24/24 no início; 39/39 após as correções); cada fase relevante adiciona regressão própria.
 
 #### Decisões de produto preservadas
 
@@ -699,6 +725,7 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 - [ ] Fazer a resolução posterior gerar uma nova operação explícita.
 - [ ] Documentar o contrato antes de alterar tabela, migration ou motor de sync.
 - [ ] Validar primeiro em ambiente de desenvolvimento.
+- [x] Não perder edições locais feitas durante o pull: o merge é aplicado sobre o estado atual, relido de forma síncrona com a gravação. (regressão coberta por teste)
 
 **1.5 Pull, cursores e paginação**
 
@@ -717,6 +744,13 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 - Pendente: 1.2 (outbox versionada), 1.3/1.4 (revisão e conflito, dependem da migration da F2.19), 1.5 (métricas).
 - Commits: `302b546`, `3945505`, `4be822a`, `7185e21`; `npm test` **31/31**.
 
+**Resultado (2026-12-07):**
+
+- Achado no aparelho: uma edição local feita enquanto o pull estava em andamento era sobrescrita pelo snapshot tirado no início do ciclo.
+- Corrigido em `core/sync/pullService.js`: as linhas recebidas são acumuladas e o merge é aplicado sobre `storage.getAll()` relido imediatamente antes da gravação; o trecho é síncrono, então não há escrita local entre a leitura e o `replaceAll`.
+- Regressão “edição local durante o pull não é perdida” adicionada; `npm test` **39/39**.
+- Continua pendente: 1.1 (abortar HTTP em voo), 1.2 (outbox versionada), a parte transacional de 1.3/1.4 (`revision`) e 1.5 (métricas).
+
 #### F2.16 — Fase 2: autenticação, sessão e logout
 
 **2.1 Simplificar a gestão de sessão** (`core/auth.js`, `core/secureStore.js`, `main.js`)
@@ -731,10 +765,11 @@ Hoje existem duas representações: `nomande.auth` (SDK) e `nomande.session` (re
 
 **2.2 Melhorar a recuperação de sessão**
 
-- [ ] Validar o keyring no Android e no desktop. (exige teste no aparelho)
+- [x] Validar o keyring no Android. (sessão lida de volta após reinício real em 2026-12-08)
+- [ ] Validar o keyring no desktop. (pendente)
 - [x] Não cair silenciosamente para memória: informar na UI/log quando a sessão não for persistente. (aviso no Perfil + `isPersistent()`)
 - [x] Tratar divergência entre sessão do SDK e sessão normalizada. (teste com as duas presentes)
-- [x] Testar reinício, expiração e revogação. (divergência, expiração/refresh e revogação cobertos; reinício real no aparelho ainda pendente)
+- [x] Testar reinício, expiração e revogação. (divergência, expiração/refresh e revogação cobertos; reinício real no aparelho validado em 2026-12-08)
 
 **2.3 Logout seguro**
 
@@ -761,6 +796,16 @@ Fluxo proposto:
 - Concluído: fonte de verdade no SDK, aviso de sessão não persistente, recuperação isolada por conta, escolha explícita entre guardar e descartar pendências, centralização da normalização, fluxo único de expiração/refresh/revogação e testes de regressão.
 - Pendente: validação real do keyring, reinício real no aparelho, sincronização antes do logout, proteção da recuperação pelo armazenamento seguro e confirmação de sync antes de excluir o pacote.
 - `npm test` **35/35**.
+
+**Resultado (2026-12-08 — sistema de conta no aparelho):**
+
+- Sessão Google lida do keyring; `nomande.auth`/`nomande.session` ausentes do `localStorage` comum; `/auth/v1/user` respondeu `200` com o mesmo `id` do namespace; refresh token presente.
+- Reinício real (`am force-stop` + reabrir) restaurou a mesma sessão sem passar pelo login e com `expires_at` inalterado.
+- Namespace `nomande.data.<uid>` único, sem chave pré-conta, migração concluída e outbox vazia; namespace inexistente não expôs dados.
+- Perfil com nome, e-mail, avatar, status de sync e sem aviso de sessão não persistente. O diálogo de logout abriu com “Sair”/“Cancelar”; cancelar preservou a sessão, o cache e o Perfil.
+- Sincronização da conta: “Sincronizar agora” disparou um ciclo real autenticado (`Enviando…` → `Sincronizado`, toast “Sincronizado”) sem criar/editar/excluir chats. Dados e outbox ficaram inalterados, cursores `chats`/`messages` no formato composto `{ updated_at, id }` permaneceram, não surgiram chaves de outro uid e um namespace inexistente não expôs dados. Observação: o rótulo “Último sync” só avança quando há linha remota nova, pois `lastSync` deriva do cursor do servidor, não do horário da execução.
+- Exportação/importação revalidadas pela UI e pelo storage; `npm test` **39/39**.
+- Pendente: executar a saída real (apaga o cache), validar o keyring no desktop e testar o caminho de logout com pendências na outbox.
 
 #### F2.17 — Fase 3: modularização
 
@@ -868,6 +913,8 @@ src-tauri/dist/js/
 - [ ] Preservar as tabelas `profiles`, `chats`, `messages` e `tags`.
 - [ ] Avaliar `revision`, mecanismos de conflito, registro de operações, índices incrementais e retenção de tombstones.
 - [ ] Definir o contrato de escrita/atualização antes de alterar o schema.
+
+**Achado confirmado (2026-12-07):** o LWW compara o `updated_at` do cliente com o do servidor (o trigger sobrescreve com `now()`); relógios diferentes podem fazer uma edição local recente perder para uma linha remota mais antiga. A corrida de escrita local durante o pull foi corrigida na F2.15, mas o contrato definitivo continua exigindo `revision` monotônica do servidor, `baseRevision` no upsert e resposta explícita de conflito em vez de sobrescrita silenciosa.
 
 **5.2 Migrations**
 
