@@ -285,15 +285,73 @@ Isso substitui o comportamento antigo em que o botão voltar fechava o app imedi
 
 ### Conta, sessão e sincronização
 
-- O bootstrap restaura a sessão protegida antes de escolher a tela inicial.
-- Sem sessão, somente a tela `auth` é montada; as telas de dados não são acessíveis.
-- O login abre o navegador do sistema com PKCE e escuta o deep link no cold start (`get_current`) e com o app aberto (`deep-link://new-url`).
-- Callbacks duplicados e URLs fora de `com.nomande.app://auth/callback` são ignorados.
-- A sessão é persistida via `secureStore`; no Tauri ela usa o keyring do sistema e, fora dele (testes/desenvolvimento), cai no `localStorage`.
-- Cada conta tem seu próprio namespace de cache; trocar de conta recarrega o `storage` e zera a fila em memória.
-- A sincronização usa três tabelas (`chats`, `messages`, `tags`), com `updated_at` do servidor como referência e `deleted_at` como tombstone.
-- A outbox compacta operações por `(tabela, id)`, tenta novamente com backoff e não é realimentada pelo merge.
-- O motor sincroniza no login, na abertura, a cada 30 s em foreground, ao voltar a conexão, após escritas (com debounce) e pelo botão manual.
+O fluxo é **local-first com conta obrigatória** — não existe modo visitante. O bootstrap restaura a sessão protegida antes de escolher a tela inicial; sem sessão, somente a tela `auth` é montada e as telas de dados não são acessíveis.
+
+**Sessão**
+
+- O cliente Supabase usa PKCE, `persistSession`, `autoRefreshToken`, `detectSessionInUrl: false` e `storageKey: "nomande.auth"` gravado no armazenamento seguro.
+- O app mantém também um retrato normalizado em `nomande.session`. `restore()` prefere a sessão do SDK e usa o retrato como reserva; se nenhum existir, abre o login.
+- `expires_at` ausente ou a ≤ 30 s de expirar conta como expirada. A renovação tenta o SDK e depois `refreshSession`. Revogação (`invalid refresh token`, `refresh_token_not_found`, `invalid_grant`) limpa a sessão e volta ao login; falha de rede mantém a sessão local para uso offline.
+- Revogação **não** apaga o cache de dados: os dados ficam no namespace até um logout explícito ou limpeza do app.
+- O callback precisa acontecer no mesmo app e no mesmo armazenamento que iniciou o login. Outro navegador/aparelho, dados limpos ou troca de assinatura quebram o PKCE (`pkce_code_verifier_not_found`). Callbacks duplicados são ignorados; um `code` já usado não é reprocessado.
+
+**Logout**
+
+1. Para o sync (timers/listeners, invalida a geração e descarta resultados de requisições em voo).
+2. Se há pendências e o usuário não escolheu descartar, grava `nomande.recovery.<uid>` com dados e outbox.
+3. Encerra a sessão no Supabase (global; se falhar, `scope: "local"`).
+4. Remove `nomande.session` do armazenamento seguro.
+5. Só então apaga `nomande.data.<uid>`, `nomande.outbox.<uid>` e `nomande.lastSync.<uid>`. Se a preservação falhar, o namespace **não** é apagado.
+6. Volta ao login. No próximo login da **mesma conta**, a recuperação é devolvida ao namespace ativo e removida só depois de gravada no destino.
+
+O logout **não** remove a flag `nomande.migration.<uid>`, os caches de outras contas, os dados na nuvem nem a recuperação (até ser restaurada/descartada). A folha de ações oferece “Sair e guardar alterações” ou “Sair e descartar alterações” quando há pendências.
+
+**Migração pré-conta**
+
+A tela aparece somente se há sessão, a flag `nomande.migration.<uid>` ainda não é `done` e `nomande.data` (pré-conta) tem conteúdo. As escolhas e efeitos:
+
+| Escolha | Dados locais | Cursor | Outbox | Resultado |
+|---|---|---|---|---|
+| **Enviar este aparelho** | Copia `nomande.data` para o namespace. | Mantém o existente. | Mantém e adiciona tudo com `enqueueAll`. | Push do local; pull a partir do cursor (1970 se não houver). |
+| **Mesclar** | Copia `nomande.data` para o namespace. | **Zera** os cursores. | Adiciona tudo com `enqueueAll`. | Push do local; pull desde 1970; merge LWW. |
+| **Usar somente a nuvem** | Substitui o namespace por dados vazios. | **Zera** os cursores. | Zera a outbox. | Nada é enviado; pull desde 1970. |
+
+Em todas: o destino é gravado, relido e conferido antes de a decisão valer; em falha, a tela mostra o erro, `nomande.data` permanece e a flag **não** é gravada. Só depois do sucesso a flag vira `done` e `nomande.data` é removido. “Mesclar” não é merge de campo: é adotar o local, empurrar tudo e trazer tudo, resolvendo por registro com LWW.
+
+**Sincronização**
+
+- Três tabelas (`chats`, `messages`, `tags`), com `updated_at` do servidor como referência e `deleted_at` como tombstone.
+- Escrita é local-first: a UI lê/escreve no `localStorage`; a nuvem é assíncrona. A outbox compacta no máximo uma entrada por `(tabela, id)`.
+- Ciclo: push antes de pull; merge **last-write-wins** por registro; empate mantém o local; exclusão é soft delete.
+- Dispara no login, na abertura, a cada 30 s em foreground, ao voltar a conexão, após escritas (debounce de 1,2 s) e pelo botão **Sincronizar agora**.
+- Falhas usam backoff exponencial (2 s, 4 s, 8 s… até 60 s). `stop()` invalida a geração e descarta resultados de requisições em voo.
+- O pull usa cursor composto `(updated_at, id)` por tabela, páginas de 1000 linhas (até 50 páginas por tabela/ciclo) e 10 s de sobreposição. Ao atingir o teto com a última página cheia, agenda outro ciclo.
+- O merge do pull é aplicado sobre o estado relido imediatamente antes da gravação; edições locais feitas durante o ciclo não são descartadas.
+- Cursores só avançam depois de a gravação local dar certo. Se falhar, a próxima tentativa refaz a mesma janela.
+
+**Outbox e push**
+
+- Formato: `{ "chats": { "<id>": { "op": "upsert" | "delete", "at": "ISO" } }, "messages": { ... }, "tags": { ... } }`.
+- `at` é o horário local da mudança e serve para saber se a entrada mudou durante um flush; não é enviado ao servidor.
+- Uma nova operação no mesmo `(tabela, id)` substitui a anterior. Excluir uma conversa enfileira `delete` para cada nota e tag dela, além da própria conversa (por isso `pending` pode ser maior que os itens visíveis).
+- O upsert **não envia** `deleted_at`: em linha existente a coluna é preservada e o tombstone remoto não é revivido; em linha nova assume `null`.
+- `user_id` vem do uid ativo, nunca do registro local. A ordem `chats` → `messages` → `tags` garante a FK; notas/tags cujo pai não existe localmente são ignoradas.
+- Merge: tombstone de conversa remove também notas/tags locais; LWW é por registro inteiro; listas são ordenadas por `created_at`.
+
+**Constantes**
+
+| Constante | Valor | Efeito |
+|---|---|---|
+| `TABLES` | `chats`, `messages`, `tags` | Ordem de push e pull. |
+| `PAGE_SIZE` | 1000 | Linhas por página de pull. |
+| `EPOCH` | `1970-01-01T00:00:00.000Z` | Cursor inicial. |
+| `PULL_OVERLAP_MS` | 10 000 | Reconsulta os últimos 10 s a cada pull. |
+| `DEBOUNCE_MS` | 1200 | Espera após uma escrita antes de sincronizar. |
+| `MAX_RETRY_MS` | 60 000 | Teto do backoff. |
+| `intervalMs` | 30 000 (config) | Polling em foreground. |
+| Páginas por tabela | 50 | Limite de 50 mil linhas por tabela por ciclo. |
+
+**Status**: `local` (sem adaptador remoto), `idle`, `syncing`, `offline`, `error`. `lastSync` é o maior cursor entre as tabelas — o **watermark do servidor**, não o horário da tentativa; um pull sem linhas novas não muda o valor. `pending` é a soma das entradas da outbox, não a quantidade de conversas/notas.
 
 ### Segurança e privacidade
 
@@ -303,6 +361,19 @@ Isso substitui o comportamento antigo em que o botão voltar fechava o app imedi
 - A CSP limita `connect-src` ao próprio app e ao domínio do Supabase.
 - Conteúdo do usuário continua escapado na renderização; o login não altera essa regra.
 - O `config.js` não contém segredos: URL e anon key são públicas, e a proteção real é o RLS.
+
+### Modelo remoto (Supabase)
+
+Migration: [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migrations/0001_accounts_and_sync.sql).
+
+- Tabelas: `profiles` (populada pelo trigger a partir de `auth.users`), `chats`, `messages` e `tags`.
+- `chats`/`messages`/`tags` têm `id text` PK gerado no cliente, `user_id uuid` FK para `auth.users`, `created_at`, `updated_at` e `deleted_at` (tombstone).
+- `messages`/`tags` têm FK composta `(chat_id, user_id)` para `chats(id, user_id)` com `on delete cascade`.
+- `touch_updated_at()` (`BEFORE INSERT OR UPDATE`) define `updated_at = now()` nas quatro tabelas; é a fonte de verdade do LWW.
+- `handle_new_user()` (`AFTER INSERT OR UPDATE` em `auth.users`, `security definer`) cria/atualiza `profiles` com nome, e-mail e avatar.
+- RLS habilitado em todas; as policies exigem `user_id = auth.uid()` e, nos filhos, que a conversa pertença ao mesmo usuário. `authenticated` recebe grants; `anon` não tem acesso às tabelas.
+
+Invariantes: `updated_at` é do servidor (o cliente não força uma versão mais nova); `user_id` deve ser o `auth.uid()`; a conversa precisa existir antes dos filhos; exclusão é lógica; `id` é PK global por tabela; o pull é filtrado pelo RLS, não por um `user_id` explícito. O SQL Editor do Supabase ignora RLS — use-o para inspecionar dados, não para provar isolamento.
 
 ### Regras de dependência
 
@@ -335,21 +406,78 @@ main.js   →  tudo (composição, auth, sync e sessão)
 
 ### Persistência e compatibilidade
 
-- Cache de cada conta: **`nomande.data.<uid>`**.
-- Fila de sincronização: **`nomande.outbox.<uid>`**.
-- Cursores de sync por tabela: **`nomande.lastSync.<uid>`**.
-- Decisão de migração: **`nomande.migration.<uid>`**.
-- Formato do cache: `{ chats: [], messages: {}, tags: {} }`, agora com `created_at`/`updated_at` em cada registro.
-- A chave antiga **`nomande.data`** (sem conta) é usada apenas como fonte de migração e removida depois da decisão explícita do usuário.
-- Migração preservada para as chaves antigas:
-  - `nomande.chats`
-  - `nomande.messages.<chatId>`
-  - `nomande.tags.<chatId>`
-- Após migrar, as chaves antigas são removidas.
-- Excluir uma conversa também limpa suas mensagens e tags.
-- No logout, `nomande.data.<uid>`, `nomande.outbox.<uid>` e `nomande.lastSync.<uid>` são apagados.
+**Chaves**
+
+| Chave | Conteúdo | Limpeza |
+|---|---|---|
+| `nomande.data` | Dados pré-conta (antes da primeira migração). | Removida após a migração explícita. |
+| `nomande.data.<uid>` | Cache da conta. | Logout / limpeza do app. |
+| `nomande.outbox.<uid>` | Operações pendentes da conta. | Logout / limpeza do app. |
+| `nomande.lastSync.<uid>` | Cursores de pull por tabela. | Logout / reset de cursor. |
+| `nomande.recovery.<uid>` | Cópia de dados e outbox preservada no logout com pendências. | Restauração na mesma conta ou descarte explícito. |
+| `nomande.migration.<uid>` | Texto `done`; decisão de migração já tomada. | **Não** é removida no logout. |
+| `nomande.session` | Retrato normalizado da sessão (armazenamento seguro). | Logout / sessão revogada. |
+| `nomande.auth` | Sessão interna do SDK Supabase (armazenamento seguro). | Logout / SDK. |
+| `nomande.chats`, `nomande.messages.<chatId>`, `nomande.tags.<chatId>` | Chaves legadas. | Convertidas para `nomande.data` e removidas. |
+
+`<uid>` é o `auth.users.id` (UUID) do Supabase.
+
+**Formato** de `nomande.data.<uid>`: `{ "version": 1, "chats": [...], "messages": { <chatId>: [...] }, "tags": { <chatId>: [...] } }`, com `created_at`/`updated_at` em cada registro.
+
+- `version` ausente equivale ao formato antigo (v0); a versão atual é **1**; versões futuras são recusadas para não sobrescrever dados desconhecidos. Ao gravar, o campo é reescrito com a versão atual.
+- Antes de concluir uma gravação, o adaptador relê a chave e confere o conteúdo; se divergir, restaura o valor anterior.
+- IDs são gerados no cliente (`Date.now().toString(36) + Math.random().toString(36).slice(2)`), não são UUIDs. No servidor, `id` é `text` e chave primária global da tabela.
+- A migração legada (`migrateLegacyKeys`) e a migração pré-conta só removem a origem depois de gravar, reler e conferir o destino; em falha, mantêm a origem e tentam de novo.
+- Excluir uma conversa também limpa suas mensagens e tags (localmente e via tombstones).
 
 **Não renomeie nem remova as chaves antigas sem manter a migração.** O formato continua compatível com backups já exportados; dados inválidos no `localStorage` caem no estado padrão sem quebrar a UI.
+
+### Limitações conhecidas (contas e sync)
+
+- A sincronização entre dois aparelhos físicos ainda não foi validada fisicamente; o backend foi validado com dois usuários temporários, CRUD autenticado e RLS.
+- O APK release assinado é gerado, mas o aparelho de validação usa a build debug. Instalar release sobre debug normalmente exige desinstalar (apaga cache local e sessão; a nuvem permanece).
+- LWW é por registro inteiro, sem merge por campo nem tela de conflito. Empate de `updated_at` mantém o local.
+- Tombstones não são revividos automaticamente pelo upsert e não têm retenção/limpeza.
+- `id` é PK global por tabela; importações manuais podem colidir entre contas.
+- Não há Realtime: o ciclo é polling de 30 s + eventos de foco/rede + debounce, e não roda com o app fechado.
+- Importação não é espelho: linhas que só existem na nuvem podem reaparecer após o pull.
+- Caches de outras contas e a flag de migração permanecem no aparelho após o logout.
+- O cliente não consome `profiles`; os dados exibidos no Perfil vêm da sessão.
+- O keyring pode cair para memória; nesse caso a sessão não sobrevive a fechar o app.
+- O primeiro login exige rede. Não há fila de autenticação offline.
+- O relógio do aparelho influencia o LWW local (o push não devolve o `updated_at` do servidor para atualizar o cache). Mantenha data/hora automáticas.
+- O cache de dados (`nomande.data*`/`nomande.outbox*`) **não** é criptografado nesta fase; fica no `localStorage` do WebView, protegido pelo sandbox do app. Criptografar exigiria uma chave por conta no keyring, rotação/recuperação e migração dos dados já gravados; sem keyring disponível seria apenas ofuscação.
+
+### Diagnóstico e operação
+
+**Triagem:** o erro é no login, na migração, no Perfil ou no sync? Qual o status (`local`/`offline`/`error`/`idle`)? `pending` muda ao **Sincronizar agora**? Ocorre em um ou todos os aparelhos? É rede/DNS, autenticação, RLS/FK ou configuração? Houve reinstalação ou limpeza de dados?
+
+| Sintoma | Causa provável | Correção |
+|---|---|---|
+| “Contas ainda não configuradas” | `config.js` vazio ou SDK não carregado. | Preencher URL/anon key e conferir `window.supabase.createClient` e o CSP. |
+| Volta ao login após fechar o app | Keyring em memória ou sessão não persistida. | Conferir plugin/permissões do keyring; entrar de novo. |
+| `pkce_code_verifier_not_found` | Callback em outro storage/contexto ou dados limpos. | Iniciar novo login no mesmo app/aparelho. |
+| “Somente neste aparelho” | Sem adaptador remoto (`auth.client` nulo). | Configurar Supabase, entrar de novo e reabrir. |
+| “Erro ao sincronizar” | 401/403, RLS, FK, schema ausente ou 5xx. | Ver `status.error` e logs do Supabase; o retry é automático. |
+| Notas/tags não sobem | Conversa pai ausente; upsert órfão é ignorado. | Sincronizar a conversa primeiro. |
+| Exclusão reaparece | Um upsert antigo reviveu o registro. | Atualizar o app; não reenviar `deleted_at: null`. |
+| “Último sync” antigo | Watermark do servidor; pull sem linhas novas. | Esperado. |
+
+**Logs no Android:**
+
+```bash
+adb devices
+adb logcat -c
+adb logcat | grep -iE "nomande|tauri|keyring|supabase|chromium|error"
+```
+
+**DevTools (build debug):** abra `chrome://inspect` e inspecione `Object.keys(localStorage).filter(k => k.startsWith("nomande."))`, `nomande.data.<uid>`, `nomande.outbox.<uid>` e `nomande.lastSync.<uid>`. Em Tauri a sessão fica no keyring e **não** aparece no `localStorage` comum.
+
+**Reset:** o logout remove sessão e cache da conta atual; `adb shell pm clear com.nomande.app` remove tudo do aparelho (sessão, todos os caches, outbox, cursores e flags de migração), sem afetar a nuvem.
+
+**SQL útil:** snapshot por usuário (ativos, tombstones e `max(updated_at)`), busca de órfãos por `left join`, `pg_policies`/`relrowsecurity` e grants de `anon`/`authenticated`. Lembre-se de que o SQL Editor ignora RLS.
+
+**ADB:** a porta muda quando o Wi-Fi é reciclado; peça a porta atual antes de build/instalação. O caminho oficial do Android é `src-tauri/gen/android`.
 
 ### Comportamentos preservados
 
@@ -410,7 +538,7 @@ npm run tauri -- dev
 npm test
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, outbox, merge LWW, tombstones e logout. Estado atual: **24/24 testes passando**.
+A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, outbox, merge LWW, tombstones e logout. Estado atual: **39/39 testes passando**.
 
 ### Build Android
 
@@ -484,7 +612,7 @@ Detalhes completos, critérios de aceite e checklists ficam no [`TODO.md`](TODO.
 
 - ✅ **Feature 1 — Toque longo para editar/excluir** conversas e notas, com validação no Galaxy A05.
 - ✅ **Feature 3 — Refatoração em telas + fluxo declarativo**, com testes headless e validação no aparelho.
-- 🔄 **Feature 2 — Conta obrigatória, Google OAuth, Supabase e sincronização** — implementada e coberta por **24 testes headless**; backend Supabase/Google validado (OAuth PKCE, perfil, CRUD e RLS). Falta instalar no Galaxy A05 e validar login real, offline, sync entre aparelhos, logout e reinstalação.
+- ✅ **Feature 2 — Conta obrigatória, Google OAuth, Supabase e sincronização** — implementada e coberta por **39 testes headless**. Backend Supabase/Google validado (OAuth PKCE, perfil, CRUD, RLS). No Galaxy A05 foram validados login Google real, offline, restauração por keyring após reinício, sincronização da conta, exportação/importação e logout (diálogo/cancelamento). Faltam a sincronização entre dois aparelhos e a instalação do APK assinado de release (exige desinstalar e apaga o cache local); o logout real (que apaga o cache) e o logout com pendências na outbox ainda não foram executados no aparelho.
 - ⏳ Próximas features aguardando definição.
 
 ## Visão

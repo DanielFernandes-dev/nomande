@@ -491,6 +491,7 @@ Supabase:
 - [x] Configurar a assinatura de release com a keystore fixa. (APK release assinado e verificado com `apksigner`; keystore e senhas fora do git)
 - [x] Confirmar que nenhum segredo foi commitado (config público vazio; keystore ainda não criada).
 - [x] Só commitar/push com pedido explícito (nenhum commit feito nesta rodada).
+- [x] Consolidar a referência técnica durável de `docs/CONTAS_E_SINCRONIZACAO.md` no `README.md` (conta/sessão, sync, modelo remoto, persistência, limitações, diagnóstico) e remover o guia.
 
 ### Estado da implementação (esta rodada)
 
@@ -576,7 +577,7 @@ Supabase:
 
 **Status:** 🚧 em andamento — F2.14 a F2.18 concluídas localmente (F2.18 validada no aparelho); F2.19 (schema/revision) pendente
 **Prioridade:** 2.1
-**Referências:** `docs/CONTAS_E_SINCRONIZACAO.md` (comportamento atual) e commit `308cd58`
+**Referências:** `README.md` (seções “Conta, sessão e sincronização”, “Modelo remoto (Supabase)” e “Persistência e compatibilidade”) e commit `308cd58`
 **Objetivo:** melhorar organização interna, segurança e confiabilidade da sincronização sem perder dados nem alterar as funcionalidades existentes.
 
 > **Regras desta frente:**
@@ -887,7 +888,7 @@ src-tauri/dist/js/
 - [x] Validar dados antes de substituir o estado atual. (`replaceAll`/`import` não alteram o estado em caso inválido)
 - [x] Separar persistência, serialização e regras de negócio. (`storage.js`, `storage/serializer.js`, `storage/model.js`)
 - [x] Garantir gravações consistentes de cache, outbox e cursores. (gravação com releitura, conferência e rollback)
-- [x] Avaliar criptografia em repouso, com custo/benefício e impacto no keyring definidos antes de implementar. (decisão registrada na seção 5.6 do guia)
+- [x] Avaliar criptografia em repouso, com custo/benefício e impacto no keyring definidos antes de implementar. (decisão registrada no README, seção “Limitações conhecidas (contas e sync)”; criptografia adiada)
 - [x] Preservar compatibilidade com formatos antigos (`nomande.data`, `nomande.chats`, `nomande.messages.*`, `nomande.tags.*`).
 - [x] Manter exportação e importação de backups. (backup com `version`; import aceita formato antigo)
 - [x] Migração de dados antigos: detectar, mostrar contagens, aguardar escolha, executar, confirmar persistência e só então marcar como concluída.
@@ -946,26 +947,26 @@ supabase/migrations/
 
 **6.1 Testes unitários**
 
-- [ ] Normalização dos dados.
-- [ ] Isolamento de namespaces.
-- [ ] Validade das operações da outbox.
-- [ ] Transições de estado de autenticação.
-- [ ] Comparação de versões.
-- [ ] Tratamento de tombstones.
-- [ ] Resolução de conflitos.
-- [ ] Cursor composto.
-- [ ] Recuperação de falhas.
+- [x] Normalização dos dados.
+- [x] Isolamento de namespaces.
+- [x] Validade das operações da outbox.
+- [x] Transições de estado de autenticação.
+- [x] Comparação de versões.
+- [x] Tratamento de tombstones.
+- [ ] Resolução de conflitos. (depende de `revision` na F2.19)
+- [x] Cursor composto.
+- [x] Recuperação de falhas.
 
 **6.2 Testes de integração**
 
-- [ ] Login real com Google e callback PKCE.
-- [ ] Restauração de sessão.
-- [ ] CRUD autenticado.
-- [ ] RLS com duas contas.
-- [ ] Migrations SQL.
-- [ ] Sincronização entre dispositivos.
-- [ ] Recuperação depois de falha de rede.
-- [ ] Logout com operações pendentes.
+- [x] Login real com Google e callback PKCE.
+- [x] Restauração de sessão. (inclui reinício real no Galaxy A05)
+- [x] CRUD autenticado.
+- [x] RLS com duas contas.
+- [x] Migrations SQL. (`0001_accounts_and_sync.sql`)
+- [ ] Sincronização entre dispositivos. (só um aparelho físico; backend/RLS validados)
+- [x] Recuperação depois de falha de rede. (edição offline entra na outbox e sincroniza ao voltar)
+- [ ] Logout com operações pendentes. (teste headless cobre; falta validar o caminho real no aparelho)
 
 **6.3 Cenários críticos**
 
@@ -983,14 +984,16 @@ supabase/migrations/
 
 **6.4 Plataformas**
 
-- [ ] Android: login, deep link, keyring/keystore, offline, fechamento forçado, build debug e release.
+- [x] Android: login, deep link, keyring/keystore, offline, fechamento forçado, build debug e release. (keyring e reinício real validados; APK release assinado gerado, mas não instalado)
 - [ ] Desktop: login, callback, armazenamento de sessão, navegação, sync e logout.
 
 **Critério:** todos os cenários críticos e a suíte existente passam; falhas de plataforma são registradas com passos de reprodução.
 
+**Resultado (2026-12-07/08):** `npm test` **39/39**. No Galaxy A05 foram validados login Google real, offline, restauração por keyring após reinício, sincronização da conta, exportação/importação e o diálogo de logout (cancelado). Pendentes: sync entre dois aparelhos, logout real com e sem pendências na outbox e keyring no desktop.
+
 #### F2.21 — Fase 7: documentação e release
 
-- [ ] Atualizar `docs/CONTAS_E_SINCRONIZACAO.md` nas seções afetadas (outbox, sessão, logout, conflitos, schema, erros).
+- [ ] Atualizar o `README.md` nas seções afetadas (outbox, sessão, logout, conflitos, schema, erros). O antigo guia `docs/CONTAS_E_SINCRONIZACAO.md` foi consolidado no README e removido.
 - [ ] Atualizar `ARCHITECTURE.md` e `README.md` somente depois da implementação aprovada.
 - [ ] Atualizar este checklist e os critérios finais.
 - [ ] Rodar o checklist de publicação: `npm test`, `git diff --check`, revisão de segredos.
@@ -1324,13 +1327,12 @@ export const appFlow = {
 ---
 ## Pendências imediatas
 
-1. **Você:** revisar/aprovar o plano refinado da Feature 2 antes de eu executar.
-2. **Você:** informar a porta ADB quando eu solicitar, para o build/instalação no Galaxy A05.
-3. **Você:** criar o projeto no Supabase e informar URL + anon key.
-4. **Você:** configurar o Google Cloud e informar Client ID/Secret ao Supabase.
-5. **Você:** criar a keystore de release fixa e guardar backup + senhas fora do repositório.
-6. **Você:** recriar as 10 conversas e 85 notas manualmente na versão nova (se ainda necessário) para validar a migração.
-7. **Eu:** após a aprovação, executar as fases F2.1 a F2.13 e registrar cada resultado neste checklist.
+1. **Sync entre dois aparelhos:** validar fisicamente com duas instalações (backend/RLS já validados com dois usuários temporários).
+2. **Logout real no aparelho:** executar a saída (apaga o cache local) e validar o caminho “Sair e guardar/descartar” com pendências na outbox.
+3. **Keyring no desktop:** validar persistência e restauração da sessão fora do Android.
+4. **APK release assinado:** decidir sobre desinstalar a build debug para instalar a release (a nuvem preserva os dados; o cache local e a sessão são apagados).
+5. **F2.19 — `revision` e conflitos:** definir contrato de escrita (`revision`, `baseRevision`, resposta de conflito) e migrations incrementais antes de produção.
+6. **Porta ADB:** solicitar a porta atual antes de qualquer build/instalação; ela muda quando o Wi-Fi é reciclado.
 
 ---
 
