@@ -1191,6 +1191,85 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("edição local durante o pull não é perdida", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [
+          {
+            id: "c1",
+            name: "Original",
+            created_at: "2026-02-01T00:00:00.000Z",
+            updated_at: "2026-02-01T00:00:00.000Z",
+          },
+        ],
+        messages: {},
+        tags: {},
+      });
+
+      let release;
+      const gate = new Promise(resolve => {
+        release = resolve;
+      });
+      let markPulled;
+      const pulled = new Promise(resolve => {
+        markPulled = resolve;
+      });
+
+      const remote = {
+        async push() {},
+        async tombstone() {},
+        async pull(table) {
+          if (table !== "chats") return [];
+          markPulled();
+          await gate;
+          return [
+            {
+              id: "c1",
+              name: "Remoto antigo",
+              created_at: "2026-01-01T00:00:00.000Z",
+              updated_at: "2026-01-01T00:00:00.000Z",
+              deleted_at: null,
+            },
+          ];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      const flushing = sync.flush();
+      await pulled;
+
+      // Edição feita enquanto o pull aguardava a resposta do servidor.
+      storage.saveChats([
+        {
+          id: "c1",
+          name: "Editado durante o sync",
+          created_at: "2026-02-01T00:00:00.000Z",
+          updated_at: "2026-03-01T00:00:00.000Z",
+        },
+      ]);
+
+      release();
+      await flushing;
+      sync.stop();
+
+      return {
+        name: storage.getChats()[0]?.name,
+        state: sync.getStatus().state,
+      };
+    });
+
+    assert.equal(result.name, "Editado durante o sync");
+    assert.equal(result.state, "idle");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("teto de páginas agenda um novo ciclo em vez de fingir que terminou", async () => {
     const { context, page, errors } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {

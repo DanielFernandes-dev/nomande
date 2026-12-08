@@ -49,9 +49,9 @@ export function createPullService({
   }
 
   async function pullAll(isCurrent) {
-    const data = clone(storage.getAll());
     const cursors = storage.getSyncCursors();
     const nextCursors = {};
+    const changes = {};
     let more = false;
 
     for (const table of tables) {
@@ -67,13 +67,22 @@ export function createPullService({
       if (!complete) more = true;
       if (rows.length === 0) continue;
 
-      if (table === "chats") mergeChats(data, rows);
-      else mergeList(data, table, rows);
-
+      changes[table] = rows;
       if (cursor?.updated_at) nextCursors[table] = cursor;
     }
 
     if (!isCurrent()) return { applied: false, more: false };
+
+    // Relê o estado atual só agora: edições feitas enquanto o pull estava em
+    // andamento precisam entrar no merge. O trecho abaixo é síncrono, então
+    // nenhuma escrita local pode acontecer entre a leitura e a gravação.
+    const data = clone(storage.getAll());
+    for (const table of tables) {
+      const rows = changes[table];
+      if (!rows) continue;
+      if (table === "chats") mergeChats(data, rows);
+      else mergeList(data, table, rows);
+    }
 
     // Persiste os dados antes de avançar os cursores: se a gravação falhar,
     // o próximo pull refaz a mesma janela em vez de perder linhas.
