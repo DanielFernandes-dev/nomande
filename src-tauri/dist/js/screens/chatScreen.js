@@ -1,6 +1,9 @@
-import { $, escapeHtml, formatTime } from "../core/dom.js";
+import { $, formatTime } from "../core/dom.js";
+import { render } from "../core/markdown/markdownRenderer.js";
+import { openExternal } from "../core/openExternal.js";
 import { showToast } from "../core/toast.js";
 import { attachLongPress } from "../ui/longPress.js";
+import { createMarkdownEditor } from "../ui/markdownEditor.js";
 
 export function chatScreen({ storage, actions, nav }) {
   const content = $("#app-content");
@@ -13,8 +16,35 @@ export function chatScreen({ storage, actions, nav }) {
   const backBtn = $("#chat-back");
   const summaryBtn = $("#chat-summary-btn");
 
+  const editor = createMarkdownEditor({
+    container: $("#composer-editor"),
+    textarea: messageInput,
+  });
+
+  const drafts = new Map();
   let chatId = null;
   let scrollTop = 0;
+
+  function autoResize() {
+    const maxHeight = Math.max(56, Math.round(window.innerHeight * 0.32));
+    messageInput.style.height = "auto";
+    const next = Math.min(messageInput.scrollHeight, maxHeight);
+    messageInput.style.height = `${next}px`;
+    messageInput.style.overflowY = messageInput.scrollHeight > maxHeight ? "auto" : "hidden";
+  }
+
+  function saveDraft() {
+    if (!chatId) return;
+    const value = messageInput.value;
+    if (value.trim()) drafts.set(chatId, value);
+    else drafts.delete(chatId);
+  }
+
+  function restoreDraft() {
+    messageInput.value = drafts.get(chatId) || "";
+    editor.reset();
+    autoResize();
+  }
 
   function sendMessage() {
     if (!chatId) return;
@@ -22,6 +52,9 @@ export function chatScreen({ storage, actions, nav }) {
     if (!text) return;
 
     messageInput.value = "";
+    drafts.delete(chatId);
+    editor.reset();
+    autoResize();
     actions.messages.send(chatId, text);
     renderMessages({ scrollToBottom: true });
   }
@@ -44,13 +77,13 @@ export function chatScreen({ storage, actions, nav }) {
     }
 
     messagesContainer.innerHTML = messages.map(message => `
-      <div class="message-bubble ${message.is_own ? "own" : "other"}" data-msg-id="${message.id}">
-        <div class="message-text">${escapeHtml(message.content)}</div>
+      <div class="message-bubble ${message.is_own ? "own" : "other"}" data-msg-id="${escapeAttr(message.id)}">
+        <div class="message-text markdown-body">${render(message.content)}</div>
         <div class="message-meta">
           <span class="message-time">${formatTime(message.created_at)}</span>
           <div class="message-actions">
-            <button class="msg-edit-btn" data-msg-id="${message.id}">Editar</button>
-            <button class="msg-delete-btn" data-msg-id="${message.id}">Excluir</button>
+            <button class="msg-edit-btn" data-msg-id="${escapeAttr(message.id)}">Editar</button>
+            <button class="msg-delete-btn" data-msg-id="${escapeAttr(message.id)}">Excluir</button>
           </div>
         </div>
       </div>
@@ -79,13 +112,21 @@ export function chatScreen({ storage, actions, nav }) {
     }
   }
 
+  function escapeAttr(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+
   function renderTags() {
     const tags = storage.getTags(chatId);
 
     tagsContainer.innerHTML = tags.map(tag => `
-      <span class="tag-chip" data-tag-id="${escapeHtml(tag.id)}">
-        ${escapeHtml(tag.name)}
-        <button data-tag-id="${escapeHtml(tag.id)}">&times;</button>
+      <span class="tag-chip" data-tag-id="${escapeAttr(tag.id)}">
+        ${escapeText(tag.name)}
+        <button data-tag-id="${escapeAttr(tag.id)}">&times;</button>
       </span>
     `).join("");
 
@@ -103,6 +144,13 @@ export function chatScreen({ storage, actions, nav }) {
         renderTags();
       });
     });
+  }
+
+  function escapeText(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
   }
 
   function createTag() {
@@ -135,9 +183,20 @@ export function chatScreen({ storage, actions, nav }) {
   }
 
   function handleInputKeydown(event) {
-    if (event.key === "Enter") sendMessage();
+    if (event.key !== "Enter") return;
+    if (!event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    sendMessage();
   }
 
+  messagesContainer.addEventListener("click", event => {
+    const link = event.target.closest("a[href]");
+    if (!link) return;
+    event.preventDefault();
+    openExternal(link.getAttribute("href"));
+  });
+
+  messageInput.addEventListener("input", autoResize);
   sendBtn.addEventListener("click", sendMessage);
   messageInput.addEventListener("keydown", handleInputKeydown);
   backBtn.addEventListener("click", () => nav.dispatch("back"));
@@ -161,6 +220,7 @@ export function chatScreen({ storage, actions, nav }) {
 
       renderMessages();
       renderTags();
+      restoreDraft();
 
       if (reentering) {
         messagesContainer.scrollTop = scrollTop;
@@ -171,6 +231,7 @@ export function chatScreen({ storage, actions, nav }) {
     },
 
     onExit() {
+      saveDraft();
       scrollTop = messagesContainer.scrollTop;
       chatId = null;
       detail.classList.add("hidden");

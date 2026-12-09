@@ -94,14 +94,33 @@
     <div id="chat-messages" class="chat-messages"></div>
     <div id="chat-tags" class="chat-tags"></div>
     <footer class="chat-input-footer">
-      <div class="chat-input-row">
-        <input type="text" id="message-input" placeholder="Escreva uma nota..." autocomplete="off">
-        <button id="send-btn" aria-label="Enviar">
-          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="22" y1="2" x2="11" y2="13"></line>
-            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-          </svg>
-        </button>
+      <div class="note-editor" id="composer-editor">
+        <div class="note-editor-tabs" id="composer-tabs" role="tablist" aria-label="Modo de escrita">
+          <button type="button" class="note-tab is-active" data-mode="write" role="tab" aria-selected="true">Escrever</button>
+          <button type="button" class="note-tab" data-mode="preview" role="tab" aria-selected="false">Prévia</button>
+        </div>
+        <div class="note-editor-toolbar" id="composer-toolbar" data-toolbar role="toolbar" aria-label="Formatação do Markdown">
+          <button type="button" data-action="bold" aria-label="Negrito" title="Negrito"><strong>B</strong></button>
+          <button type="button" data-action="italic" aria-label="Itálico" title="Itálico"><em>I</em></button>
+          <button type="button" data-action="strike" aria-label="Riscado" title="Riscado"><s>S</s></button>
+          <button type="button" data-action="heading" aria-label="Título" title="Título">H</button>
+          <button type="button" data-action="list" aria-label="Lista" title="Lista">•</button>
+          <button type="button" data-action="quote" aria-label="Citação" title="Citação">❝</button>
+          <button type="button" data-action="code" aria-label="Código" title="Código">&lt;/&gt;</button>
+          <button type="button" data-action="link" aria-label="Link" title="Link">🔗</button>
+        </div>
+        <div class="chat-input-row">
+          <div class="note-editor-write">
+            <textarea id="message-input" rows="1" placeholder="Escreva uma nota..." autocomplete="off"></textarea>
+          </div>
+          <div class="note-editor-preview markdown-body hidden" data-preview aria-live="polite"></div>
+          <button id="send-btn" aria-label="Enviar">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="22" y1="2" x2="11" y2="13"></line>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+            </svg>
+          </button>
+        </div>
       </div>
     </footer>
   </div>
@@ -109,7 +128,26 @@
   <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal">
       <h3 id="modal-title">Nova Conversa</h3>
-      <input type="text" id="modal-input" placeholder="Nome da conversa...">
+      <div class="note-editor" id="modal-editor">
+        <div class="note-editor-tabs hidden" id="modal-editor-tabs" role="tablist" aria-label="Modo de escrita">
+          <button type="button" class="note-tab is-active" data-mode="write" role="tab" aria-selected="true">Escrever</button>
+          <button type="button" class="note-tab" data-mode="preview" role="tab" aria-selected="false">Prévia</button>
+        </div>
+        <div class="note-editor-toolbar hidden" id="modal-editor-toolbar" data-toolbar role="toolbar" aria-label="Formatação do Markdown">
+          <button type="button" data-action="bold" aria-label="Negrito" title="Negrito"><strong>B</strong></button>
+          <button type="button" data-action="italic" aria-label="Itálico" title="Itálico"><em>I</em></button>
+          <button type="button" data-action="strike" aria-label="Riscado" title="Riscado"><s>S</s></button>
+          <button type="button" data-action="heading" aria-label="Título" title="Título">H</button>
+          <button type="button" data-action="list" aria-label="Lista" title="Lista">•</button>
+          <button type="button" data-action="quote" aria-label="Citação" title="Citação">❝</button>
+          <button type="button" data-action="code" aria-label="Código" title="Código">&lt;/&gt;</button>
+          <button type="button" data-action="link" aria-label="Link" title="Link">🔗</button>
+        </div>
+        <div class="note-editor-write">
+          <textarea id="modal-input" rows="1" placeholder="Nome da conversa..."></textarea>
+        </div>
+        <div class="note-editor-preview markdown-body hidden" data-preview aria-live="polite"></div>
+      </div>
       <div class="modal-actions">
         <button id="modal-cancel" class="btn-secondary">Cancelar</button>
         <button id="modal-confirm" class="btn-primary">Criar</button>

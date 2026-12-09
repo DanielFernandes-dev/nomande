@@ -12,16 +12,16 @@ nuvem é atualizada depois, de forma assíncrona. A UI sempre lê e escreve no
 armazenamento local; ela nunca espera o Supabase.
 
 ```
-[input + Enter/botão]
+[textarea + Ctrl/Cmd+Enter/botão]
         │
         ▼
-actions.messages.send(chatId, texto)
+actions.messages.send(chatId, markdown)
         │  cria { id, content, is_own, created_at, updated_at }
         │  storage.saveMessages(chatId, [...])
         │  changes.record("messages", "upsert", id)
         │  atualiza chat.updated_at + changes.record("chats", "upsert", chatId)
         ▼
-renderMessages()  ← relê do storage, escapa o texto e desenha
+renderMessages()  ← relê do storage, renderiza Markdown e sanitiza o HTML
         │
         ▼ (assíncrono, fora do clique)
 outbox (debounce 1,2 s) → push → Supabase
@@ -30,13 +30,23 @@ outbox (debounce 1,2 s) → push → Supabase
 pull → merge LWW → replaceAll (convergência com outros aparelhos)
 ```
 
+O `content` continua sendo **Markdown puro** em todas as etapas. O HTML
+renderizado existe apenas no DOM da tela; nunca é gravado no `localStorage` nem
+enviado ao Supabase.
+
 ## Mapa de arquivos
 
 | Arquivo | Papel na escrita |
 |---|---|
-| `src-tauri/dist/index.html` | Campo `#message-input`, botão `#send-btn` e container `#chat-messages`. |
-| `src-tauri/dist/js/screens/chatScreen.js` | Captura o texto, chama a ação, renderiza a lista e trata editar/excluir. |
+| `src-tauri/dist/index.html` | Composer (`#message-input`, abas, toolbar e `#send-btn`) e container `#chat-messages`. |
+| `src-tauri/dist/js/screens/chatScreen.js` | Captura o texto, chama a ação, renderiza o Markdown, mantém rascunho por conversa e trata editar/excluir. |
 | `src-tauri/dist/js/actions/messages.js` | Regra de negócio de criar, editar e excluir uma nota. |
+| `src-tauri/dist/js/core/markdown/markdownRenderer.js` | Porta única: Markdown → HTML sanitizado. |
+| `src-tauri/dist/js/core/markdown/markdownParser.js` | marked isolado; HTML bruto vira texto literal e imagens ficam desabilitadas. |
+| `src-tauri/dist/js/core/markdown/markdownSanitizer.js` | DOMPurify com allowlist e protocolos `http:`/`https:`. |
+| `src-tauri/dist/js/core/markdown/markdownConfig.js` | Opções, tags/atributos permitidos e protocolos. |
+| `src-tauri/dist/js/core/openExternal.js` | Abre links fora do WebView (Tauri opener + fallback). |
+| `src-tauri/dist/js/ui/markdownEditor.js` | Abas, toolbar e prévia compartilhadas pelo composer e pela edição. |
 | `src-tauri/dist/js/core/storage.js` | Persistência local, versionamento, outbox e cursores. |
 | `src-tauri/dist/js/core/storage/model.js` | Validação/normalização dos dados e merge de snapshots. |
 | `src-tauri/dist/js/core/storage/serializer.js` | Converte objeto ↔ texto do `localStorage`. |
@@ -45,26 +55,47 @@ pull → merge LWW → replaceAll (convergência com outros aparelhos)
 | `src-tauri/dist/js/core/sync/pullService.js` | Baixa páginas, aplica o merge e avança cursores. |
 | `src-tauri/dist/js/core/sync/mergeResolver.js` | Regras de LWW e tombstones. |
 | `src-tauri/dist/js/ui/overlays.js` | Modal de edição e confirmação de exclusão da nota. |
+| `src-tauri/dist/js/vendor/marked.esm.js` | marked 18.4.1 (MIT), vendorizado. |
+| `src-tauri/dist/js/vendor/purify.esm.js` | DOMPurify 3.5.1 (MPL-2.0 OR Apache-2.0), vendorizado. |
 | `supabase/migrations/0001_accounts_and_sync.sql` | Tabela `messages`, trigger de `updated_at`, FK e RLS. |
+
+Versões, licenças, origem e SHA-256 dos dois vendors ficam em
+`src-tauri/dist/js/vendor/README.md`. Eles são carregados como módulos ES locais
+(`script-src 'self'`), sem CDN e sem bundler.
 
 ## 1. Entrada do usuário
 
-No detalhe do chat (`#chat-detail`), a nota é escrita em um `<input type="text">`
-de linha única (`#message-input`). O envio acontece de três formas:
+No detalhe do chat (`#chat-detail`), a nota é escrita em um `<textarea>`
+multilinha (`#message-input`), dentro do compositor `#composer-editor`. O envio
+acontece de duas formas:
 
 - botão `#send-btn`;
-- tecla **Enter** no campo;
-- (não há envio por `Shift+Enter`, pois o campo é de linha única).
+- **Ctrl+Enter** ou **Cmd+Enter** no campo.
+
+**Enter** e **Shift+Enter** quebram linha (comportamento nativo do `textarea`).
+As abas **Escrever/Prévia** alternam entre o campo e o HTML sanitizado; a toolbar
+insere a sintaxe Markdown na seleção. O campo cresce até cerca de 32% da altura
+da tela e depois rola internamente.
 
 Tudo passa por `sendMessage()` em `chatScreen.js`:
 
 1. Ignora se `chatId` ainda não foi definido.
 2. Faz `messageInput.value.trim()`.
 3. Se o texto ficar vazio, não faz nada (espaços em branco não criam nota).
-4. **Limpa o campo antes** de chamar a ação.
+4. **Limpa o campo e o rascunho da conversa antes** de chamar a ação.
 5. Chama `actions.messages.send(chatId, text)`.
 6. Chama `renderMessages({ scrollToBottom: true })` — a tela relê o storage em vez
    de confiar no objeto recém-criado.
+
+### Rascunho por conversa
+
+Os rascunhos ficam em um `Map<chatId, texto>` **em memória**, em `chatScreen.js`:
+
+- ao sair do chat, o texto não vazio é guardado;
+- ao abrir a conversa, o rascunho é restaurado;
+- ao enviar, o rascunho daquela conversa é apagado;
+- fechar o app descarta os rascunhos (não vão para o `localStorage` nem para a
+  outbox).
 
 ## 2. Modelo da nota
 
@@ -189,8 +220,21 @@ esse caso. O campo de entrada já foi limpo antes da chamada.
 - Lista vazia → estado "Nenhuma nota ainda".
 - Cada nota vira uma `.message-bubble` com `data-msg-id`.
 - A classe `own`/`other` vem de `is_own`.
-- O texto passa por `escapeHtml(message.content)` antes de entrar no HTML. Isso é
-  o que impede XSS: conteúdo digitado ou importado é sempre texto, nunca markup.
+- O Markdown cru passa por `render(message.content)` (módulo
+  `core/markdown/markdownRenderer.js`), que encadeia:
+  1. **marked** com `gfm`, `breaks` e `async: false`;
+  2. **HTML bruto** do usuário escapado pelo renderer (vira texto literal);
+  3. **imagens** desabilitadas (a sintaxe aparece como texto);
+  4. **DOMPurify** com allowlist de tags/atributos e apenas `http:`/`https:`.
+  O HTML sanitizado é o único valor entregue a `innerHTML`. O `content` original
+  nunca é injetado cru e continua sendo Markdown no storage e na nuvem.
+- Links ganham `target="_blank"` e `rel="noopener noreferrer"`; cliques são
+  interceptados e delegados a `core/openExternal.js`, sem navegar o WebView. No
+  Android, o link abre o navegador do sistema via `ACTION_VIEW`; no desktop sem
+  Tauri, o fallback é `window.open`.
+- Cada bolha usa `max-width: 88%`, `min-width: 150px`, `padding: 10px 14px` e
+  `border-radius: 12px`, com o canto inferior do lado da bolha em `4px` (formato
+  de "cauda"). O texto é `16px` com `line-height: 1.6`.
 - A hora é `formatTime(message.created_at)` (apenas `HH:MM`).
 - A ordem é a ordem do array local; o merge ordena por `created_at` crescente.
 - Os botões "Editar"/"Excluir" são recriados a cada render e recebem listeners
@@ -206,7 +250,8 @@ Dois caminhos chegam ao mesmo overlay:
 - toque longo → "Editar nota".
 
 A navegação despacha `editNote` com `{ chatId, messageId }`. O overlay
-(`ui/overlays.js`) busca a nota atual, abre o modal já preenchido e, ao confirmar:
+(`ui/overlays.js`) busca a nota atual, abre o modal já preenchido **em modo
+Markdown** (multilinha, abas de prévia e toolbar) e, ao confirmar:
 
 ```js
 actions.messages.edit(chatId, messageId, content);
@@ -224,9 +269,13 @@ nav.dispatch("saved", { chatId });
 Detalhes:
 
 - O modal já faz `trim()` no valor antes de chamar o callback.
+- Em modo Markdown, **Enter/Shift+Enter** quebram linha e **Ctrl/Cmd+Enter**
+  confirma; em modo de nome de conversa, Enter confirma.
+- A prévia do modal usa o mesmo `markdownRenderer`, então também é sanitizada.
 - O overlay **sempre** despacha `saved`, mesmo se `edit` retornar `false`. Editar
   para vazio simplesmente fecha o modal sem alterar nada e sem toast.
 - Editar não toca em `chat.updated_at`, nem em `created_at`.
+- O que é salvo é o Markdown original digitado, nunca o HTML da prévia.
 
 ## 7. Exclusão
 
@@ -360,7 +409,10 @@ constraint messages_chat_owner_fk
 ## 13. Invariantes e comportamentos sutis
 
 - Nota vazia ou só com espaços não é criada nem salva.
-- O texto é sempre tratado como texto na renderização (`escapeHtml`); não há HTML.
+- O `content` é sempre Markdown puro; o HTML só existe no DOM após renderização
+  e sanitização, nunca no `localStorage`, na outbox ou no Supabase.
+- HTML bruto digitado, importado ou vindo da nuvem aparece como texto literal;
+  scripts, imagens e protocolos perigosos são removidos antes do `innerHTML`.
 - `messages` é um objeto `chatId → array`; arrays vazios podem permanecer após
   exclusões (a chave só some se o dado for substituído por um snapshot sem ela).
 - Excluir nota não mexe em `chat.updated_at`; enviar nota mexe.
@@ -380,9 +432,16 @@ constraint messages_chat_owner_fk
   Empate de `updated_at` mantém o local.
 - **Relógio do cliente:** a versão local depende do horário do aparelho.
 - **Sem paginação de notas:** o chat carrega e renderiza a lista inteira.
-- **Rascunho não é por conversa:** o campo é único e não é limpo ao sair do
-  chat. Um texto não enviado permanece ali e reaparece ao abrir outra conversa;
-  ele só é limpo quando a nota é enviada.
+- **Rascunho é por conversa, mas só em memória:** fechar o app descarta o texto
+  não enviado; ele não vai para o `localStorage` nem para a outbox.
+- **Markdown da v1:** sem imagens, tabelas, task lists, highlight, índice, preview
+  de links ou split view. HTML bruto é literal, por segurança.
+- **Sem atalhos de formatação:** a toolbar cobre negrito, itálico, riscado,
+  título, lista, citação, código e link; atalhos como Ctrl+B/Ctrl+I não existem.
+- **Tema único:** o app usa somente o tema escuro atual; não há alternância
+  claro/escuro nem `prefers-color-scheme`.
+- **Notas antigas:** quem já usava `#`, `*`, `-` etc. como texto passa a vê-los
+  formatados; o backup preserva o Markdown original.
 - **Falha de escrita não tem tratamento de UI:** a exceção do storage não vira
   toast no chat.
 - **Botão de compartilhar do cabeçalho é inerte:** o fluxo de "enviar para outro
@@ -399,14 +458,50 @@ Em `tests/parity.test.mjs`, os cenários que exercitam este caminho incluem:
 - "cria conversa, abre o chat, envia nota e volta";
 - "toque longo na nota edita e exclui com confirmação";
 - "conteúdo do usuário é renderizado como texto";
+- "Markdown renderiza a sintaxe da v1 e bloqueia XSS";
+- "editor aceita multilinha, prévia, toolbar e rascunho por conversa";
+- "edição de nota aceita Markdown multilinha";
+- "conteúdo remoto ou importado renderiza Markdown sem XSS";
 - "outbox compacta, merge LWW vence e tombstones removem";
 - "edição local durante o pull não é perdida";
 - "cursor não avança se a gravação local falhar";
 - "flush em voo não grava depois da troca de namespace".
 
-Para rodar: `npm test`.
+Para rodar: `npm test` (suíte completa com **43 testes**).
 
-## 16. Como estender com segurança
+## 16. Estado da implementação e validação
+
+A Feature 4 (F4.0–F4.10) está concluída. A suíte `npm test` tem **43 testes**,
+todos passando, incluindo os cenários de Markdown, XSS, editor multilinha,
+edição, conteúdo importado/remoto e sync. Nenhuma alteração foi feita em
+`DATA_VERSION`, chaves, outbox, cursores, LWW, tombstones, RLS, schema ou
+migrations: o `content` continua Markdown puro em todas as camadas.
+
+**Android (Galaxy A05, 2026-12-09):** validado no WebView real via CDP. Enter e
+Shift+Enter quebram linha sem enviar; Ctrl+Enter envia; prévia e toolbar
+funcionam; nota formatada é enviada; Markdown cru fica no `localStorage`;
+HTML bruto/XSS são bloqueados; links abrem no navegador do sistema
+(`ACTION_VIEW`; Chrome no aparelho de teste) sem navegar o WebView; edição
+multilinha preserva o Markdown; exclusão limpa o storage. Persistência
+confirmada após reload e após `am force-stop` + relançamento. Nota criada e
+removida com a rede desligada (emulação offline).
+Com o teclado virtual aberto, composer e textarea de duas linhas permanecem
+visíveis acima do teclado. Blocos de código e URLs longas rolam dentro do
+próprio elemento, sem overflow horizontal da página. Tema escuro com contraste
+confirmado e bolhas curtas em 150×65 px (proporção 2,29:1).
+
+**Desktop (Chromium, 2026-12-09):** validado em 1280×800 e redimensionado para
+1024×700, 1440×900 e 900×620. Enter/Shift+Enter, Ctrl+Enter, prévia, edição
+multilinha, Markdown cru no storage e exclusão funcionaram sem overflow
+horizontal nem erros de console.
+
+**Fora desta validação:** sincronização física entre dois aparelhos, uso
+prolongado com muitas notas e validação em outros modelos de Android. A
+exportação/importação manual de backup no aparelho também não foi refeita nesta
+rodada da Feature 4; o fluxo de backup continua preservando o Markdown cru,
+coberto pela suíte headless e pela validação da Feature 2.
+
+## 17. Como estender com segurança
 
 Ao mexer na escrita de notas, preserve estes contratos:
 
@@ -416,7 +511,8 @@ Ao mexer na escrita de notas, preserve estes contratos:
 3. **Mantenha uma entrada por `(tabela, id)`** na outbox e o `at` atualizado a
    cada mudança.
 4. **Nunca envie `deleted_at: null`** em upsert; exclusão é `delete`/tombstone.
-5. **Escape o conteúdo na renderização**; não injete HTML.
+5. **Renderize Markdown pelo `markdownRenderer`**; nunca injete `content` cru no
+   `innerHTML` nem relaxe a allowlist/protocolos.
 6. **Atualize `updated_at`** em toda edição; use `created_at` para ordenar.
 7. **Leia o estado atual antes do merge** no pull e mantenha a gravação dos dados
    antes do avanço dos cursores.

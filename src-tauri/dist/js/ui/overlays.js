@@ -160,9 +160,10 @@ export function createOverlays({ storage, actions, ui, nav }) {
 
         ui.modal.open({
           title: "Editar Nota",
-          placeholder: "Conteudo da nota...",
+          placeholder: "Conteúdo da nota...",
           value: message.content,
           confirmLabel: "Salvar",
+          multiline: true,
           onConfirm(content) {
             actions.messages.edit(chatId, messageId, content);
             nav.dispatch("saved", { chatId });

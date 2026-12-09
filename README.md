@@ -22,6 +22,15 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 - Voltar para a lista preservando busca e rolagem.
 - Perfil com contagem de conversas e notas.
 
+### Markdown nas notas
+
+- Campo multilinha: **Enter/Shift+Enter** quebram linha, **Ctrl/Cmd+Enter** envia; o botão de envio continua funcionando.
+- Abas **Escrever/Prévia** e toolbar básica (negrito, itálico, riscado, título, lista, citação, código e link).
+- Sintaxe da v1: títulos `#`–`######`, negrito, itálico, riscado, listas, citação, código inline/bloco, links `http:`/`https:` e `---`.
+- O `content` continua sendo Markdown puro; o HTML é gerado só na tela e sempre sanitizado (sem imagens, tabelas, task lists ou HTML interpretado).
+- Rascunho em memória por conversa; editar nota também aceita Markdown multilinha.
+- Links abrem fora do WebView e o app funciona offline.
+
 ### Editar e excluir
 
 - **Desktop:** botões inline de editar/excluir aparecem no hover.
@@ -111,6 +120,12 @@ src-tauri/dist/
     │   ├── storage.js         # cache por usuário, migração, outbox e cursores
     │   ├── secureStore.js     # sessão no keyring (localStorage fora do Tauri)
     │   ├── auth.js            # Supabase Auth, PKCE, deep link e sessão
+    │   ├── openExternal.js    # abre links fora do WebView
+    │   ├── markdown/
+    │   │   ├── markdownConfig.js    # opções, allowlist e protocolos
+    │   │   ├── markdownParser.js    # marked; HTML bruto literal
+    │   │   ├── markdownSanitizer.js # DOMPurify com allowlist
+    │   │   └── markdownRenderer.js  # Markdown → HTML seguro
     │   ├── sync.js            # outbox, push/pull, merge LWW e tombstones
     │   ├── navigate.js        # navegador, overlays e History API
     │   └── toast.js
@@ -125,12 +140,15 @@ src-tauri/dist/
     ├── ui/
     │   ├── chrome.js          # menu, voltar, busca e FAB por tela
     │   ├── modal.js
+    │   ├── markdownEditor.js  # abas, toolbar e prévia do editor
     │   ├── actionSheet.js
     │   ├── longPress.js
     │   ├── sidebar.js
     │   └── overlays.js        # comportamento dos nós overlay
     ├── vendor/
-    │   └── supabase.js        # supabase-js vendorizado (v2.120.0)
+    │   ├── supabase.js        # supabase-js vendorizado (v2.120.0)
+    │   ├── marked.esm.js      # marked 18.4.1 (MIT)
+    │   └── purify.esm.js      # DOMPurify 3.5.1 (MPL-2.0 OR Apache-2.0)
     └── actions/
         ├── chats.js
         ├── messages.js
@@ -398,11 +416,13 @@ main.js   →  tudo (composição, auth, sync e sessão)
 
 ### Renderização e segurança
 
-- Conteúdo do usuário é inserido com `escapeHtml` ou `textContent`.
-- `innerHTML` é usado apenas com markup próprio.
+- O conteúdo das notas é Markdown cru no armazenamento e no Supabase; o HTML só é gerado na tela.
+- O pipeline é `marked` → `DOMPurify` com allowlist restrita, exposto por `core/markdown/markdownRenderer.js`.
+- HTML bruto do usuário vira texto literal; imagens ficam desabilitadas; links só aceitam `http:`/`https:` e abrem fora do WebView.
+- `innerHTML` só recebe a saída sanitizada do renderer (nunca `message.content`).
 - A importação valida a forma dos dados antes de substituir o armazenamento.
 - Dados inválidos no `localStorage` caem no estado padrão, sem quebrar a UI.
-- Testes cobrem `<script>`, atributos HTML, aspas e caracteres especiais.
+- Testes cobrem `<script>`, atributos HTML, `javascript:`/`data:`, HTML bruto, imagens e o pipeline completo.
 
 ### Persistência e compatibilidade
 
@@ -538,7 +558,7 @@ npm run tauri -- dev
 npm test
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, outbox, merge LWW, tombstones e logout. Estado atual: **39/39 testes passando**.
+A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox, merge LWW, tombstones e logout. Estado atual: **43/43 testes passando**.
 
 ### Build Android
 
@@ -613,6 +633,7 @@ Detalhes completos, critérios de aceite e checklists ficam no [`TODO.md`](TODO.
 - ✅ **Feature 1 — Toque longo para editar/excluir** conversas e notas, com validação no Galaxy A05.
 - ✅ **Feature 3 — Refatoração em telas + fluxo declarativo**, com testes headless e validação no aparelho.
 - ✅ **Feature 2 — Conta obrigatória, Google OAuth, Supabase e sincronização** — implementada e coberta por **39 testes headless**. Backend Supabase/Google validado (OAuth PKCE, perfil, CRUD, RLS). No Galaxy A05 foram validados login Google real, offline, restauração por keyring após reinício, sincronização da conta, exportação/importação e logout (diálogo/cancelamento). Faltam a sincronização entre dois aparelhos e a instalação do APK assinado de release (exige desinstalar e apaga o cache local); o logout real (que apaga o cache) e o logout com pendências na outbox ainda não foram executados no aparelho.
+- ✅ **Feature 4 — Markdown nas notas** — marked/DOMPurify vendorizados, prévia, toolbar, edição multilinha e sanitização por allowlist; validada no Galaxy A05 (incluindo teclado virtual, link externo, offline e reinício) e no desktop, com **43 testes headless**.
 - ⏳ Próximas features aguardando definição.
 
 ## Visão

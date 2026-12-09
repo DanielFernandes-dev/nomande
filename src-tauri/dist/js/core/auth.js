@@ -6,15 +6,11 @@ import {
   watchDeepLinks,
 } from "./auth/deepLinkHandler.js";
 import { isExpired, isRevokedError, normalizeSession } from "./auth/sessionManager.js";
+import { openExternal } from "./openExternal.js";
 
 export { parseCallback };
 
 const SESSION_KEY = "nomande.session";
-
-function tauriInvoke(command, args) {
-  const invoke = globalThis.__TAURI__?.core?.invoke;
-  return invoke ? invoke(command, args) : Promise.resolve(undefined);
-}
 
 export function createAuth({ config, store = createSecureStore() }) {
   const isConfigured = isAuthConfigured(config);
@@ -47,14 +43,6 @@ export function createAuth({ config, store = createSecureStore() }) {
     } catch {
       return null;
     }
-  }
-
-  async function openExternal(url) {
-    if (globalThis.__TAURI__?.core?.invoke) {
-      await tauriInvoke("plugin:opener|open_url", { url });
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   async function useStoredIfPossible(stored) {
