@@ -1702,6 +1702,7 @@ HTML seguro → .message-text / prévia
 > As fases foram implementadas uma por vez, com o resultado registrado e a suíte validada antes de avançar. Nenhum commit/push foi feito sem autorização explícita.
 
 ---
+
 ## Pendências imediatas
 
 1. **Sync entre dois aparelhos:** validar fisicamente com duas instalações (backend/RLS já validados com dois usuários temporários).
@@ -1711,10 +1712,142 @@ HTML seguro → .message-text / prévia
 5. **F2.19 — `revision` e conflitos:** definir contrato de escrita (`revision`, `baseRevision`, resposta de conflito) e migrations incrementais antes de produção.
 6. **Porta ADB:** solicitar a porta atual antes de qualquer build/instalação; ela muda quando o Wi-Fi é reciclado.
 
+_A ordem de execução, as fases e os critérios de aceite estão no plano de refatoração abaixo._
+
+---
+
+## Plano de refatoração — consolidação pós-Feature 4
+
+**Status:** 📝 planejado em 2026-12-09 — nenhuma alteração de código iniciada
+**Prioridade:** 5 (depois da F4; absorve a conclusão da F2.19–F2.21)
+**Referências:** `README.md` (Conta/sync, limitações conhecidas), `docs/ESCRITA_DE_NOTAS.md` (limitações e invariantes), `ARCHITECTURE.md`, seção “Refatoração planejada — F2.14 a F2.21” e este TODO
+**Objetivo:** reduzir o risco de perda de dados e a dívida estrutural sem mudar o comportamento visível, preservando o `content` como Markdown puro, o local-first, a outbox, o LWW/tombstones e a compatibilidade com dados e backups existentes.
+
+> **Base persistente (2026-12-09):**
+> - Suíte em **43/43**, cobrindo Markdown/XSS, editor, sync, outbox, sessão e logout.
+> - Feature 4 concluída; nenhum HTML renderizado é gravado no `localStorage` ou no Supabase.
+> - F2.14–F2.18 concluídas; **F2.19 (revision/conflitos)**, F2.20 (validação) e F2.21 (release/docs) pendentes.
+> - Limitações confirmadas: LWW por registro inteiro, relógio do cliente, sem Realtime, sem paginação de notas, rascunho só em memória, falha de storage sem UI, importação não espelhada, `id` global, keyring desktop não validado, caches de outras contas após logout, tombstones sem retenção e requisições em voo não abortadas.
+> - Maiores módulos: `storage.js` (425 linhas), `navigate.js` (334), `sync.js` (308), `storage/model.js` (283), `main.js` (262), `chatScreen.js` (241), `profileScreen.js` (239), `auth.js` (215), `overlays.js` (210) e `tests/parity.test.mjs` (2082).
+
+> **Regras desta frente:**
+> - Uma fase por vez; só avançar com a suíte verde e o resultado registrado.
+> - Refatoração estrutural e mudança de comportamento em commits separados.
+> - Nenhuma alteração de schema, `DATA_VERSION`, outbox, cursores ou merge sem migration e plano de recuperação próprios.
+> - Nenhuma migration em produção sem revisão e backup; nenhum segredo, keystore ou `config.js` commitado.
+> - Pedir a porta ADB atual antes de qualquer build/instalação.
+> - Nenhum commit/push sem pedido explícito.
+
+> **Fora deste plano:** features de produto como Markdown v2 (imagens, tabelas, task lists, split view), Realtime, anexos, menções, reações, edição colaborativa e criptografia em repouso. Elas exigem decisão de produto e serão tratadas em frentes próprias.
+
+### R0 — Linha de base e guardrails
+
+- [ ] Rodar `npm test` e registrar **43/43** como piso antes de tocar em qualquer módulo.
+- [ ] Revisar os imports reais e comparar com as regras de dependência do `README.md`/`ARCHITECTURE.md`; registrar divergências.
+- [ ] Medir a abertura do chat e a renderização de uma conversa longa (ex.: 200 notas) para comparar depois da paginação.
+- [ ] Congelar os contratos que não podem mudar nesta frente: formato de `nomande.data`, Markdown cru no `content`, chaves da outbox/cursores, RLS e LWW/tombstones.
+- [ ] Criar um checklist manual curto para Android: rotação/landscape, Voltar com teclado/modal/prévia, toque longo físico e exportar/importar.
+- [ ] Garantir que `git diff --check` e a revisão de segredos entram no fechamento de cada fase.
+
+### R1 — Sync e integridade dos dados (núcleo da F2.19)
+
+> Os checkboxes detalhados de schema, conflito e segurança continuam na seção “Refatoração planejada — F2.14 a F2.21”. Esta fase ordena a execução e registra o aceite.
+
+- [ ] Definir o contrato de versão: `revision` monotônica, `baseRevision`, `updated_at` do servidor, `deleted_at` e resposta explícita de conflito.
+- [ ] Criar migration incremental com `revision` e os índices necessários; validar em desenvolvimento, com instruções de recuperação.
+- [ ] Implementar conflito explícito no upsert, preservando as duas versões quando não houver conciliação automática.
+- [ ] Versionar a outbox por operação e conta; remover a entrada só após confirmação da aplicação remota.
+- [ ] Impedir que uma confirmação antiga substitua uma operação pendente mais recente.
+- [ ] Invalidar/abortar requisições em voo quando o transporte permitir, sem descartar a outbox.
+- [ ] Definir retenção/limpeza de tombstones e testar que uma exclusão em A não é ressuscitada por B offline.
+- [ ] Adicionar testes de retry/backoff, conflito local/remoto, falha de rede e sessão revogada.
+- [ ] Validar fisicamente a sincronização entre dois aparelhos.
+- [ ] Atualizar `README.md`, `ARCHITECTURE.md` e este TODO com o contrato final.
+
+**Aceite:** nenhuma edição ou exclusão é perdida/ressuscitada; conflitos são explícitos; a outbox sobrevive a falhas, logout e troca de conta; suíte e dois aparelhos validados.
+
+### R2 — Sessão, logout e isolamento por conta
+
+- [ ] Executar o logout real no aparelho, incluindo “Sair e guardar” e “Sair e descartar” com pendências na outbox.
+- [ ] Garantir que o logout limpa caches/flags da conta ativa sem apagar operações recuperáveis de outras contas.
+- [ ] Impedir gravações no namespace antigo quando a conta muda durante push/pull (teste de corrida).
+- [ ] Validar o keyring no desktop e o fallback para memória; documentar quando a sessão não sobrevive ao fechamento.
+- [ ] Validar OAuth/callback, navegação e logout no desktop.
+- [ ] Adicionar regressões para sessão expirada/revogada sem perda de outbox.
+
+**Aceite:** trocar de conta ou sair nunca grava no namespace errado, nunca descarta pendências silenciosamente e deixa claro o que foi guardado ou descartado.
+
+### R3 — Camada de dados local
+
+- [ ] Dividir `core/storage.js` (425 linhas) em fachada + stores de dados, outbox, cursores e migração, preservando a API pública e o formato em disco.
+- [ ] Adicionar carregamento paginado de notas no chat (hoje a lista inteira é lida e renderizada).
+- [ ] Decidir e implementar a persistência de rascunhos por conversa no `localStorage` (ou registrar formalmente que continuam só em memória).
+- [ ] Tratar falha de escrita com toast e caminho de recuperação, em vez de apenas propagar a exceção.
+- [ ] Reconciliar importação com a nuvem para que linhas só remotas não “reapareçam” após o pull.
+- [ ] Resolver colisão de `id` global em importações entre contas (namespace ou validação explícita).
+- [ ] Registrar a decisão sobre criptografia em repouso: implementar com chave por conta no keyring/rotação ou manter explicitamente fora do escopo.
+
+**Aceite:** o comportamento observável e o formato dos dados continuam iguais; falhas de storage ficam visíveis; conversas grandes não travam a tela.
+
+### R4 — Estrutura de UI, telas e responsabilidades
+
+- [ ] Extrair de `chatScreen.js` o compositor, a renderização da lista de notas e os handlers de editar/excluir.
+- [ ] Extrair de `profileScreen.js` as estatísticas e as ações da conta.
+- [ ] Reduzir `overlays.js` a um controlador genérico + fluxos específicos de edição/exclusão.
+- [ ] Revisar `navigate.js` e `main.js` para manter composição, sessão e sync fora das telas.
+- [ ] Preservar as regras: `screens/` só escreve via `actions/`, `ui/` não importa `actions/`, `core/` não conhece telas.
+- [ ] Implementar ou remover o botão de compartilhar inerte (`share: "inert"` em `appFlow.js`).
+- [ ] Revisar foco, labels, abas, contraste e navegação por teclado no editor e nos overlays.
+
+**Aceite:** nenhuma tela ou overlay concentra regra de negócio; imports respeitam as regras; comportamento visual e gestos preservados.
+
+### R5 — Testes, documentação e qualidade
+
+- [ ] Dividir `tests/parity.test.mjs` (2082 linhas) em arquivos por domínio + helpers compartilhados, sem reduzir a cobertura.
+- [ ] Adicionar regressões de rotação/landscape, Voltar com teclado/modal/prévia e toque longo físico no aparelho.
+- [ ] Adicionar teste de exportação/importação com Markdown e XSS.
+- [ ] Adicionar teste de falha de storage com toast e recuperação.
+- [ ] Manter `npm test` como porta única e atualizar a contagem no `README.md`/TODO a cada fase.
+- [ ] Atualizar `ARCHITECTURE.md`, `README.md` e `docs/ESCRITA_DE_NOTAS.md` ao final de cada fase que mudar contratos.
+
+**Aceite:** suíte organizada por domínio, verde, com regressões para os fluxos citados; documentação reflete o código real.
+
+### R6 — Release e validação real
+
+- [ ] Solicitar a porta ADB atual antes de cada build/instalação.
+- [ ] Decidir sobre a instalação do APK release assinado (desinstalar a debug apaga cache local e sessão; a nuvem permanece).
+- [ ] Validar no Galaxy A05: login, sync, offline, logout, exportar/importar, rotação e Voltar.
+- [ ] Validar o desktop: login, callback, keyring, sync, logout e limpeza de cache.
+- [ ] Rodar o checklist de publicação: `npm test`, `git diff --check`, revisão de segredos e backup.
+- [ ] Registrar resultados, limitações e pendências neste TODO e no `README.md`.
+
+**Aceite:** build release instalada e validada, ou decisão registrada; nenhum dado perdido; documentação e status atualizados.
+
+### Critérios de aceite do plano
+
+- [ ] `npm test` continua verde e cresce com as regressões novas.
+- [ ] O `content` permanece Markdown puro; nenhum HTML renderizado é persistido ou sincronizado.
+- [ ] Nenhuma edição, exclusão ou operação da outbox é perdida em logout, troca de conta, conflito ou falha de rede.
+- [ ] O contrato de sync e as migrations estão documentados, são incrementais e foram validados em desenvolvimento.
+- [ ] Os módulos têm responsabilidades claras e os imports respeitam `screens → actions → core`, `ui` sem `actions` e `core` sem telas.
+- [ ] Android e desktop foram validados nos cenários críticos.
+- [ ] Nenhum commit/push, migration em produção ou uso de credenciais sem pedido explícito.
+
+### Riscos e cuidados
+
+- **Refatoração sem rede de segurança:** dividir módulos e testes só depois de registrar a linha de base e os contratos.
+- **Migração de outbox:** qualquer mudança precisa preservar operações antigas e a última intenção do usuário.
+- **`revision` e conflitos:** não trocar LWW por sobrescrita silenciosa; conflito sem resposta explícita é perda de dados.
+- **Logout/troca de conta:** a limpeza de cache não pode competir com push/pull em andamento.
+- **Paginação:** não quebrar ordenação por `created_at`, busca, rolagem preservada nem o retorno do chat.
+- **Rascunhos:** persistir texto no `localStorage` exige namespace por conta e limpeza no logout.
+- **Escopo:** não transformar o plano em reescrita; cada fase precisa resolver um risco identificado e manter o comportamento fora do alvo.
+- **Validação real:** dois aparelhos, release e desktop não podem ser considerados concluídos apenas por teste headless.
+
 ---
 
 ## Próximas features
 
-_Nenhuma feature nova definida até o momento._
+_A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
 
 _Concluída recentemente: **Feature 4 — Markdown nas notas** (F4.0–F4.10), coberta por testes e validada no Android (Galaxy A05) e no desktop; suíte em **43/43**._
