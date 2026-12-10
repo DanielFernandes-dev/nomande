@@ -556,9 +556,11 @@ npm run tauri -- dev
 
 ```bash
 npm test
+npm run check:imports
+npm run measure:chat
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox, merge LWW, tombstones e logout. Estado atual: **43/43 testes passando**.
+A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox, merge LWW, tombstones e logout. Estado atual: **43/43 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
 
 ### Build Android
 

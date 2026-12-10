@@ -1,0 +1,55 @@
+# Validação manual — Android e desktop
+
+Checklist curto e reutilizável para as fases do plano de refatoração. Ele não
+substitui `npm test`; cobre o que só aparece no WebView real, no teclado virtual
+e nos gestos do aparelho.
+
+## Preparação
+
+- [ ] Pedir/confirmar a porta ADB atual (`adb devices`); ela muda quando o Wi-Fi é reciclado.
+- [ ] Rodar `npm test` e `npm run check:imports` antes do build.
+- [ ] Buildar a variante correta (`npm run tauri -- android build --debug --target aarch64` ou release).
+- [ ] Instalar com `adb install -r` (release sobre debug pode exigir desinstalar; isso apaga cache e sessão locais).
+- [ ] Abrir o app e confirmar que não há erro no console/logcat.
+- [ ] Se for usar CDP: `adb forward tcp:9222 localabstract:webview_devtools_remote_<pid>` e recriar o forward se ele cair.
+
+## Android — fluxos principais
+
+- [ ] Login Google real, callback e restauração da sessão após fechar/reabrir.
+- [ ] Criar conversa, abrir, enviar nota e voltar para a lista.
+- [ ] Editar e excluir nota pelo toque longo físico; cancelar e confirmar.
+- [ ] Criar, aplicar e remover tag; busca filtra e sobrevive ao retorno do chat.
+- [ ] Perfil mostra as contagens corretas.
+- [ ] Markdown: escrever, alternar Escrever/Prévia, usar a toolbar e enviar.
+- [ ] Enter/Shift+Enter quebram linha; Ctrl/Cmd+Enter envia; o botão de envio funciona.
+- [ ] Edição de nota aceita múltiplas linhas e preserva o Markdown original.
+- [ ] Com o teclado virtual aberto, composer e textarea continuam visíveis.
+- [ ] Bloco de código e URL longa rolam dentro do próprio elemento, sem overflow horizontal.
+- [ ] Link `http:`/`https:` abre no navegador do sistema sem navegar o WebView.
+- [ ] HTML bruto/XSS aparecem como texto e não executam.
+- [ ] Nota criada/editada/excluída offline entra na fila e sincroniza ao voltar a rede.
+- [ ] Persistência após reload e após `am force-stop` + relançamento.
+- [ ] Backup: exportar, importar e conferir que o Markdown cru foi preservado.
+- [ ] Logout: “Sair e guardar” e “Sair e descartar” com pendências na outbox.
+- [ ] Login em outra conta não mostra dados da conta anterior.
+
+## Android — navegação e layout
+
+- [ ] Botão Voltar fecha teclado, modal/prévia, overlay e só depois troca de tela.
+- [ ] Rotação/landscape mantém composer, mensagens e overlays utilizáveis.
+- [ ] Rolagem da lista de conversas e do chat preserva a posição ao voltar.
+- [ ] Tema escuro mantém contraste de texto, links, código e placeholders.
+
+## Desktop
+
+- [ ] Login, callback e restauração da sessão (keyring ou fallback documentado).
+- [ ] Navegação por telas, overlays e History API.
+- [ ] Criar/editar/excluir conversa e nota; Markdown e prévia.
+- [ ] Sync, logout e limpeza do cache da conta.
+- [ ] Janela redimensionada (ex.: 900×620, 1024×700, 1440×900) sem overflow horizontal.
+
+## Registro
+
+- [ ] Anotar data, aparelho/navegador, build, porta ADB e resultados no `TODO.md`.
+- [ ] Registrar falhas com passos de reprodução, console/logcat e se houve perda de dados.
+- [ ] Nenhum commit/push sem pedido explícito.

@@ -1718,9 +1718,9 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 ## Plano de refatoração — consolidação pós-Feature 4
 
-**Status:** 📝 planejado em 2026-12-09 — nenhuma alteração de código iniciada
+**Status:** 🚧 em andamento — R0 concluída em 2026-12-09; R1–R6 pendentes
 **Prioridade:** 5 (depois da F4; absorve a conclusão da F2.19–F2.21)
-**Referências:** `README.md` (Conta/sync, limitações conhecidas), `docs/ESCRITA_DE_NOTAS.md` (limitações e invariantes), `ARCHITECTURE.md`, seção “Refatoração planejada — F2.14 a F2.21” e este TODO
+**Referências:** `README.md` (Conta/sync, limitações conhecidas), `docs/ESCRITA_DE_NOTAS.md` (limitações e invariantes), `docs/VALIDACAO_MANUAL.md`, `ARCHITECTURE.md`, seção “Refatoração planejada — F2.14 a F2.21” e este TODO
 **Objetivo:** reduzir o risco de perda de dados e a dívida estrutural sem mudar o comportamento visível, preservando o `content` como Markdown puro, o local-first, a outbox, o LWW/tombstones e a compatibilidade com dados e backups existentes.
 
 > **Base persistente (2026-12-09):**
@@ -1742,12 +1742,22 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 ### R0 — Linha de base e guardrails
 
-- [ ] Rodar `npm test` e registrar **43/43** como piso antes de tocar em qualquer módulo.
-- [ ] Revisar os imports reais e comparar com as regras de dependência do `README.md`/`ARCHITECTURE.md`; registrar divergências.
-- [ ] Medir a abertura do chat e a renderização de uma conversa longa (ex.: 200 notas) para comparar depois da paginação.
-- [ ] Congelar os contratos que não podem mudar nesta frente: formato de `nomande.data`, Markdown cru no `content`, chaves da outbox/cursores, RLS e LWW/tombstones.
-- [ ] Criar um checklist manual curto para Android: rotação/landscape, Voltar com teclado/modal/prévia, toque longo físico e exportar/importar.
-- [ ] Garantir que `git diff --check` e a revisão de segredos entram no fechamento de cada fase.
+- [x] Rodar `npm test` e registrar **43/43** como piso antes de tocar em qualquer módulo.
+- [x] Revisar os imports reais e comparar com as regras de dependência do `README.md`/`ARCHITECTURE.md`; divergências registradas e guardrail criado em `npm run check:imports` (`43` arquivos, `0` violações).
+- [x] Medir a abertura do chat e a renderização de uma conversa longa (200 notas): **713–736 ms** no Chromium headless (420×820), mediana de ~716 ms; `scrollHeight` de 20.989 px e 160 elementos Markdown renderizados. Reproduzível com `npm run measure:chat`.
+- [x] Congelar os contratos que não podem mudar nesta frente: formato de `nomande.data` (versão 1), Markdown cru no `content`, chaves da outbox/cursores, RLS e LWW/tombstones.
+- [x] Criar um checklist manual curto para Android: [`docs/VALIDACAO_MANUAL.md`](docs/VALIDACAO_MANUAL.md), cobrindo rotação/landscape, Voltar com teclado/modal/prévia, toque longo físico, exportar/importar e desktop.
+- [x] Garantir que `git diff --check` e a revisão de segredos entram no fechamento de cada fase (regra registrada; executar em toda fase).
+
+**Contratos congelados na R0:**
+
+- `nomande.data*` continua na versão `1`, com `chats`, `messages`, `tags` e o mesmo formato de cada registro.
+- O `content` continua sendo Markdown puro no `localStorage`, na outbox e no Supabase; HTML renderizado só existe no DOM.
+- As chaves e o formato da outbox/cursores permanecem compatíveis com os dados já gravados.
+- RLS, LWW/tombstones e a regra de nunca enviar `deleted_at: null` em upsert não mudam sem migration e plano de recuperação próprios.
+- `npm test` é a porta única da suíte; `npm run check:imports` é o guardrail de dependências.
+
+**Resultado (R0, 2026-12-09):** linha de base registrada, imports auditados sem violações, benchmark de 200 notas medido e checklist manual documentado. Nenhum código de produção foi alterado; apenas o guardrail `scripts/check-imports.mjs` e a documentação.
 
 ### R1 — Sync e integridade dos dados (núcleo da F2.19)
 

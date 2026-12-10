@@ -3,7 +3,9 @@
   "private": true,
   "scripts": {
     "tauri": "tauri",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "check:imports": "node scripts/check-imports.mjs",
+    "measure:chat": "node scripts/measure-chat.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.0",
