@@ -215,13 +215,21 @@ export function createStorage() {
 
       const recovered = normalizeData(parsed.data);
       const outbox = normalizeOutbox(parsed.outbox);
-      if (!recovered || Object.keys(outbox.operations).length === 0) return null;
+      const conflicts = normalizeConflicts(parsed.conflicts);
+      // Um conflito sem operação pendente também é estado recuperável: ele
+      // bloqueia o pull e preserva a versão local até uma resolução explícita.
+      if (
+        !recovered ||
+        (Object.keys(outbox.operations).length === 0 && conflicts.items.length === 0)
+      ) {
+        return null;
+      }
 
       return {
         data: recovered,
         outbox,
         revisions: normalizeRevisions(parsed.revisions),
-        conflicts: normalizeConflicts(parsed.conflicts),
+        conflicts,
         savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : null,
       };
     } catch {
@@ -301,11 +309,19 @@ export function createStorage() {
       if (!ns) return false;
 
       const outbox = deserializeOutbox(localStorage.getItem(outboxKey(ns)));
-      if (Object.keys(outbox.operations).length === 0) return false;
-
       const data = deserializeData(localStorage.getItem(dataKey(ns))) || defaultData();
       const revisions = deserializeRevisions(localStorage.getItem(revisionsKey(ns)));
       const conflicts = deserializeConflicts(localStorage.getItem(conflictsKey(ns)));
+
+      // Sem operação pendente e sem conflito não há nada a recuperar: o logout
+      // pode limpar o cache normalmente.
+      if (
+        Object.keys(outbox.operations).length === 0 &&
+        conflicts.items.length === 0
+      ) {
+        return false;
+      }
+
       const previous = loadRecovery(ns);
       const payload = {
         version: RECOVERY_VERSION,

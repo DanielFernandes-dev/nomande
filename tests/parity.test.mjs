@@ -992,6 +992,282 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("sair e guardar preserva outbox, conflito e outras contas", async () => {
+    const seed = () => {
+      const at = "2026-05-01T00:00:00.000Z";
+      const uid = "test-user";
+      const data = {
+        version: 1,
+        chats: [{ id: "c1", name: "Pendente", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      };
+      localStorage.setItem(`nomande.data.${uid}`, JSON.stringify(data));
+      localStorage.setItem(
+        `nomande.outbox.${uid}`,
+        JSON.stringify({
+          version: 2,
+          operations: {
+            "op-1": {
+              id: "op-1",
+              table: "chats",
+              recordId: "c1",
+              type: "update",
+              payload: data.chats[0],
+              baseRevision: 1,
+              at,
+            },
+          },
+        })
+      );
+      localStorage.setItem(
+        `nomande.conflicts.${uid}`,
+        JSON.stringify({
+          version: 1,
+          items: [
+            {
+              id: "cf-1",
+              table: "chats",
+              recordId: "c1",
+              reason: "revision",
+              local: data.chats[0],
+              remote: { ...data.chats[0], name: "Remoto", revision: 4 },
+              baseRevision: 1,
+              at,
+            },
+          ],
+        })
+      );
+      localStorage.setItem(
+        "nomande.data.other-account",
+        JSON.stringify({
+          version: 1,
+          chats: [{ id: "o1", name: "Outra conta", created_at: at, updated_at: at }],
+          messages: {},
+          tags: {},
+        })
+      );
+      localStorage.setItem(
+        "nomande.outbox.other-account",
+        JSON.stringify({
+          version: 2,
+          operations: {
+            "op-other": {
+              id: "op-other",
+              table: "chats",
+              recordId: "o1",
+              type: "update",
+              payload: { id: "o1" },
+              baseRevision: 1,
+              at,
+            },
+          },
+        })
+      );
+      localStorage.setItem(
+        "nomande.recovery.other-account",
+        JSON.stringify({
+          version: 1,
+          savedAt: at,
+          data: {
+            version: 1,
+            chats: [{ id: "o2", name: "Guardada", created_at: at, updated_at: at }],
+            messages: {},
+            tags: {},
+          },
+          outbox: { version: 2, operations: {} },
+          revisions: { version: 1, chats: {}, messages: {}, tags: {} },
+          conflicts: { version: 1, items: [] },
+        })
+      );
+    };
+
+    const { context, page, errors } = await openPage({ seed });
+    await page.click("#menu-btn");
+    await page.click("#sidebar-profile");
+    await page.waitForSelector("#logout-btn");
+    await page.click("#logout-btn");
+    await page
+      .locator("#action-sheet")
+      .getByRole("button", { name: "Sair e guardar alterações", exact: true })
+      .click();
+    await page.waitForSelector("#google-signin");
+
+    const stored = await page.evaluate(() => {
+      const recovery = JSON.parse(
+        localStorage.getItem("nomande.recovery.test-user") || "null"
+      );
+      return {
+        data: localStorage.getItem("nomande.data.test-user"),
+        outbox: localStorage.getItem("nomande.outbox.test-user"),
+        conflicts: localStorage.getItem("nomande.conflicts.test-user"),
+        session: localStorage.getItem("nomande.session"),
+        recovery: {
+          chats: recovery?.data.chats.map(chat => chat.id),
+          operations: Object.keys(recovery?.outbox.operations || {}),
+          conflicts: recovery?.conflicts.items.map(item => item.id),
+        },
+        other: {
+          data: localStorage.getItem("nomande.data.other-account") !== null,
+          outbox: localStorage.getItem("nomande.outbox.other-account") !== null,
+          recovery: localStorage.getItem("nomande.recovery.other-account") !== null,
+        },
+      };
+    });
+
+    assert.equal(stored.data, null);
+    assert.equal(stored.outbox, null);
+    assert.equal(stored.conflicts, null);
+    assert.equal(stored.session, null);
+    assert.deepEqual(stored.recovery, {
+      chats: ["c1"],
+      operations: ["op-1"],
+      conflicts: ["cf-1"],
+    });
+    assert.deepEqual(stored.other, {
+      data: true,
+      outbox: true,
+      recovery: true,
+    });
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("sair com só conflito também oferece guardar", async () => {
+    const seed = () => {
+      const at = "2026-05-01T00:00:00.000Z";
+      const uid = "test-user";
+      const chat = { id: "c1", name: "Conflito", created_at: at, updated_at: at };
+      localStorage.setItem(
+        `nomande.data.${uid}`,
+        JSON.stringify({ version: 1, chats: [chat], messages: {}, tags: {} })
+      );
+      localStorage.setItem(
+        `nomande.conflicts.${uid}`,
+        JSON.stringify({
+          version: 1,
+          items: [
+            {
+              id: "cf-only",
+              table: "chats",
+              recordId: "c1",
+              reason: "revision",
+              local: chat,
+              remote: { ...chat, name: "Remoto", revision: 2 },
+              baseRevision: 1,
+              at,
+            },
+          ],
+        })
+      );
+    };
+
+    const { context, page, errors } = await openPage({ seed });
+    await page.click("#menu-btn");
+    await page.click("#sidebar-profile");
+    await page.waitForSelector("#logout-btn");
+    await page.click("#logout-btn");
+    await page
+      .locator("#action-sheet")
+      .getByRole("button", { name: "Sair e guardar alterações", exact: true })
+      .click();
+    await page.waitForSelector("#google-signin");
+
+    const stored = await page.evaluate(() => {
+      const recovery = JSON.parse(
+        localStorage.getItem("nomande.recovery.test-user") || "null"
+      );
+      return {
+        data: localStorage.getItem("nomande.data.test-user"),
+        conflicts: localStorage.getItem("nomande.conflicts.test-user"),
+        recoveryConflicts: recovery?.conflicts.items.map(item => item.id),
+      };
+    });
+
+    assert.equal(stored.data, null);
+    assert.equal(stored.conflicts, null);
+    assert.deepEqual(stored.recoveryConflicts, ["cf-only"]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("sair e descartar limpa só a conta ativa", async () => {
+    const seed = () => {
+      const at = "2026-05-01T00:00:00.000Z";
+      const uid = "test-user";
+      localStorage.setItem(
+        `nomande.data.${uid}`,
+        JSON.stringify({
+          version: 1,
+          chats: [{ id: "c1", name: "Pendente", created_at: at, updated_at: at }],
+          messages: {},
+          tags: {},
+        })
+      );
+      localStorage.setItem(
+        `nomande.outbox.${uid}`,
+        JSON.stringify({
+          version: 2,
+          operations: {
+            "op-1": {
+              id: "op-1",
+              table: "chats",
+              recordId: "c1",
+              type: "update",
+              payload: { id: "c1" },
+              baseRevision: 1,
+              at,
+            },
+          },
+        })
+      );
+      localStorage.setItem("nomande.data.other-account", "{\"chats\":[]}");
+      localStorage.setItem(
+        "nomande.recovery.other-account",
+        JSON.stringify({
+          version: 1,
+          savedAt: at,
+          data: {
+            version: 1,
+            chats: [{ id: "o1", name: "Guardada", created_at: at, updated_at: at }],
+            messages: {},
+            tags: {},
+          },
+          outbox: { version: 2, operations: {} },
+          revisions: { version: 1, chats: {}, messages: {}, tags: {} },
+          conflicts: { version: 1, items: [] },
+        })
+      );
+    };
+
+    const { context, page, errors } = await openPage({ seed });
+    await page.click("#menu-btn");
+    await page.click("#sidebar-profile");
+    await page.waitForSelector("#logout-btn");
+    await page.click("#logout-btn");
+    await page
+      .locator("#action-sheet")
+      .getByRole("button", { name: "Sair e descartar alterações", exact: true })
+      .click();
+    await page.waitForSelector("#google-signin");
+
+    const stored = await page.evaluate(() => ({
+      data: localStorage.getItem("nomande.data.test-user"),
+      outbox: localStorage.getItem("nomande.outbox.test-user"),
+      recovery: localStorage.getItem("nomande.recovery.test-user"),
+      otherData: localStorage.getItem("nomande.data.other-account"),
+      otherRecovery: localStorage.getItem("nomande.recovery.other-account"),
+    }));
+
+    assert.equal(stored.data, null);
+    assert.equal(stored.outbox, null);
+    assert.equal(stored.recovery, null);
+    assert.notEqual(stored.otherData, null);
+    assert.notEqual(stored.otherRecovery, null);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("namespace isola dados de contas diferentes", async () => {
     const { context, page } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {
@@ -2023,6 +2299,87 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("confirmação de push em voo não grava no namespace novo", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-01-01T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("conta-a");
+      storage.replaceAll({
+        chats: [{ id: "a1", name: "Conta A", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      let releasePush;
+      let markStarted;
+      const gate = new Promise(resolve => {
+        releasePush = resolve;
+      });
+      const started = new Promise(resolve => {
+        markStarted = resolve;
+      });
+
+      const remote = {
+        async pushOperation() {
+          markStarted();
+          await gate;
+          return {
+            status: "applied",
+            row: { id: "a1", revision: 9 },
+          };
+        },
+        async pull() {
+          return [];
+        },
+      };
+
+      const sync = createSync({
+        remote,
+        storage,
+        getUserId: () => storage.getNamespace(),
+      });
+      sync.record("chats", "upsert", "a1");
+      const running = sync.flush();
+      await started;
+
+      // Troca de conta antes de a confirmação do push chegar.
+      sync.stop();
+      storage.setNamespace("conta-b");
+      storage.replaceAll({
+        chats: [{ id: "b1", name: "Conta B", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      releasePush();
+      await running;
+
+      return {
+        bChats: storage.getAll().chats.map(chat => chat.id),
+        bOutbox: storage.getOutbox(),
+        bRevisions: localStorage.getItem("nomande.revisions.conta-b"),
+        aOutbox: JSON.parse(localStorage.getItem("nomande.outbox.conta-a") || "{}"),
+        aRevisions: localStorage.getItem("nomande.revisions.conta-a"),
+      };
+    });
+
+    assert.deepEqual(result.bChats, ["b1"]);
+    assert.deepEqual(result.bOutbox.operations, {});
+    assert.equal(result.bRevisions, null);
+    // A confirmação era da conta A: a operação continua pendente nela.
+    assert.equal(
+      Object.values(result.aOutbox.operations)[0].recordId,
+      "a1"
+    );
+    assert.equal(result.aRevisions, null);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("pedido de flush concorrente é reexecutado", async () => {
     const { context, page, errors } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {
@@ -2542,6 +2899,35 @@ test("paridade e contratos da refatoração", async t => {
 
       let removed = [];
       let localSignOuts = 0;
+      const at = "2026-05-01T00:00:00.000Z";
+      const dataKey = "nomande.data.u1";
+      const outboxKey = "nomande.outbox.u1";
+      localStorage.setItem(
+        dataKey,
+        JSON.stringify({
+          version: 1,
+          chats: [{ id: "c1", name: "Pendente", created_at: at, updated_at: at }],
+          messages: {},
+          tags: {},
+        })
+      );
+      localStorage.setItem(
+        outboxKey,
+        JSON.stringify({
+          version: 2,
+          operations: {
+            "op-1": {
+              id: "op-1",
+              table: "chats",
+              recordId: "c1",
+              type: "update",
+              payload: { id: "c1", name: "Pendente", created_at: at, updated_at: at },
+              baseRevision: 3,
+              at,
+            },
+          },
+        })
+      );
       window.supabase = {
         createClient: () => ({
           auth: {
@@ -2580,12 +2966,112 @@ test("paridade e contratos da refatoração", async t => {
       const session = await auth.restore();
       delete window.supabase;
 
-      return { session, removed, localSignOuts };
+      return {
+        session,
+        removed,
+        localSignOuts,
+        data: localStorage.getItem(dataKey),
+        outbox: localStorage.getItem(outboxKey),
+      };
     });
 
     assert.equal(result.session, null);
     assert.ok(result.removed.includes("nomande.session"));
     assert.equal(result.localSignOuts, 1);
+    // Revogar a sessão não pode apagar o cache nem a outbox: o usuário ainda
+    // pode entrar de novo na mesma conta e retomar as pendências.
+    assert.equal(JSON.parse(result.data).chats[0].id, "c1");
+    assert.equal(JSON.parse(result.outbox).operations["op-1"].recordId, "c1");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("falha de rede na renovação mantém sessão e outbox", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const expired = {
+        user: { id: "u1", email: "old@example.com" },
+        access_token: "old",
+        refresh_token: "refresh-old",
+        expires_at: Math.floor(Date.now() / 1000) - 60,
+      };
+      const at = "2026-05-01T00:00:00.000Z";
+      const dataKey = "nomande.data.u1";
+      const outboxKey = "nomande.outbox.u1";
+      localStorage.setItem(
+        dataKey,
+        JSON.stringify({
+          version: 1,
+          chats: [{ id: "c1", name: "Offline", created_at: at, updated_at: at }],
+          messages: {},
+          tags: {},
+        })
+      );
+      localStorage.setItem(
+        outboxKey,
+        JSON.stringify({
+          version: 2,
+          operations: {
+            "op-1": {
+              id: "op-1",
+              table: "chats",
+              recordId: "c1",
+              type: "update",
+              payload: { id: "c1", name: "Offline", created_at: at, updated_at: at },
+              baseRevision: 2,
+              at,
+            },
+          },
+        })
+      );
+
+      let removed = [];
+      window.supabase = {
+        createClient: () => ({
+          auth: {
+            getSession: async () => ({ data: { session: null }, error: null }),
+            refreshSession: async () => {
+              throw new Error("network down");
+            },
+            signOut: async () => ({ error: null }),
+          },
+        }),
+      };
+
+      const { createAuth } = await import("/js/core/auth.js");
+      const store = {
+        getItem: async key =>
+          key === "nomande.session" ? JSON.stringify(expired) : null,
+        setItem: async () => {},
+        removeItem: async key => {
+          removed.push(key);
+        },
+      };
+
+      const auth = createAuth({
+        config: {
+          supabaseUrl: "https://example.supabase.co",
+          supabaseAnonKey: "anon-key",
+          redirectTo: "com.nomande.app://auth/callback",
+        },
+        store,
+      });
+
+      const session = await auth.restore();
+      delete window.supabase;
+
+      return {
+        userId: session?.user?.id,
+        removed,
+        data: localStorage.getItem(dataKey),
+        outbox: localStorage.getItem(outboxKey),
+      };
+    });
+
+    assert.equal(result.userId, "u1");
+    assert.deepEqual(result.removed, []);
+    assert.equal(JSON.parse(result.data).chats[0].id, "c1");
+    assert.equal(JSON.parse(result.outbox).operations["op-1"].baseRevision, 2);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -2767,6 +3253,99 @@ test("paridade e contratos da refatoração", async t => {
     assert.equal(result.discardedRecovery, false);
     assert.deepEqual(result.mergedOutbox, ["a", "b"]);
     assert.deepEqual(result.mergedChats, ["a", "b"]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("recovery preserva conflitos e isola outras contas", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const at = "2026-05-01T00:00:00.000Z";
+      const remoteAt = "2026-05-02T00:00:00.000Z";
+
+      // Conta sem outbox, mas com conflito não resolvido.
+      const only = createStorage();
+      only.setNamespace("u6");
+      only.replaceAll({
+        chats: [{ id: "c1", name: "Local", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+      only.addConflict({
+        id: "cf-1",
+        table: "chats",
+        recordId: "c1",
+        reason: "revision",
+        local: { id: "c1", name: "Local", created_at: at, updated_at: at },
+        remote: {
+          id: "c1",
+          name: "Remoto",
+          revision: 7,
+          created_at: at,
+          updated_at: remoteAt,
+        },
+        baseRevision: 1,
+        at,
+      });
+
+      const saved = only.saveRecovery("u6");
+      only.clearNamespace("u6");
+      const afterClear = {
+        data: localStorage.getItem("nomande.data.u6"),
+        outbox: localStorage.getItem("nomande.outbox.u6"),
+        conflicts: localStorage.getItem("nomande.conflicts.u6"),
+        recovery: only.hasRecovery("u6"),
+      };
+
+      const resumedStorage = createStorage();
+      resumedStorage.setNamespace("u6");
+      const restored = resumedStorage.restoreRecovery("u6");
+      const resumed = {
+        chats: resumedStorage.getAll().chats.map(chat => chat.id),
+        conflicts: resumedStorage.getConflicts().items.map(item => item.id),
+      };
+
+      // Uma recuperação de outra conta não pode ser tocada por este logout.
+      const other = createStorage();
+      other.setNamespace("u7");
+      other.replaceAll({
+        chats: [{ id: "c7", name: "Outra", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+      other.saveOutbox({ chats: { c7: { op: "delete", at } } });
+      other.saveRecovery("u7");
+
+      const clearer = createStorage();
+      clearer.clearNamespace("u6");
+
+      return {
+        saved,
+        afterClear,
+        restored,
+        resumed,
+        other: {
+          data: localStorage.getItem("nomande.data.u7") !== null,
+          outbox: localStorage.getItem("nomande.outbox.u7") !== null,
+          recovery: localStorage.getItem("nomande.recovery.u7") !== null,
+        },
+      };
+    });
+
+    assert.equal(result.saved, true);
+    assert.equal(result.afterClear.data, null);
+    assert.equal(result.afterClear.outbox, null);
+    assert.equal(result.afterClear.conflicts, null);
+    assert.equal(result.afterClear.recovery, true);
+    assert.equal(result.restored, true);
+    assert.deepEqual(result.resumed.chats, ["c1"]);
+    assert.deepEqual(result.resumed.conflicts, ["cf-1"]);
+    assert.deepEqual(result.other, {
+      data: true,
+      outbox: true,
+      recovery: true,
+    });
     assert.deepEqual(errors, []);
     await context.close();
   });

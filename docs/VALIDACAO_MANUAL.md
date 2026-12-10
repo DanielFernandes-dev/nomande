@@ -44,6 +44,14 @@ e nos gestos do aparelho.
 - [ ] Sair com outbox pendente, entrar de novo na mesma conta e confirmar que as operações continuam e sincronizam.
 - [ ] Confirmar que uma build antiga (sem `baseRevision`) continua sincronizando após a migration.
 
+## Android e desktop — sessão e logout (R2)
+
+- [ ] Sair com pendências na outbox e escolher **guardar**: reentrar na mesma conta e confirmar que dados, outbox e conflitos voltaram.
+- [ ] Sair com pendências e escolher **descartar**: confirmar que a recuperação daquela conta sumiu e que outra conta já guardada no aparelho continua intacta.
+- [ ] Provocar um conflito de revisão, sair escolhendo guardar e reentrar: o conflito continua no log e o pull não sobrescreve a versão local.
+- [ ] Deixar a rede cair durante a renovação de sessão expirada e confirmar que a outbox permanece e o app continua utilizável offline.
+- [ ] Revogar a sessão no Supabase, abrir o app e confirmar que volta ao login sem apagar `nomande.data.<uid>`/`nomande.outbox.<uid>`.
+
 ## Android — navegação e layout
 
 - [ ] Botão Voltar fecha teclado, modal/prévia, overlay e só depois troca de tela.

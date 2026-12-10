@@ -1781,13 +1781,15 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 ### R2 — Sessão, logout e isolamento por conta
 
 - [ ] Executar o logout real no aparelho, incluindo “Sair e guardar” e “Sair e descartar” com pendências na outbox.
-- [ ] Garantir que o logout limpa caches/flags da conta ativa sem apagar operações recuperáveis de outras contas.
-- [ ] Impedir gravações no namespace antigo quando a conta muda durante push/pull (teste de corrida).
-- [ ] Validar o keyring no desktop e o fallback para memória; documentar quando a sessão não sobrevive ao fechamento.
+- [x] Garantir que o logout limpa caches/flags da conta ativa sem apagar operações recuperáveis de outras contas (regressão com duas contas e recuperação isolada).
+- [x] Impedir gravações no namespace antigo quando a conta muda durante push/pull (teste de corrida para pull e para confirmação de push).
+- [ ] Validar o keyring no desktop e o fallback para memória; documentar quando a sessão não sobrevive ao fechamento (comportamento documentado; falta a validação física no desktop).
 - [ ] Validar OAuth/callback, navegação e logout no desktop.
-- [ ] Adicionar regressões para sessão expirada/revogada sem perda de outbox.
+- [x] Adicionar regressões para sessão expirada/revogada sem perda de outbox.
 
-**Aceite:** trocar de conta ou sair nunca grava no namespace errado, nunca descarta pendências silenciosamente e deixa claro o que foi guardado ou descartado.
+**Resultado (R2, 2026-12-10):** logout passou a preservar a recuperação quando há conflito não resolvido mesmo sem outbox pendente, com dados, outbox, revisões e conflitos no pacote; “Sair e guardar”/“Sair e descartar” consideram conflitos e limpam somente a conta ativa. Regressões cobrem isolamento entre contas, recuperação só de conflito, confirmação de push/pull em voo após troca de namespace e sessão expirada/revogada sem perda de outbox. Suíte **59/59** e `check:imports` verdes.
+
+**Aceite:** parcial — código e regressões concluídos; faltam a validação física no aparelho (guardar/descartar com pendências) e no desktop (keyring, OAuth/callback e logout).
 
 ### R3 — Camada de dados local
 
@@ -1862,4 +1864,4 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 _A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
 
-_Concluída recentemente: **R1 — sync e integridade dos dados** (outbox v2, push condicional, conflito e pull protegido), com suíte em **53/53**; falta validar a migration e dois aparelhos. Antes dela, **Feature 4 — Markdown nas notas** (F4.0–F4.10), validada no Android (Galaxy A05) e no desktop._
+_Concluída recentemente: **R2 — sessão, logout e isolamento por conta** (conflitos no logout, guardar/descartar, corridas de namespace e sessão revogada), com suíte em **59/59**; faltam as validações físicas no aparelho e no desktop. Antes dela, **R1 — sync e integridade dos dados** (outbox v2, push condicional, conflito e pull protegido), com a migration e dois aparelhos ainda pendentes._

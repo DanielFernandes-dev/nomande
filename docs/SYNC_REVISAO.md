@@ -174,8 +174,9 @@ Chave `nomande.revisions.<uid>`:
 
 - Alimentada pelo pull e pelas respostas de push.
 - Não entra em `nomande.data*` nem nos backups.
-- Removida junto com o namespace no logout; incluída na área de recuperação
-  quando há pendências.
+- Removida junto com o namespace no logout; dados, outbox, revisões e conflitos
+  vão para a área de recuperação quando há pendências ou conflitos não
+  resolvidos.
 
 ## Recuperação e rollout
 
@@ -191,4 +192,5 @@ Ordem segura:
    (guardar backup; a remoção perde a base de conflito).
 
 Validação pendente fora do código: sincronização real entre dois aparelhos,
-logout com outbox pendente no aparelho e ciclo de vida do keyring no desktop.
+logout com outbox pendente ou conflito no aparelho e ciclo de vida do keyring no
+desktop.

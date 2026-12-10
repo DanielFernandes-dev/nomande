@@ -90,12 +90,17 @@ function activateSession(session) {
 function restoreRecovery() {
   if (!currentUid || !storage.hasRecovery(currentUid)) return false;
 
+  const recovery = storage.readRecovery(currentUid);
   if (!storage.restoreRecovery(currentUid)) {
     console.warn("Não foi possível restaurar as pendências da sessão anterior.");
     return false;
   }
 
-  showToast("Alterações pendentes restauradas");
+  showToast(
+    recovery?.conflicts.items.length
+      ? "Pendências e conflitos restaurados"
+      : "Alterações pendentes restauradas"
+  );
   return true;
 }
 
@@ -149,21 +154,36 @@ async function completeLogin(session) {
 }
 
 async function logout({ discardPending = false } = {}) {
-  const pending = sync ? sync.getStatus().pending : 0;
+  const status = sync ? sync.getStatus() : { pending: 0, conflicts: 0 };
   sync?.stop();
   const uid = currentUid;
 
-  // Preserva as operações pendentes antes de apagar o cache. Se a preservação
+  // Preserva pendências e conflitos antes de apagar o cache. Se a preservação
   // falhar, mantém o cache ativo em vez de descartar dados silenciosamente.
-  const shouldPreserve = Boolean(uid && pending > 0 && !discardPending);
+  const shouldPreserve = Boolean(
+    uid &&
+      !discardPending &&
+      (status.pending > 0 || status.conflicts > 0)
+  );
   const preserved = shouldPreserve ? storage.saveRecovery(uid) : true;
 
   await auth.signOut();
 
   if (uid) {
-    if (discardPending) storage.clearRecovery(uid);
-    if (preserved) storage.clearNamespace(uid);
-    else showToast("Não foi possível limpar o cache; as alterações foram mantidas.");
+    if (discardPending) {
+      storage.clearRecovery(uid);
+      if (status.pending > 0 || status.conflicts > 0) {
+        showToast("Alterações descartadas");
+      }
+    }
+    if (preserved) {
+      storage.clearNamespace(uid);
+      if (shouldPreserve) {
+        showToast("Pendências guardadas para a próxima sessão");
+      }
+    } else {
+      showToast("Não foi possível limpar o cache; as alterações foram mantidas.");
+    }
   }
 
   currentUid = null;

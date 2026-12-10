@@ -275,7 +275,7 @@ Regras:
   - `nomande.tags.<chatId>`
 - Após migrar, as chaves antigas são removidas.
 - Excluir uma conversa também limpa suas mensagens e tags.
-- No logout, `clearNamespace(uid)` remove dados, outbox, revisões, conflitos e cursores daquela conta.
+- No logout, `clearNamespace(uid)` remove dados, outbox, revisões, conflitos e cursores **daquela conta**. Antes, se houver pendências ou conflitos e o usuário escolher guardar, `saveRecovery(uid)` copia dados, outbox, revisões e conflitos para uma área isolada; outras contas não são tocadas.
 
 O formato continua compatível com as versões anteriores e com backups exportados.
 
@@ -290,7 +290,7 @@ O formato continua compatível com as versões anteriores e com backups exportad
 - `handleUrl()` valida scheme `com.nomande.app:`, host `auth` e path `/callback`, ignora callback repetido e troca o code por sessão com `exchangeCodeForSession`.
 - `restore()` usa a sessão protegida; se expirou, tenta `getSession()` e depois `refreshSession()`. Sem rede, mantém a sessão local para uso offline. Sessão revogada limpa apenas a sessão, não o cache de dados.
 - `main.js` só monta `auth` ou `migration` quando não há sessão/migração pendente; sem sessão, as telas de dados não são abertas.
-- Logout para o sync, chama `auth.signOut()`, remove o namespace da conta e volta para `auth` com reset de histórico.
+- Logout para o sync, chama `auth.signOut()`, remove o namespace da conta e volta para `auth` com reset de histórico. Se houver pendências ou conflitos, `saveRecovery(uid)` preserva dados, outbox, revisões e conflitos antes da limpeza; “descartar” remove essa recuperação e o cache da conta ativa. Outras contas e a flag de migração permanecem.
 
 ---
 
@@ -311,7 +311,7 @@ O formato continua compatível com as versões anteriores e com backups exportad
 - O merge usa `storage.replaceAll()` e não chama `changes.record`, então não realimenta a outbox.
 - Gatilhos: login/start, evento `online`, `visibilitychange`, intervalo de 30 s em foreground, debounce após escrita e botão **Sincronizar agora**.
 - Falhas usam retry exponencial até 60 s e expõem `idle`, `syncing`, `offline`, `error` e `local` para o Perfil. `stop()` aborta a requisição em voo sem descartar a outbox.
-- Antes do logout, o app tenta esvaziar a outbox; se sobrarem alterações, avisa e pede confirmação para descartar.
+- Antes do logout, o app tenta esvaziar a outbox; se sobrarem alterações ou conflitos não resolvidos, avisa e pede confirmação para guardar ou descartar. `stop()` invalida a geração, então uma confirmação de push em voo não grava dados, revisões nem remove operações no namespace novo.
 
 ---
 
@@ -348,7 +348,7 @@ A suíte usa `playwright-core` com o Chrome do sistema, apenas como `devDependen
 - exportação/importação;
 - validação de transições e parâmetros.
 
-Estado atual: **53/53 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
+Estado atual: **59/59 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
 
 ---
 

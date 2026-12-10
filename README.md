@@ -311,19 +311,19 @@ O fluxo é **local-first com conta obrigatória** — não existe modo visitante
 - O cliente Supabase usa PKCE, `persistSession`, `autoRefreshToken`, `detectSessionInUrl: false` e `storageKey: "nomande.auth"` gravado no armazenamento seguro.
 - O app mantém também um retrato normalizado em `nomande.session`. `restore()` prefere a sessão do SDK e usa o retrato como reserva; se nenhum existir, abre o login.
 - `expires_at` ausente ou a ≤ 30 s de expirar conta como expirada. A renovação tenta o SDK e depois `refreshSession`. Revogação (`invalid refresh token`, `refresh_token_not_found`, `invalid_grant`) limpa a sessão e volta ao login; falha de rede mantém a sessão local para uso offline.
-- Revogação **não** apaga o cache de dados: os dados ficam no namespace até um logout explícito ou limpeza do app.
+- Revogação **não** apaga o cache de dados nem a outbox: os dados e as operações continuam no namespace da conta até um logout explícito ou limpeza do app. Se o refresh falhar por rede, a sessão local é mantida para uso offline.
 - O callback precisa acontecer no mesmo app e no mesmo armazenamento que iniciou o login. Outro navegador/aparelho, dados limpos ou troca de assinatura quebram o PKCE (`pkce_code_verifier_not_found`). Callbacks duplicados são ignorados; um `code` já usado não é reprocessado.
 
 **Logout**
 
 1. Para o sync (timers/listeners, invalida a geração e descarta resultados de requisições em voo).
-2. Se há pendências e o usuário não escolheu descartar, grava `nomande.recovery.<uid>` com dados e outbox.
+2. Se há pendências **ou conflitos não resolvidos** e o usuário não escolheu descartar, grava `nomande.recovery.<uid>` com dados, outbox, revisões e conflitos.
 3. Encerra a sessão no Supabase (global; se falhar, `scope: "local"`).
 4. Remove `nomande.session` do armazenamento seguro.
 5. Só então apaga `nomande.data.<uid>`, `nomande.outbox.<uid>`, `nomande.lastSync.<uid>`, `nomande.revisions.<uid>` e `nomande.conflicts.<uid>`. Se a preservação falhar, o namespace **não** é apagado.
 6. Volta ao login. No próximo login da **mesma conta**, a recuperação é devolvida ao namespace ativo e removida só depois de gravada no destino.
 
-O logout **não** remove a flag `nomande.migration.<uid>`, os caches de outras contas, os dados na nuvem nem a recuperação (até ser restaurada/descartada). A folha de ações oferece “Sair e guardar alterações” ou “Sair e descartar alterações” quando há pendências.
+O logout **não** remove a flag `nomande.migration.<uid>`, os caches de outras contas, os dados na nuvem nem a recuperação (até ser restaurada/descartada). A folha de ações oferece “Sair e guardar alterações” ou “Sair e descartar alterações” quando há pendências ou conflitos; um conflito sozinho também entra nessa decisão.
 
 **Migração pré-conta**
 
@@ -439,7 +439,7 @@ main.js   →  tudo (composição, auth, sync e sessão)
 | `nomande.data.<uid>` | Cache da conta. | Logout / limpeza do app. |
 | `nomande.outbox.<uid>` | Operações pendentes da conta. | Logout / limpeza do app. |
 | `nomande.lastSync.<uid>` | Cursores de pull por tabela. | Logout / reset de cursor. |
-| `nomande.recovery.<uid>` | Cópia de dados e outbox preservada no logout com pendências. | Restauração na mesma conta ou descarte explícito. |
+| `nomande.recovery.<uid>` | Cópia de dados, outbox, revisões e conflitos preservada no logout com pendências. | Restauração na mesma conta ou descarte explícito. |
 | `nomande.migration.<uid>` | Texto `done`; decisão de migração já tomada. | **Não** é removida no logout. |
 | `nomande.session` | Retrato normalizado da sessão (armazenamento seguro). | Logout / sessão revogada. |
 | `nomande.auth` | Sessão interna do SDK Supabase (armazenamento seguro). | Logout / SDK. |
@@ -567,7 +567,7 @@ npm run check:imports
 npm run measure:chat
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones e logout. Estado atual: **53/53 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
+A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos) e corridas de troca de conta. Estado atual: **59/59 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
 
 ### Build Android
 
