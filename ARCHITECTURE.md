@@ -40,7 +40,7 @@ src-tauri/dist/
     │   ├── storage.js         # cache por usuário, migração, outbox e cursores
     │   ├── secureStore.js     # sessão protegida + fallback fora do Tauri
     │   ├── auth.js            # Supabase Auth, PKCE, deep link e sessão
-    │   ├── sync.js            # outbox, push/pull, merge LWW e tombstones
+    │   ├── sync.js            # outbox versionada, push condicional, pull e conflitos
     │   ├── navigate.js        # navegador, overlays e History API
     │   └── toast.js
     ├── flows/
@@ -67,7 +67,7 @@ src-tauri/dist/
         └── backup.js
 ```
 
-O backend é definido por [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migrations/0001_accounts_and_sync.sql).
+O backend é definido por [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migrations/0001_accounts_and_sync.sql) e, para revisão/conflitos, por [`supabase/migrations/0002_sync_revision.sql`](supabase/migrations/0002_sync_revision.sql) (aplicar somente após backup e revisão).
 
 ---
 
@@ -262,7 +262,9 @@ Regras:
 ## 8. Persistência
 
 - Cache por conta: `nomande.data.<uid>`.
-- Outbox por conta: `nomande.outbox.<uid>`.
+- Outbox versionada por conta: `nomande.outbox.<uid>` (`version: 2`, uma operação por registro).
+- Revisões do servidor por conta: `nomande.revisions.<uid>` (fora de `nomande.data`).
+- Log de conflitos por conta: `nomande.conflicts.<uid>` (contagem no Perfil).
 - Cursores por tabela: `nomande.lastSync.<uid>`.
 - Decisão de migração por conta: `nomande.migration.<uid>`.
 - Formato: `{ chats: [], messages: {}, tags: {} }`, com `created_at`/`updated_at` por registro.
@@ -273,7 +275,7 @@ Regras:
   - `nomande.tags.<chatId>`
 - Após migrar, as chaves antigas são removidas.
 - Excluir uma conversa também limpa suas mensagens e tags.
-- No logout, `clearNamespace(uid)` remove dados, outbox e cursores daquela conta.
+- No logout, `clearNamespace(uid)` remove dados, outbox, revisões, conflitos e cursores daquela conta.
 
 O formato continua compatível com as versões anteriores e com backups exportados.
 
@@ -295,18 +297,20 @@ O formato continua compatível com as versões anteriores e com backups exportad
 ## 10. Sincronização
 
 - `core/sync.js` recebe um `remote` (`createSupabaseRemote`) e o `storage` com namespace ativo.
-- Escritas das actions chamam `changes.record(tabela, op, id, at)`, que compacta a outbox por `(tabela, id)` e agenda um flush com debounce.
+- Escritas das actions chamam `changes.record(tabela, op, id, at)`, que captura o payload local, compacta uma operação por `(tabela, id)` com `opId` novo, guarda `baseRevision` e agenda um flush com debounce.
 - `flush()`:
-  1. envia upserts em lote (`upsert` com `onConflict: "id"`);
-  2. envia tombstones (`deleted_at`/`updated_at`) para operações `delete`;
-  3. baixa cada tabela com `updated_at > cursor`, ordenado e paginado;
-  4. faz merge por `id`, vencendo o `updated_at` mais recente;
-  5. remove do cache o que veio com `deleted_at`;
-  6. limpa da outbox apenas as entradas que ainda são as mesmas do snapshot enviado.
+  1. envia as operações na ordem `chats` → `messages` → `tags` (exclusões de filhos antes da conversa);
+  2. usa `update`/`delete` condicional (`where id = ? and revision = baseRevision`) e `insert` para `create`;
+  3. trata zero linhas/`23505` como conflito explícito, sem apagar a versão local;
+  4. baixa cada tabela com `updated_at > cursor`, ordenado e paginado;
+  5. faz merge por `id`, vencendo o `updated_at` mais recente — exceto registros com operação pendente ou conflito não resolvido;
+  6. remove do cache o que veio com `deleted_at` (sem derrubar conversa com filho pendente);
+  7. remove da outbox cada operação confirmada pelo `opId` e avança a base de edições mais novas.
 - Cada tabela tem seu próprio cursor (`nomande.lastSync.<uid>`, em JSON) com uma pequena sobreposição de 10 s para não perder escritas na borda.
+- O pull grava as revisões recebidas em `nomande.revisions.<uid>`; conflitos vão para `nomande.conflicts.<uid>`.
 - O merge usa `storage.replaceAll()` e não chama `changes.record`, então não realimenta a outbox.
 - Gatilhos: login/start, evento `online`, `visibilitychange`, intervalo de 30 s em foreground, debounce após escrita e botão **Sincronizar agora**.
-- Falhas usam retry exponencial até 60 s e expõem `idle`, `syncing`, `offline`, `error` e `local` para o Perfil.
+- Falhas usam retry exponencial até 60 s e expõem `idle`, `syncing`, `offline`, `error` e `local` para o Perfil. `stop()` aborta a requisição em voo sem descartar a outbox.
 - Antes do logout, o app tenta esvaziar a outbox; se sobrarem alterações, avisa e pede confirmação para descartar.
 
 ---
@@ -339,12 +343,12 @@ A suíte usa `playwright-core` com o Chrome do sistema, apenas como `devDependen
 - gate obrigatório de autenticação;
 - namespace por usuário e logout com limpeza de cache;
 - validação de callback/deep link;
-- outbox compacta, merge LWW e tombstones;
+- outbox v1→v2, confirmação por `opId`, conflito de revisão, retry/abort e tombstones;
 - segurança de conteúdo do usuário;
 - exportação/importação;
 - validação de transições e parâmetros.
 
-Estado atual: **24/24 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
+Estado atual: **53/53 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
 
 ---
 

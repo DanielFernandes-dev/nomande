@@ -114,35 +114,147 @@ export function parseData(raw) {
   }
 }
 
-export function normalizeOutbox(value) {
-  if (!isObject(value)) return {};
+// Outbox versionada por operação. A v1 (`{tabela: {id: {op, at}}}`) é migrada
+// na leitura sem descartar intenções; operações antigas ficam sem `baseRevision`
+// e são enviadas pelo caminho de compatibilidade (`type: "upsert"`).
+export const OUTBOX_VERSION = 2;
 
-  const outbox = {};
+const OPERATION_TYPES = new Set([
+  "create",
+  "update",
+  "delete",
+  "restore",
+  "upsert",
+]);
+
+function revisionNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+}
+
+export function emptyOutbox() {
+  return { version: OUTBOX_VERSION, operations: {} };
+}
+
+function normalizeOperation(value) {
+  if (!isObject(value)) return null;
+
+  const table = value.table;
+  const recordId =
+    typeof value.recordId === "string" && value.recordId ? value.recordId : null;
+  const type = OPERATION_TYPES.has(value.type) ? value.type : null;
+  const at = typeof value.at === "string" && value.at ? value.at : null;
+  const id = typeof value.id === "string" && value.id ? value.id : null;
+
+  if (!SYNC_TABLES.includes(table) || !recordId || !type || !at || !id) {
+    return null;
+  }
+
+  return {
+    id,
+    table,
+    recordId,
+    type,
+    payload: isObject(value.payload) ? value.payload : null,
+    baseRevision: revisionNumber(value.baseRevision),
+    at,
+  };
+}
+
+function migrateLegacyOutbox(value) {
+  const operations = {};
+
   SYNC_TABLES.forEach(table => {
     const entries = value[table];
     if (!isObject(entries)) return;
 
-    const clean = {};
-    Object.entries(entries).forEach(([id, entry]) => {
-      if (!id || !isObject(entry)) return;
+    Object.entries(entries).forEach(([recordId, entry]) => {
+      if (!recordId || !isObject(entry)) return;
       if (entry.op !== "upsert" && entry.op !== "delete") return;
       if (typeof entry.at !== "string" || !entry.at) return;
-      clean[id] = { op: entry.op, at: entry.at };
-    });
 
-    if (Object.keys(clean).length > 0) outbox[table] = clean;
+      const id = `legacy:${table}:${recordId}`;
+      operations[id] = {
+        id,
+        table,
+        recordId,
+        type: entry.op === "delete" ? "delete" : "upsert",
+        payload: null,
+        baseRevision: null,
+        at: entry.at,
+      };
+    });
   });
 
-  return outbox;
+  return { version: OUTBOX_VERSION, operations };
+}
+
+function isNewerOperation(candidate, current) {
+  if (!current) return true;
+  const a = Date.parse(candidate.at);
+  const b = Date.parse(current.at);
+  if (Number.isNaN(a)) return false;
+  if (Number.isNaN(b)) return true;
+  if (a !== b) return a > b;
+  return candidate.id > current.id;
+}
+
+// Mantém no máximo uma operação por registro. A intenção mais recente vence;
+// o `id` novo é o que permite distinguir confirmações antigas de edições novas.
+function compactOperations(operations) {
+  const byRecord = new Map();
+
+  Object.values(operations).forEach(operation => {
+    const key = `${operation.table}:${operation.recordId}`;
+    const current = byRecord.get(key);
+    if (isNewerOperation(operation, current)) byRecord.set(key, operation);
+  });
+
+  return Object.fromEntries(
+    [...byRecord.values()].map(operation => [operation.id, operation])
+  );
+}
+
+export function normalizeOutbox(value) {
+  if (!isObject(value)) return emptyOutbox();
+
+  const source =
+    value.version === OUTBOX_VERSION && isObject(value.operations)
+      ? value
+      : migrateLegacyOutbox(value);
+
+  const operations = {};
+  Object.entries(source.operations).forEach(([key, value]) => {
+    const candidate =
+      isObject(value) && !value.id ? { ...value, id: key } : value;
+    const operation = normalizeOperation(candidate);
+    if (operation) operations[operation.id || key] = operation;
+  });
+
+  return { version: OUTBOX_VERSION, operations: compactOperations(operations) };
 }
 
 export function parseOutbox(raw) {
-  if (!raw) return {};
+  if (!raw) return emptyOutbox();
   try {
     return normalizeOutbox(JSON.parse(raw));
   } catch {
-    return {};
+    return emptyOutbox();
   }
+}
+
+export function outboxOperations(outbox) {
+  const normalized = normalizeOutbox(outbox);
+  return Object.values(normalized.operations).sort((a, b) => {
+    const diff = Date.parse(a.at) - Date.parse(b.at);
+    if (diff !== 0 && !Number.isNaN(diff)) return diff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+export function countOutbox(outbox) {
+  return Object.keys(normalizeOutbox(outbox).operations).length;
 }
 
 function isNewerOrEqual(candidate, current) {
@@ -186,22 +298,117 @@ export function mergeData(base, incoming) {
 }
 
 export function mergeOutbox(base, incoming) {
-  const outbox = {};
-  const tables = new Set([...Object.keys(base || {}), ...Object.keys(incoming || {})]);
+  const operations = {
+    ...normalizeOutbox(base).operations,
+    ...normalizeOutbox(incoming).operations,
+  };
+  return { version: OUTBOX_VERSION, operations: compactOperations(operations) };
+}
 
-  tables.forEach(table => {
-    const entries = {};
-    [base?.[table] || {}, incoming?.[table] || {}].forEach(source => {
-      Object.entries(source).forEach(([id, entry]) => {
-        if (isNewerOrEqual(entry.at, entries[id]?.at)) {
-          entries[id] = { op: entry.op, at: entry.at };
-        }
-      });
+// Mapa local de revisões (fora de `nomande.data`, para preservar o formato v1).
+export const REVISIONS_VERSION = 1;
+
+export function emptyRevisions() {
+  return { version: REVISIONS_VERSION, chats: {}, messages: {}, tags: {} };
+}
+
+export function normalizeRevisions(value) {
+  const revisions = emptyRevisions();
+  if (!isObject(value)) return revisions;
+
+  SYNC_TABLES.forEach(table => {
+    const entries = value[table];
+    if (!isObject(entries)) return;
+
+    Object.entries(entries).forEach(([id, revision]) => {
+      const parsed = revisionNumber(revision);
+      if (id && parsed !== null) revisions[table][id] = parsed;
     });
-    if (Object.keys(entries).length > 0) outbox[table] = entries;
   });
 
-  return outbox;
+  return revisions;
+}
+
+export function mergeRevisions(base, incoming) {
+  const merged = normalizeRevisions(base);
+  const next = normalizeRevisions(incoming);
+
+  SYNC_TABLES.forEach(table => {
+    Object.entries(next[table]).forEach(([id, revision]) => {
+      const current = merged[table][id];
+      merged[table][id] = current === undefined ? revision : Math.max(current, revision);
+    });
+  });
+
+  return merged;
+}
+
+// Log de conflitos preservado por conta. A versão local continua nos dados; o
+// item guarda também o retrato remoto para resolução posterior explícita.
+export const CONFLICTS_VERSION = 1;
+export const MAX_CONFLICTS = 100;
+
+export function emptyConflicts() {
+  return { version: CONFLICTS_VERSION, items: [] };
+}
+
+export function normalizeConflicts(value) {
+  if (!isObject(value) || !Array.isArray(value.items)) return emptyConflicts();
+
+  const items = value.items
+    .filter(item => isObject(item))
+    .map(item => {
+      if (
+        !SYNC_TABLES.includes(item.table) ||
+        typeof item.recordId !== "string" ||
+        !item.recordId ||
+        typeof item.id !== "string" ||
+        !item.id ||
+        typeof item.at !== "string" ||
+        !item.at
+      ) {
+        return null;
+      }
+
+      return {
+        id: item.id,
+        table: item.table,
+        recordId: item.recordId,
+        reason: typeof item.reason === "string" && item.reason ? item.reason : "unknown",
+        local: isObject(item.local) ? item.local : null,
+        remote: isObject(item.remote) ? item.remote : null,
+        baseRevision: revisionNumber(item.baseRevision),
+        at: item.at,
+      };
+    })
+    .filter(Boolean)
+    .slice(0, MAX_CONFLICTS);
+
+  return { version: CONFLICTS_VERSION, items };
+}
+
+export function mergeConflicts(base, incoming) {
+  const merged = new Map();
+
+  [...normalizeConflicts(base).items, ...normalizeConflicts(incoming).items].forEach(
+    item => {
+      const key = `${item.table}:${item.recordId}`;
+      const current = merged.get(key);
+      if (!current || Date.parse(item.at) >= Date.parse(current.at)) {
+        merged.set(key, item);
+      }
+    }
+  );
+
+  return {
+    version: CONFLICTS_VERSION,
+    items: [...merged.values()]
+      .sort((a, b) => {
+        const diff = Date.parse(b.at) - Date.parse(a.at);
+        return Number.isNaN(diff) ? 0 : diff;
+      })
+      .slice(0, MAX_CONFLICTS),
+  };
 }
 
 // O cursor por tabela passou a ser composto por `updated_at` e `id` para não

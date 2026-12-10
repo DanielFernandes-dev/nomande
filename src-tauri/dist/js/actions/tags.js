@@ -22,9 +22,9 @@ export function createTagActions(storage, changes = { record() {} }) {
     },
 
     delete(chatId, tagId) {
+      changes.record("tags", "delete", tagId);
       const tags = storage.getTags(chatId).filter(tag => tag.id !== tagId);
       storage.saveTags(chatId, tags);
-      changes.record("tags", "delete", tagId);
       showToast("Tag removida");
     },
   };

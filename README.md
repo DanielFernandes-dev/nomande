@@ -57,8 +57,9 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 - Login com **Google** pelo navegador do sistema, com **PKCE** e retorno pelo deep link `com.nomande.app://auth/callback`.
 - Sessão guardada em armazenamento protegido (Android Keystore, Keychain, Credential Manager ou Secret Service) via `tauri-plugin-keyring-store`.
 - Dados isolados por conta no cache local; o app continua funcionando **offline** depois do primeiro login.
-- Sincronização automática com o Supabase por uma fila local (`outbox`) e mesclagem **last-write-wins** por registro.
+- Sincronização automática com o Supabase por uma fila local versionada (`outbox`), revisão monotônica do servidor e merge **last-write-wins** por registro.
 - Exclusões usam tombstones (`deleted_at` no servidor e operação `delete` na outbox) para não reaparecerem em outro aparelho.
+- Conflitos de revisão preservam a versão local, registram a versão remota em um log por conta e aparecem no Perfil; não há tela de resolução nesta fase.
 - Status de sincronização e último sync aparecem no Perfil, com o botão **Sincronizar agora**.
 - No primeiro login, dados anteriores às contas podem ser enviados, mesclados ou descartados **somente com confirmação explícita**.
 - **Sair** apaga o cache local daquela conta e volta para a tela de login. Se houver alterações pendentes, o app tenta sincronizar antes e avisa.
@@ -126,7 +127,7 @@ src-tauri/dist/
     │   │   ├── markdownParser.js    # marked; HTML bruto literal
     │   │   ├── markdownSanitizer.js # DOMPurify com allowlist
     │   │   └── markdownRenderer.js  # Markdown → HTML seguro
-    │   ├── sync.js            # outbox, push/pull, merge LWW e tombstones
+    │   ├── sync.js            # outbox versionada, push condicional, pull e conflitos
     │   ├── navigate.js        # navegador, overlays e History API
     │   └── toast.js
     ├── flows/
@@ -319,7 +320,7 @@ O fluxo é **local-first com conta obrigatória** — não existe modo visitante
 2. Se há pendências e o usuário não escolheu descartar, grava `nomande.recovery.<uid>` com dados e outbox.
 3. Encerra a sessão no Supabase (global; se falhar, `scope: "local"`).
 4. Remove `nomande.session` do armazenamento seguro.
-5. Só então apaga `nomande.data.<uid>`, `nomande.outbox.<uid>` e `nomande.lastSync.<uid>`. Se a preservação falhar, o namespace **não** é apagado.
+5. Só então apaga `nomande.data.<uid>`, `nomande.outbox.<uid>`, `nomande.lastSync.<uid>`, `nomande.revisions.<uid>` e `nomande.conflicts.<uid>`. Se a preservação falhar, o namespace **não** é apagado.
 6. Volta ao login. No próximo login da **mesma conta**, a recuperação é devolvida ao namespace ativo e removida só depois de gravada no destino.
 
 O logout **não** remove a flag `nomande.migration.<uid>`, os caches de outras contas, os dados na nuvem nem a recuperação (até ser restaurada/descartada). A folha de ações oferece “Sair e guardar alterações” ou “Sair e descartar alterações” quando há pendências.
@@ -338,22 +339,26 @@ Em todas: o destino é gravado, relido e conferido antes de a decisão valer; em
 
 **Sincronização**
 
-- Três tabelas (`chats`, `messages`, `tags`), com `updated_at` do servidor como referência e `deleted_at` como tombstone.
-- Escrita é local-first: a UI lê/escreve no `localStorage`; a nuvem é assíncrona. A outbox compacta no máximo uma entrada por `(tabela, id)`.
-- Ciclo: push antes de pull; merge **last-write-wins** por registro; empate mantém o local; exclusão é soft delete.
+- Três tabelas (`chats`, `messages`, `tags`), com `updated_at` do servidor como referência, `revision` monotônica e `deleted_at` como tombstone.
+- Escrita é local-first: a UI lê/escreve no `localStorage`; a nuvem é assíncrona. A outbox compacta no máximo uma operação por `(tabela, id)`, identificada por `opId`.
+- Ciclo: push antes de pull; merge **last-write-wins** por `updated_at` do servidor; empate mantém o local; exclusão é soft delete.
 - Dispara no login, na abertura, a cada 30 s em foreground, ao voltar a conexão, após escritas (debounce de 1,2 s) e pelo botão **Sincronizar agora**.
-- Falhas usam backoff exponencial (2 s, 4 s, 8 s… até 60 s). `stop()` invalida a geração e descarta resultados de requisições em voo.
+- Falhas usam backoff exponencial (2 s, 4 s, 8 s… até 60 s). `stop()` invalida a geração, aborta a requisição em voo via `AbortController` e preserva a outbox.
 - O pull usa cursor composto `(updated_at, id)` por tabela, páginas de 1000 linhas (até 50 páginas por tabela/ciclo) e 10 s de sobreposição. Ao atingir o teto com a última página cheia, agenda outro ciclo.
 - O merge do pull é aplicado sobre o estado relido imediatamente antes da gravação; edições locais feitas durante o ciclo não são descartadas.
+- Registros com operação pendente na outbox **ou com conflito não resolvido** não são sobrescritos pelo pull, mesmo que o relógio local esteja atrasado.
 - Cursores só avançam depois de a gravação local dar certo. Se falhar, a próxima tentativa refaz a mesma janela.
 
 **Outbox e push**
 
-- Formato: `{ "chats": { "<id>": { "op": "upsert" | "delete", "at": "ISO" } }, "messages": { ... }, "tags": { ... } }`.
-- `at` é o horário local da mudança e serve para saber se a entrada mudou durante um flush; não é enviado ao servidor.
-- Uma nova operação no mesmo `(tabela, id)` substitui a anterior. Excluir uma conversa enfileira `delete` para cada nota e tag dela, além da própria conversa (por isso `pending` pode ser maior que os itens visíveis).
-- O upsert **não envia** `deleted_at`: em linha existente a coluna é preservada e o tombstone remoto não é revivido; em linha nova assume `null`.
+- Formato: `{ "version": 2, "operations": { "<opId>": { "id", "table", "recordId", "type", "payload", "baseRevision", "at" } } }`.
+- `type` é `create`, `update`, `delete` ou `restore`; `upsert` é aceito apenas como compatibilidade para operações gravadas antes da R1 (sem `baseRevision`).
+- `payload` é o retrato do registro no momento da intenção (Markdown cru); em `delete`, guarda o último estado conhecido para o log de conflito.
+- `baseRevision` é a revisão em que a edição se baseou. Uma nova intenção compacta a anterior e recebe um `opId` novo, então uma confirmação antiga não apaga a edição mais recente.
+- A outbox v1 (`{ tabela: { id: { op, at } } }`) é migrada na leitura para operações com `type: "upsert"` e `baseRevision: null`; nenhuma intenção é descartada.
+- Push condicional: `update`/`delete` usam `where id = ? and revision = baseRevision`; `create` trata `23505` como conflito. O caminho `upsert` continua existindo só para operações sem revisão conhecida.
 - `user_id` vem do uid ativo, nunca do registro local. A ordem `chats` → `messages` → `tags` garante a FK; notas/tags cujo pai não existe localmente são ignoradas.
+- Depois de uma confirmação, a revisão do servidor é gravada em `nomande.revisions.<uid>` e a operação é removida pelo `opId`. Em conflito, a operação conflitante sai da outbox e o retrato remoto vai para `nomande.conflicts.<uid>`; a versão local continua ativa e o pull ignora esse registro até uma resolução explícita.
 - Merge: tombstone de conversa remove também notas/tags locais; LWW é por registro inteiro; listas são ordenadas por `created_at`.
 
 **Constantes**
@@ -369,7 +374,7 @@ Em todas: o destino é gravado, relido e conferido antes de a decisão valer; em
 | `intervalMs` | 30 000 (config) | Polling em foreground. |
 | Páginas por tabela | 50 | Limite de 50 mil linhas por tabela por ciclo. |
 
-**Status**: `local` (sem adaptador remoto), `idle`, `syncing`, `offline`, `error`. `lastSync` é o maior cursor entre as tabelas — o **watermark do servidor**, não o horário da tentativa; um pull sem linhas novas não muda o valor. `pending` é a soma das entradas da outbox, não a quantidade de conversas/notas.
+**Status**: `local` (sem adaptador remoto), `idle`, `syncing`, `offline`, `error`. `lastSync` é o maior cursor entre as tabelas — o **watermark do servidor**, não o horário da tentativa; um pull sem linhas novas não muda o valor. `pending` é a quantidade de operações na outbox; `conflicts` é a quantidade de itens no log de conflitos da conta.
 
 ### Segurança e privacidade
 
@@ -382,16 +387,16 @@ Em todas: o destino é gravado, relido e conferido antes de a decisão valer; em
 
 ### Modelo remoto (Supabase)
 
-Migration: [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migrations/0001_accounts_and_sync.sql).
+Migration: [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migrations/0001_accounts_and_sync.sql) e, para revisão/conflitos, [`supabase/migrations/0002_sync_revision.sql`](supabase/migrations/0002_sync_revision.sql). A `0002` só deve ser aplicada após backup e revisão.
 
 - Tabelas: `profiles` (populada pelo trigger a partir de `auth.users`), `chats`, `messages` e `tags`.
-- `chats`/`messages`/`tags` têm `id text` PK gerado no cliente, `user_id uuid` FK para `auth.users`, `created_at`, `updated_at` e `deleted_at` (tombstone).
+- `chats`/`messages`/`tags` têm `id text` PK gerado no cliente, `user_id uuid` FK para `auth.users`, `created_at`, `updated_at`, `deleted_at` (tombstone) e `revision bigint`.
 - `messages`/`tags` têm FK composta `(chat_id, user_id)` para `chats(id, user_id)` com `on delete cascade`.
-- `touch_updated_at()` (`BEFORE INSERT OR UPDATE`) define `updated_at = now()` nas quatro tabelas; é a fonte de verdade do LWW.
+- `bump_revision()` (`BEFORE INSERT OR UPDATE`) define `revision` (`1` no insert, `old.revision + 1` no update) e `updated_at = now()` nas três tabelas sincronizadas; `touch_updated_at()` continua em `profiles`. O cliente nunca escolhe `revision`.
 - `handle_new_user()` (`AFTER INSERT OR UPDATE` em `auth.users`, `security definer`) cria/atualiza `profiles` com nome, e-mail e avatar.
 - RLS habilitado em todas; as policies exigem `user_id = auth.uid()` e, nos filhos, que a conversa pertença ao mesmo usuário. `authenticated` recebe grants; `anon` não tem acesso às tabelas.
 
-Invariantes: `updated_at` é do servidor (o cliente não força uma versão mais nova); `user_id` deve ser o `auth.uid()`; a conversa precisa existir antes dos filhos; exclusão é lógica; `id` é PK global por tabela; o pull é filtrado pelo RLS, não por um `user_id` explícito. O SQL Editor do Supabase ignora RLS — use-o para inspecionar dados, não para provar isolamento.
+Invariantes: `updated_at` e `revision` são do servidor (o cliente não força uma versão mais nova); `user_id` deve ser o `auth.uid()`; a conversa precisa existir antes dos filhos; exclusão é lógica; `id` é PK global por tabela; o pull é filtrado pelo RLS, não por um `user_id` explícito. O SQL Editor do Supabase ignora RLS — use-o para inspecionar dados, não para provar isolamento.
 
 ### Regras de dependência
 
@@ -456,7 +461,9 @@ main.js   →  tudo (composição, auth, sync e sessão)
 
 - A sincronização entre dois aparelhos físicos ainda não foi validada fisicamente; o backend foi validado com dois usuários temporários, CRUD autenticado e RLS.
 - O APK release assinado é gerado, mas o aparelho de validação usa a build debug. Instalar release sobre debug normalmente exige desinstalar (apaga cache local e sessão; a nuvem permanece).
-- LWW é por registro inteiro, sem merge por campo nem tela de conflito. Empate de `updated_at` mantém o local.
+- LWW é por registro inteiro, sem merge por campo nem tela de resolução de conflito. Empate de `updated_at` mantém o local.
+- Conflitos de revisão preservam a versão local, registram a remota em `nomande.conflicts.<uid>` e só aparecem como contagem no Perfil; a resolução exige uma edição explícita posterior. A migration `0002` precisa ser aplicada e revisada antes de uma build que envie `baseRevision` a valer plenamente.
+- Clientes antigos continuam funcionando com upsert sem `baseRevision`; nesse caminho não há detecção de conflito e o risco de LWW antigo permanece até a atualização.
 - Tombstones não são revividos automaticamente pelo upsert e não têm retenção/limpeza.
 - `id` é PK global por tabela; importações manuais podem colidir entre contas.
 - Não há Realtime: o ciclo é polling de 30 s + eventos de foco/rede + debounce, e não roda com o app fechado.
@@ -465,7 +472,7 @@ main.js   →  tudo (composição, auth, sync e sessão)
 - O cliente não consome `profiles`; os dados exibidos no Perfil vêm da sessão.
 - O keyring pode cair para memória; nesse caso a sessão não sobrevive a fechar o app.
 - O primeiro login exige rede. Não há fila de autenticação offline.
-- O relógio do aparelho influencia o LWW local (o push não devolve o `updated_at` do servidor para atualizar o cache). Mantenha data/hora automáticas.
+- O relógio do aparelho ainda influencia o merge do pull (LWW por `updated_at`), mas registros com operação pendente não são sobrescritos. Mantenha data/hora automáticas.
 - O cache de dados (`nomande.data*`/`nomande.outbox*`) **não** é criptografado nesta fase; fica no `localStorage` do WebView, protegido pelo sandbox do app. Criptografar exigiria uma chave por conta no keyring, rotação/recuperação e migração dos dados já gravados; sem keyring disponível seria apenas ofuscação.
 
 ### Diagnóstico e operação
@@ -560,7 +567,7 @@ npm run check:imports
 npm run measure:chat
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox, merge LWW, tombstones e logout. Estado atual: **43/43 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
+A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones e logout. Estado atual: **53/53 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
 
 ### Build Android
 

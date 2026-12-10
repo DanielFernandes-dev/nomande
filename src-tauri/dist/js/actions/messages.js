@@ -47,9 +47,9 @@ export function createMessageActions(storage, changes = { record() {} }) {
     },
 
     delete(chatId, messageId) {
+      changes.record("messages", "delete", messageId);
       const messages = storage.getMessages(chatId).filter(item => item.id !== messageId);
       storage.saveMessages(chatId, messages);
-      changes.record("messages", "delete", messageId);
       showToast("Nota excluida");
     },
   };

@@ -1187,6 +1187,751 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("outbox v2 migra, compacta e versiona por operação", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-06-01T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Local", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      storage.saveOutbox({ chats: { c1: { op: "upsert", at } } });
+      const migrated = storage.getOutbox();
+
+      const sync = createSync({
+        remote: {
+          async push() {},
+          async tombstone() {},
+          async pull() {
+            return [];
+          },
+        },
+        storage,
+        getUserId: () => "u1",
+      });
+
+      sync.record("chats", "upsert", "c1", "2026-06-01T00:00:01.000Z");
+      const first = storage.getOutbox();
+
+      sync.record("chats", "upsert", "c1", "2026-06-01T00:00:02.000Z");
+      const compacted = storage.getOutbox();
+
+      storage.setRevision("chats", "c1", 3);
+      sync.record("chats", "upsert", "c1", "2026-06-01T00:00:03.000Z");
+      const versioned = storage.getOutbox();
+
+      sync.record("chats", "delete", "c1", "2026-06-01T00:00:04.000Z");
+      const deleted = storage.getOutbox();
+      sync.stop();
+
+      const operations = box => Object.values(box.operations);
+
+      return {
+        migratedVersion: migrated.version,
+        migrated: operations(migrated)[0],
+        firstCount: operations(first).length,
+        firstPayload: operations(first)[0]?.payload,
+        compactedCount: operations(compacted).length,
+        compactedAt: operations(compacted)[0]?.at,
+        versionedType: operations(versioned)[0]?.type,
+        versionedBase: operations(versioned)[0]?.baseRevision,
+        deletedType: operations(deleted)[0]?.type,
+        deletedPayloadName: operations(deleted)[0]?.payload?.name,
+      };
+    });
+
+    assert.equal(result.migratedVersion, 2);
+    assert.equal(result.migrated.type, "upsert");
+    assert.equal(result.migrated.baseRevision, null);
+    assert.equal(result.firstCount, 1);
+    assert.equal(result.firstPayload.name, "Local");
+    assert.equal(result.compactedCount, 1);
+    assert.equal(result.compactedAt, "2026-06-01T00:00:02.000Z");
+    assert.equal(result.versionedType, "update");
+    assert.equal(result.versionedBase, 3);
+    assert.equal(result.deletedType, "delete");
+    assert.equal(result.deletedPayloadName, "Local");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("confirmação antiga não apaga a edição mais recente", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-06-02T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Original", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      let releasePush;
+      const gate = new Promise(resolve => {
+        releasePush = resolve;
+      });
+      let markStarted;
+      const started = new Promise(resolve => {
+        markStarted = resolve;
+      });
+      const calls = [];
+
+      const remote = {
+        async pushOperation(op) {
+          calls.push({ type: op.type, base: op.baseRevision, name: op.row?.name });
+          markStarted();
+          await gate;
+          return {
+            status: "applied",
+            row: { ...op.row, revision: 1, updated_at: "2026-06-02T00:00:05.000Z" },
+          };
+        },
+        async pull() {
+          return [];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      sync.record("chats", "upsert", "c1", at);
+      const running = sync.flush();
+      await started;
+
+      // Edição nova entra enquanto o envio anterior está em voo.
+      const chats = storage.getChats();
+      chats[0].name = "Editado durante";
+      chats[0].updated_at = "2026-06-02T00:00:04.000Z";
+      storage.saveChats(chats);
+      sync.record("chats", "upsert", "c1", chats[0].updated_at);
+
+      releasePush();
+      await running;
+
+      const afterFirst = {
+        pending: sync.getStatus().pending,
+        operations: Object.values(storage.getOutbox().operations).map(operation => ({
+          type: operation.type,
+          base: operation.baseRevision,
+          payload: operation.payload?.name,
+        })),
+      };
+
+      await sync.flush();
+      const afterSecond = {
+        pending: sync.getStatus().pending,
+        operations: Object.keys(storage.getOutbox().operations).length,
+      };
+      sync.stop();
+
+      return {
+        calls,
+        afterFirst,
+        afterSecond,
+        name: storage.getChats()[0].name,
+      };
+    });
+
+    assert.deepEqual(result.calls, [
+      { type: "upsert", base: null, name: "Original" },
+      { type: "update", base: 1, name: "Editado durante" },
+    ]);
+    assert.equal(result.afterFirst.pending, 1);
+    assert.deepEqual(result.afterFirst.operations, [
+      { type: "update", base: 1, payload: "Editado durante" },
+    ]);
+    assert.equal(result.afterSecond.pending, 0);
+    assert.equal(result.afterSecond.operations, 0);
+    assert.equal(result.name, "Editado durante");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("conflito preserva as duas versões e sai do retry", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-06-03T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Local", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+      storage.setRevision("chats", "c1", 3);
+
+      let calls = 0;
+      const remoteRow = {
+        id: "c1",
+        name: "Remoto",
+        revision: 7,
+        created_at: at,
+        updated_at: "2026-06-03T01:00:00.000Z",
+        deleted_at: null,
+      };
+      const remote = {
+        async pushOperation() {
+          calls += 1;
+          return {
+            status: "conflict",
+            reason: "revision",
+            row: { ...remoteRow },
+          };
+        },
+        async pull(table) {
+          return table === "chats" ? [{ ...remoteRow }] : [];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      sync.record("chats", "upsert", "c1", "2026-06-03T00:00:01.000Z");
+      await sync.flush();
+
+      const first = {
+        pending: sync.getStatus().pending,
+        conflicts: sync.getStatus().conflicts,
+        name: storage.getChats()[0].name,
+        items: storage.getConflicts().items,
+      };
+
+      await sync.flush();
+      sync.stop();
+
+      return {
+        calls,
+        first,
+        second: {
+          pending: sync.getStatus().pending,
+          conflicts: sync.getStatus().conflicts,
+          name: storage.getChats()[0].name,
+          revision: storage.getRevision("chats", "c1"),
+        },
+      };
+    });
+
+    assert.equal(result.first.pending, 0);
+    assert.equal(result.first.conflicts, 1);
+    assert.equal(result.first.name, "Local");
+    assert.equal(result.first.items.length, 1);
+    assert.equal(result.first.items[0].table, "chats");
+    assert.equal(result.first.items[0].recordId, "c1");
+    assert.equal(result.first.items[0].reason, "revision");
+    assert.equal(result.first.items[0].baseRevision, 3);
+    assert.equal(result.first.items[0].local.name, "Local");
+    assert.equal(result.first.items[0].remote.name, "Remoto");
+    assert.equal(result.first.items[0].remote.revision, 7);
+    assert.equal(result.calls, 1);
+    assert.equal(result.second.pending, 0);
+    assert.equal(result.second.conflicts, 1);
+    // O conflito sem resolução protege o local: o pull não sobrescreve.
+    assert.equal(result.second.name, "Local");
+    assert.equal(result.second.revision, 7);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("pull não sobrescreve edição pendente com relógio atrasado", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-06-04T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Local", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      const remote = {
+        async push() {},
+        async tombstone() {},
+        async pull(table) {
+          if (table !== "chats") return [];
+          return [
+            {
+              id: "c1",
+              name: "Remoto mais novo",
+              created_at: at,
+              updated_at: "2026-06-05T00:00:00.000Z",
+              deleted_at: null,
+              revision: 5,
+            },
+          ];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      sync.record("chats", "upsert", "c1", at);
+      await sync.pullNow();
+      sync.stop();
+
+      return {
+        name: storage.getChats()[0].name,
+        revision: storage.getRevision("chats", "c1"),
+        pending: Object.keys(storage.getOutbox().operations).length,
+      };
+    });
+
+    // O relógio local está atrás do remoto, mas a intenção pendente manda.
+    assert.equal(result.name, "Local");
+    assert.equal(result.revision, 5);
+    assert.equal(result.pending, 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("stop aborta a requisição em voo e mantém a outbox", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-06-06T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Local", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      let abortObserved = false;
+      let markStarted;
+      const started = new Promise(resolve => {
+        markStarted = resolve;
+      });
+
+      const remote = {
+        async pushOperation(op, signal) {
+          markStarted();
+          await new Promise((resolve, reject) => {
+            if (signal?.aborted) {
+              abortObserved = true;
+              reject(new DOMException("Aborted", "AbortError"));
+              return;
+            }
+            signal?.addEventListener(
+              "abort",
+              () => {
+                abortObserved = true;
+                reject(new DOMException("Aborted", "AbortError"));
+              },
+              { once: true }
+            );
+          });
+        },
+        async pull() {
+          return [];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      sync.record("chats", "upsert", "c1", at);
+      const running = sync.flush();
+      await started;
+      sync.stop();
+      await running;
+
+      return {
+        abortObserved,
+        pending: sync.getStatus().pending,
+        operations: Object.keys(storage.getOutbox().operations).length,
+        state: sync.getStatus().state,
+      };
+    });
+
+    assert.equal(result.abortObserved, true);
+    assert.equal(result.pending, 1);
+    assert.equal(result.operations, 1);
+    assert.notEqual(result.state, "error");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("retry respeita backoff e pode ser cancelado", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createRetryManager } = await import("/js/core/sync/retryManager.js");
+
+      let calls = 0;
+      const manager = createRetryManager({
+        canRetry: () => true,
+        onRetry: () => {
+          calls += 1;
+        },
+        baseDelay: 10,
+        maxDelay: 20,
+      });
+
+      manager.schedule();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const afterFire = calls;
+
+      manager.clear();
+      await new Promise(resolve => setTimeout(resolve, 30));
+      const afterClear = calls;
+
+      const blocked = createRetryManager({
+        canRetry: () => false,
+        onRetry: () => {
+          calls += 1;
+        },
+        baseDelay: 5,
+        maxDelay: 5,
+      });
+      blocked.schedule();
+      await new Promise(resolve => setTimeout(resolve, 20));
+
+      return { afterFire, afterClear, calls };
+    });
+
+    assert.equal(result.afterFire, 1);
+    assert.equal(result.afterClear, 1);
+    assert.equal(result.calls, 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("adaptador usa update condicional e devolve conflito", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createSupabaseRemote } = await import("/js/core/sync.js");
+
+      const calls = [];
+      const results = [];
+
+      function builder(state) {
+        const query = {
+          select(columns) {
+            state.select = columns;
+            return query;
+          },
+          insert(rows) {
+            state.op = "insert";
+            state.rows = rows;
+            return query;
+          },
+          update(patch) {
+            state.op = "update";
+            state.patch = patch;
+            return query;
+          },
+          upsert(rows, options) {
+            state.op = "upsert";
+            state.rows = rows;
+            state.options = options;
+            return query;
+          },
+          eq(column, value) {
+            state.eqs.push([column, value]);
+            return query;
+          },
+          limit(count) {
+            state.limit = count;
+            return query;
+          },
+          abortSignal(signal) {
+            state.signal = signal;
+            return query;
+          },
+          then(resolve) {
+            resolve(results.shift() || { data: [], error: null });
+          },
+        };
+        return query;
+      }
+
+      const client = {
+        from(table) {
+          const state = { table, eqs: [], select: null };
+          calls.push(state);
+          return builder(state);
+        },
+      };
+
+      const remote = createSupabaseRemote(client);
+      const row = {
+        id: "c1",
+        user_id: "u1",
+        name: "Local",
+        created_at: "2026-06-07T00:00:00.000Z",
+        updated_at: "2026-06-07T00:00:00.000Z",
+      };
+
+      results.push({ data: [{ ...row, revision: 4 }], error: null });
+      const applied = await remote.pushOperation({
+        table: "chats",
+        recordId: "c1",
+        type: "update",
+        baseRevision: 3,
+        row,
+      });
+      const appliedCall = calls.splice(0)[0];
+
+      results.push(
+        { data: [], error: null },
+        {
+          data: [{ ...row, name: "Remoto", revision: 7 }],
+          error: null,
+        }
+      );
+      const conflict = await remote.pushOperation({
+        table: "chats",
+        recordId: "c1",
+        type: "update",
+        baseRevision: 3,
+        row,
+      });
+      const conflictCalls = calls.splice(0);
+
+      results.push(
+        { data: null, error: { code: "23505" } },
+        { data: [{ ...row, revision: 2 }], error: null }
+      );
+      const exists = await remote.pushOperation({
+        table: "chats",
+        recordId: "c1",
+        type: "create",
+        baseRevision: null,
+        row,
+      });
+
+      results.push({ data: [], error: null }, { data: [], error: null });
+      const missingDelete = await remote.pushOperation({
+        table: "chats",
+        recordId: "c2",
+        type: "delete",
+        baseRevision: 2,
+        row: null,
+      });
+
+      return {
+        applied,
+        appliedOp: appliedCall.op,
+        appliedEqs: appliedCall.eqs,
+        conflict,
+        conflictEqs: conflictCalls[0].eqs,
+        conflictLookup: {
+          select: conflictCalls[1]?.select,
+          eqs: conflictCalls[1]?.eqs,
+          limit: conflictCalls[1]?.limit,
+        },
+        exists,
+        missingDelete,
+      };
+    });
+
+    assert.equal(result.applied.status, "applied");
+    assert.equal(result.applied.row.revision, 4);
+    assert.equal(result.appliedOp, "update");
+    assert.deepEqual(result.appliedEqs, [
+      ["id", "c1"],
+      ["revision", 3],
+    ]);
+    assert.equal(result.conflict.status, "conflict");
+    assert.equal(result.conflict.reason, "revision");
+    assert.equal(result.conflict.row.revision, 7);
+    assert.deepEqual(result.conflictEqs, [
+      ["id", "c1"],
+      ["revision", 3],
+    ]);
+    assert.deepEqual(result.conflictLookup, {
+      select: "*",
+      eqs: [["id", "c1"]],
+      limit: 1,
+    });
+    assert.equal(result.exists.status, "conflict");
+    assert.equal(result.exists.reason, "exists");
+    assert.equal(result.missingDelete.status, "applied");
+    assert.equal(result.missingDelete.row, null);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("falha de rede mantém a outbox e agenda retry", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-06-08T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Local", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      let calls = 0;
+      const remote = {
+        async pushOperation() {
+          calls += 1;
+          throw new Error("network down");
+        },
+        async pull() {
+          return [];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      sync.record("chats", "upsert", "c1", at);
+      await sync.flush();
+      const status = sync.getStatus();
+      const operations = Object.keys(storage.getOutbox().operations).length;
+      sync.stop();
+
+      return { calls, status, operations };
+    });
+
+    assert.equal(result.calls, 1);
+    assert.equal(result.status.state, "error");
+    assert.match(result.status.error, /network down/);
+    assert.equal(result.status.pending, 1);
+    assert.equal(result.operations, 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("tombstone remoto não é ressuscitado por operação pendente", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-06-09T00:00:00.000Z";
+      const deletedAt = "2026-06-09T00:00:30.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Local antigo", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      const remoteRow = {
+        id: "c1",
+        name: "Remoto",
+        created_at: at,
+        updated_at: deletedAt,
+        deleted_at: deletedAt,
+        revision: 6,
+      };
+      let pushedRow = null;
+
+      const remote = {
+        async pushOperation(op) {
+          pushedRow = op.row;
+          // Simula um upsert que preserva o tombstone existente.
+          remoteRow.revision += 1;
+          remoteRow.updated_at = "2026-06-09T00:01:00.000Z";
+          return {
+            status: "applied",
+            row: { ...remoteRow, deleted_at: remoteRow.deleted_at },
+          };
+        },
+        async pull(table) {
+          return table === "chats" ? [{ ...remoteRow }] : [];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      sync.record("chats", "upsert", "c1", "2026-06-09T00:00:40.000Z");
+
+      // Antes do push, o pull não pode derrubar a edição pendente.
+      await sync.pullNow();
+      const duringPull = {
+        chats: storage.getChats().map(chat => chat.id),
+        pending: Object.keys(storage.getOutbox().operations).length,
+      };
+
+      await sync.flush();
+      const afterFirst = {
+        chats: storage.getChats().map(chat => chat.id),
+        pending: Object.keys(storage.getOutbox().operations).length,
+      };
+
+      await sync.flush();
+      const afterSecond = {
+        chats: storage.getChats().map(chat => chat.id),
+      };
+      sync.stop();
+
+      return {
+        pushedHasDeletedAt: Object.prototype.hasOwnProperty.call(
+          pushedRow || {},
+          "deleted_at"
+        ),
+        remoteDeletedAt: remoteRow.deleted_at,
+        duringPull,
+        afterFirst,
+        afterSecond,
+      };
+    });
+
+    // O upsert antigo nunca envia `deleted_at`; o tombstone remoto permanece.
+    // Com a operação pendente o pull preserva o local; depois do push, o pull
+    // seguinte aplica o tombstone e não há ressurreição.
+    assert.equal(result.pushedHasDeletedAt, false);
+    assert.equal(result.remoteDeletedAt, "2026-06-09T00:00:30.000Z");
+    assert.deepEqual(result.duringPull.chats, ["c1"]);
+    assert.equal(result.duringPull.pending, 1);
+    assert.deepEqual(result.afterFirst.chats, []);
+    assert.equal(result.afterFirst.pending, 0);
+    assert.deepEqual(result.afterSecond.chats, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("perfil mostra a contagem de conflitos", async () => {
+    const { context, page, errors } = await openPage();
+    await page.evaluate(uid => {
+      localStorage.setItem(
+        `nomande.conflicts.${uid}`,
+        JSON.stringify({
+          version: 1,
+          items: [
+            {
+              id: "cf1",
+              table: "chats",
+              recordId: "c1",
+              reason: "revision",
+              local: null,
+              remote: null,
+              baseRevision: 3,
+              at: new Date().toISOString(),
+            },
+          ],
+        })
+      );
+    }, TEST_UID);
+
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector("#app-content > *");
+    await page.click("#menu-btn");
+    await page.click("#sidebar-profile");
+    await page.waitForSelector(".profile-content");
+
+    assert.match(await page.locator("#sync-state").innerText(), /1 conflito/);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("flush em voo não grava depois da troca de namespace", async () => {
     const { context, page, errors } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {
@@ -1989,7 +2734,9 @@ test("paridade e contratos da refatoração", async t => {
         resumed,
         savedEmpty,
         discardedRecovery: discarded.hasRecovery("u4"),
-        mergedOutbox: Object.keys(mergedRecovery?.outbox.chats || {}).sort(),
+        mergedOutbox: Object.values(mergedRecovery?.outbox.operations || {})
+          .map(operation => operation.recordId)
+          .sort(),
         mergedChats: mergedRecovery?.data.chats.map(chat => chat.id).sort(),
       };
     });
@@ -2002,7 +2749,18 @@ test("paridade e contratos da refatoração", async t => {
     assert.equal(result.restored, true);
     assert.deepEqual(result.resumed.chats, ["c1"]);
     assert.deepEqual(result.resumed.outbox, {
-      chats: { c1: { op: "upsert", at: "2026-05-01T00:00:00.000Z" } },
+      version: 2,
+      operations: {
+        "legacy:chats:c1": {
+          id: "legacy:chats:c1",
+          table: "chats",
+          recordId: "c1",
+          type: "upsert",
+          payload: null,
+          baseRevision: null,
+          at: "2026-05-01T00:00:00.000Z",
+        },
+      },
     });
     assert.equal(result.resumed.recoveryAfter, false);
     assert.equal(result.savedEmpty, false);

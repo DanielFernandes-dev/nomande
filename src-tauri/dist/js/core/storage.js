@@ -2,14 +2,20 @@
 import {
   SYNC_TABLES,
   defaultData,
+  emptyConflicts,
+  emptyRevisions,
   hasContent,
   isObject,
   latestCursor,
+  mergeConflicts,
   mergeData,
   mergeOutbox,
+  mergeRevisions,
+  normalizeConflicts,
   normalizeCursor,
   normalizeData,
   normalizeOutbox,
+  normalizeRevisions,
   summarizeData,
 } from "./storage/model.js";
 import {
@@ -27,9 +33,29 @@ const DATA_KEY = "nomande.data";
 const LEGACY_CHAT_KEY = "nomande.chats";
 const OUTBOX_KEY = "nomande.outbox";
 const LAST_SYNC_KEY = "nomande.lastSync";
+const REVISIONS_KEY = "nomande.revisions";
+const CONFLICTS_KEY = "nomande.conflicts";
 const MIGRATION_KEY = "nomande.migration";
 const RECOVERY_KEY = "nomande.recovery";
 const RECOVERY_VERSION = 1;
+
+function deserializeRevisions(raw) {
+  if (!raw) return emptyRevisions();
+  try {
+    return normalizeRevisions(JSON.parse(raw));
+  } catch {
+    return emptyRevisions();
+  }
+}
+
+function deserializeConflicts(raw) {
+  if (!raw) return emptyConflicts();
+  try {
+    return normalizeConflicts(JSON.parse(raw));
+  } catch {
+    return emptyConflicts();
+  }
+}
 
 // Converte as chaves antigas (nomande.chats / nomande.messages.* /
 // nomande.tags.*) em nomande.data. Não mexe em outras chaves — em especial
@@ -100,6 +126,14 @@ export function createStorage() {
 
   function lastSyncKey(ns = namespace) {
     return ns ? `${LAST_SYNC_KEY}.${ns}` : LAST_SYNC_KEY;
+  }
+
+  function revisionsKey(ns = namespace) {
+    return ns ? `${REVISIONS_KEY}.${ns}` : REVISIONS_KEY;
+  }
+
+  function conflictsKey(ns = namespace) {
+    return ns ? `${CONFLICTS_KEY}.${ns}` : CONFLICTS_KEY;
   }
 
   function migrationKey(ns) {
@@ -181,11 +215,13 @@ export function createStorage() {
 
       const recovered = normalizeData(parsed.data);
       const outbox = normalizeOutbox(parsed.outbox);
-      if (!recovered || Object.keys(outbox).length === 0) return null;
+      if (!recovered || Object.keys(outbox.operations).length === 0) return null;
 
       return {
         data: recovered,
         outbox,
+        revisions: normalizeRevisions(parsed.revisions),
+        conflicts: normalizeConflicts(parsed.conflicts),
         savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : null,
       };
     } catch {
@@ -254,6 +290,8 @@ export function createStorage() {
       localStorage.removeItem(dataKey(ns));
       localStorage.removeItem(outboxKey(ns));
       localStorage.removeItem(lastSyncKey(ns));
+      localStorage.removeItem(revisionsKey(ns));
+      localStorage.removeItem(conflictsKey(ns));
       if (ns === namespace) data = null;
     },
 
@@ -263,15 +301,23 @@ export function createStorage() {
       if (!ns) return false;
 
       const outbox = deserializeOutbox(localStorage.getItem(outboxKey(ns)));
-      if (Object.keys(outbox).length === 0) return false;
+      if (Object.keys(outbox.operations).length === 0) return false;
 
       const data = deserializeData(localStorage.getItem(dataKey(ns))) || defaultData();
+      const revisions = deserializeRevisions(localStorage.getItem(revisionsKey(ns)));
+      const conflicts = deserializeConflicts(localStorage.getItem(conflictsKey(ns)));
       const previous = loadRecovery(ns);
       const payload = {
         version: RECOVERY_VERSION,
         savedAt: new Date().toISOString(),
         data: previous ? mergeData(previous.data, data) : data,
         outbox: previous ? mergeOutbox(previous.outbox, outbox) : outbox,
+        revisions: previous
+          ? mergeRevisions(previous.revisions, revisions)
+          : revisions,
+        conflicts: previous
+          ? mergeConflicts(previous.conflicts, conflicts)
+          : conflicts,
       };
 
       try {
@@ -300,6 +346,14 @@ export function createStorage() {
       try {
         localStorage.setItem(dataKey(ns), JSON.stringify(recovery.data));
         localStorage.setItem(outboxKey(ns), JSON.stringify(recovery.outbox));
+        if (Object.keys(recovery.revisions).some(table =>
+          Object.keys(recovery.revisions[table]).length > 0
+        )) {
+          localStorage.setItem(revisionsKey(ns), JSON.stringify(recovery.revisions));
+        }
+        if (recovery.conflicts.items.length > 0) {
+          localStorage.setItem(conflictsKey(ns), JSON.stringify(recovery.conflicts));
+        }
         localStorage.removeItem(recoveryKey(ns));
         if (ns === namespace) data = null;
         return true;
@@ -376,6 +430,100 @@ export function createStorage() {
         normalized,
         "Falha ao confirmar a gravação da outbox."
       );
+    },
+
+    getRevisions() {
+      return deserializeRevisions(localStorage.getItem(revisionsKey()));
+    },
+
+    getRevision(table, id) {
+      const revisions = deserializeRevisions(localStorage.getItem(revisionsKey()));
+      return revisions[table]?.[id] ?? null;
+    },
+
+    saveRevisions(next) {
+      const normalized = normalizeRevisions(next);
+      writeVerified(
+        revisionsKey(),
+        JSON.stringify(normalized),
+        deserializeRevisions,
+        normalized,
+        "Falha ao confirmar a gravação das revisões."
+      );
+      return normalized;
+    },
+
+    mergeRevisions(next) {
+      const current = deserializeRevisions(localStorage.getItem(revisionsKey()));
+      const merged = mergeRevisions(current, next);
+      writeVerified(
+        revisionsKey(),
+        JSON.stringify(merged),
+        deserializeRevisions,
+        merged,
+        "Falha ao confirmar a gravação das revisões."
+      );
+      return merged;
+    },
+
+    setRevision(table, id, revision) {
+      if (!SYNC_TABLES.includes(table) || !id) return;
+      const revisions = deserializeRevisions(localStorage.getItem(revisionsKey()));
+      const parsed = Number(revision);
+      if (!Number.isInteger(parsed) || parsed < 1) return;
+      revisions[table][id] = parsed;
+      const normalized = normalizeRevisions(revisions);
+      writeVerified(
+        revisionsKey(),
+        JSON.stringify(normalized),
+        deserializeRevisions,
+        normalized,
+        "Falha ao confirmar a gravação das revisões."
+      );
+    },
+
+    clearRevisions() {
+      localStorage.removeItem(revisionsKey());
+    },
+
+    getConflicts() {
+      return deserializeConflicts(localStorage.getItem(conflictsKey()));
+    },
+
+    countConflicts() {
+      return deserializeConflicts(localStorage.getItem(conflictsKey())).items.length;
+    },
+
+    saveConflicts(next) {
+      const normalized = normalizeConflicts(next);
+      writeVerified(
+        conflictsKey(),
+        JSON.stringify(normalized),
+        deserializeConflicts,
+        normalized,
+        "Falha ao confirmar a gravação dos conflitos."
+      );
+      return normalized;
+    },
+
+    addConflict(item) {
+      const current = deserializeConflicts(localStorage.getItem(conflictsKey()));
+      const merged = mergeConflicts(current, {
+        version: current.version,
+        items: [item],
+      });
+      writeVerified(
+        conflictsKey(),
+        JSON.stringify(merged),
+        deserializeConflicts,
+        merged,
+        "Falha ao confirmar a gravação dos conflitos."
+      );
+      return merged;
+    },
+
+    clearConflicts() {
+      localStorage.removeItem(conflictsKey());
     },
 
     getSyncCursors() {

@@ -1,5 +1,6 @@
 // Pull paginado e aplicação local. Persiste os dados antes de avançar os
-// cursores e preserva a compatibilidade com cursores legados.
+// cursores, preserva registros com operação pendente e mantém o mapa de
+// revisões do servidor.
 
 import { cursorWithOverlap } from "./cursor.js";
 import { mergeChats, mergeList } from "./mergeResolver.js";
@@ -17,13 +18,13 @@ export function createPullService({
   tables,
   onApplied = () => {},
 }) {
-  async function pullTable(table, cursor) {
+  async function pullTable(table, cursor, signal) {
     let rows = [];
     let nextCursor = cursor;
     let complete = true;
 
     for (let page = 0; page < MAX_PAGES; page += 1) {
-      const batch = await remote.pull(table, nextCursor);
+      const batch = await remote.pull(table, nextCursor, signal);
       if (!batch.length) {
         complete = true;
         break;
@@ -48,16 +49,63 @@ export function createPullService({
     return { rows, cursor: nextCursor, complete };
   }
 
-  async function pullAll(isCurrent) {
+  function pendingContext() {
+    const outbox = storage.getOutbox();
+    const records = new Set();
+    const chatsWithPendingChildren = new Set();
+    let data = null;
+
+    function localChatId(table, recordId) {
+      if (!data) data = storage.getAll();
+      for (const [chatId, list] of Object.entries(data[table] || {})) {
+        if (list.some(row => row.id === recordId)) return chatId;
+      }
+      return null;
+    }
+
+    // Conflitos sem resolução também protegem o estado local: o pull não deve
+    // sobrescrever a versão preservada enquanto o usuário não decidir.
+    storage.getConflicts().items.forEach(item => {
+      records.add(`${item.table}:${item.recordId}`);
+      if (item.table === "chats") return;
+      const chatId =
+        item.local?.chat_id || item.remote?.chat_id ||
+        localChatId(item.table, item.recordId);
+      if (typeof chatId === "string" && chatId) {
+        chatsWithPendingChildren.add(chatId);
+      }
+    });
+
+    Object.values(outbox.operations).forEach(operation => {
+      records.add(`${operation.table}:${operation.recordId}`);
+
+      if (operation.table === "chats") return;
+      const chatId =
+        operation.payload?.chat_id ||
+        localChatId(operation.table, operation.recordId);
+      if (typeof chatId === "string" && chatId) {
+        chatsWithPendingChildren.add(chatId);
+      }
+    });
+
+    return {
+      records,
+      chatsWithPendingChildren,
+    };
+  }
+
+  async function pullAll(isCurrent, signal) {
     const cursors = storage.getSyncCursors();
     const nextCursors = {};
     const changes = {};
+    const revisions = { chats: {}, messages: {}, tags: {} };
     let more = false;
 
     for (const table of tables) {
       const { rows, cursor, complete } = await pullTable(
         table,
-        cursorWithOverlap(cursors[table])
+        cursorWithOverlap(cursors[table]),
+        signal
       );
 
       // A conta pode ter sido trocada durante a paginação. Nenhuma escrita
@@ -69,6 +117,18 @@ export function createPullService({
 
       changes[table] = rows;
       if (cursor?.updated_at) nextCursors[table] = cursor;
+
+      rows.forEach(row => {
+        const revision = Number(row.revision);
+        if (
+          Number.isInteger(revision) &&
+          revision >= 1 &&
+          typeof row.id === "string" &&
+          row.id
+        ) {
+          revisions[table][row.id] = revision;
+        }
+      });
     }
 
     if (!isCurrent()) return { applied: false, more: false };
@@ -77,11 +137,15 @@ export function createPullService({
     // andamento precisam entrar no merge. O trecho abaixo é síncrono, então
     // nenhuma escrita local pode acontecer entre a leitura e a gravação.
     const data = clone(storage.getAll());
+    const pending = pendingContext();
+    const isPending = (table, id) => pending.records.has(`${table}:${id}`);
+    const hasPendingChild = chatId => pending.chatsWithPendingChildren.has(chatId);
+
     for (const table of tables) {
       const rows = changes[table];
       if (!rows) continue;
-      if (table === "chats") mergeChats(data, rows);
-      else mergeList(data, table, rows);
+      if (table === "chats") mergeChats(data, rows, isPending, hasPendingChild);
+      else mergeList(data, table, rows, isPending);
     }
 
     // Persiste os dados antes de avançar os cursores: se a gravação falhar,
@@ -90,6 +154,12 @@ export function createPullService({
     if (!applied) {
       throw new Error("Falha ao gravar os dados sincronizados.");
     }
+
+    const hasRevisions = tables.some(
+      table => Object.keys(revisions[table]).length > 0
+    );
+    if (hasRevisions) storage.mergeRevisions(revisions);
+
     if (Object.keys(nextCursors).length > 0) {
       storage.saveSyncCursors(nextCursors);
     }

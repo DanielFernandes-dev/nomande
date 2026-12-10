@@ -8,6 +8,7 @@ e nos gestos do aparelho.
 
 - [ ] Pedir/confirmar a porta ADB atual (`adb devices`); ela muda quando o Wi-Fi é reciclado.
 - [ ] Rodar `npm test` e `npm run check:imports` antes do build.
+- [ ] Confirmar que a migration `0002_sync_revision.sql` foi aplicada no projeto Supabase de teste/produção **antes** de instalar uma build que envie `baseRevision` (sem a coluna `revision`, o push condicional falha).
 - [ ] Buildar a variante correta (`npm run tauri -- android build --debug --target aarch64` ou release).
 - [ ] Instalar com `adb install -r` (release sobre debug pode exigir desinstalar; isso apaga cache e sessão locais).
 - [ ] Abrir o app e confirmar que não há erro no console/logcat.
@@ -32,6 +33,16 @@ e nos gestos do aparelho.
 - [ ] Backup: exportar, importar e conferir que o Markdown cru foi preservado.
 - [ ] Logout: “Sair e guardar” e “Sair e descartar” com pendências na outbox.
 - [ ] Login em outra conta não mostra dados da conta anterior.
+
+## Android — sincronização entre dois aparelhos (R1)
+
+- [ ] Aplicar a migration `0002` no ambiente de teste e confirmar `revision = 1` nas linhas existentes.
+- [ ] Editar uma nota no aparelho A e confirmar que o B recebe a versão nova no próximo ciclo.
+- [ ] Excluir uma conversa no A, deixar o B offline, editar a mesma conversa no B e religar: o tombstone do A não pode ser ressuscitado.
+- [ ] Editar a mesma nota nos dois aparelhos com intervalos diferentes: o conflito aparece como contagem no Perfil, a versão local permanece e a remota fica no log (`nomande.conflicts.<uid>`).
+- [ ] Após um conflito, confirmar que o pull não sobrescreve o registro local.
+- [ ] Sair com outbox pendente, entrar de novo na mesma conta e confirmar que as operações continuam e sincronizam.
+- [ ] Confirmar que uma build antiga (sem `baseRevision`) continua sincronizando após a migration.
 
 ## Android — navegação e layout
 

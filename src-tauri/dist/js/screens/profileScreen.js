@@ -47,10 +47,13 @@ export function profileScreen({
     if (!stateEl || !lastEl) return;
 
     const sync = getSync();
-    const status = sync ? sync.getStatus() : { state: "local", pending: 0, lastSync: null };
+    const status = sync
+      ? sync.getStatus()
+      : { state: "local", pending: 0, conflicts: 0, lastSync: null };
     const pending = status.pending ? ` · ${status.pending} pendente(s)` : "";
+    const conflicts = status.conflicts ? ` · ${status.conflicts} conflito(s)` : "";
 
-    stateEl.textContent = `${STATE_LABEL[status.state] || status.state}${pending}`;
+    stateEl.textContent = `${STATE_LABEL[status.state] || status.state}${pending}${conflicts}`;
     stateEl.className = `sync-state sync-${status.state}`;
     lastEl.textContent = `Último sync: ${formatLastSync(status.lastSync)}`;
   }

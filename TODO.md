@@ -575,7 +575,7 @@ Supabase:
 
 ### Refatoração planejada — F2.14 a F2.21
 
-**Status:** 🚧 em andamento — F2.14 a F2.18 concluídas localmente (F2.18 validada no aparelho); F2.19 (schema/revision) pendente
+**Status:** 🚧 em andamento — F2.14 a F2.18 concluídas localmente (F2.18 validada no aparelho); F2.19 implementada localmente (migration e validação física pendentes)
 **Prioridade:** 2.1
 **Referências:** `README.md` (seções “Conta, sessão e sincronização”, “Modelo remoto (Supabase)” e “Persistência e compatibilidade”) e commit `308cd58`
 **Objetivo:** melhorar organização interna, segurança e confiabilidade da sincronização sem perder dados nem alterar as funcionalidades existentes.
@@ -678,33 +678,33 @@ supabase/migrations/
 
 **1.2 Reestruturar a outbox** (`core/storage.js`, `core/sync.js`)
 
-Modelo conceitual (proposta; exige migração compatível com a outbox atual):
+Modelo implementado (conta pelo namespace `nomande.outbox.<uid>`):
 
 ```js
 {
-  userId: "uuid",
-  operations: [
-    {
-      id: "operation-id",
+  version: 2,
+  operations: {
+    "op-...": {
+      id: "op-...",
       table: "chats",
       recordId: "record-id",
-      type: "update",          // create | update | delete | restore
+      type: "update",          // create | update | delete | restore | upsert (legado)
       payload: {},
-      baseRevision: 3,
-      createdAt: "ISO-8601"
+      baseRevision: 3,         // null quando desconhecida
+      at: "ISO-8601"
     }
-  ]
+  }
 }
 ```
 
-- [ ] Definir formato versionado e migração da outbox existente.
-- [ ] Identificar cada operação individualmente e associá-la à conta correta.
-- [ ] Distinguir criação, atualização, exclusão e restauração.
-- [ ] Preservar o payload necessário para recuperação.
-- [ ] Remover a operação só após confirmação da aplicação remota.
-- [ ] Impedir que uma confirmação antiga substitua uma operação pendente mais recente.
-- [ ] Manter compactação segura, sem perder a última intenção do usuário.
-- [ ] Testes de compactação, ordem, reenvio e falha parcial.
+- [x] Definir formato versionado e migração da outbox existente. (v1 lida e convertida para v2 sem descartar operações)
+- [x] Identificar cada operação individualmente e associá-la à conta correta. (`opId` + namespace)
+- [x] Distinguir criação, atualização, exclusão e restauração. (`type`)
+- [x] Preservar o payload necessário para recuperação. (`payload` capturado na intenção)
+- [x] Remover a operação só após confirmação da aplicação remota. (ou conflito explícito)
+- [x] Impedir que uma confirmação antiga substitua uma operação pendente mais recente. (`opId` novo na compactação)
+- [x] Manter compactação segura, sem perder a última intenção do usuário. (`at` + `id`)
+- [x] Testes de compactação, ordem, reenvio e falha parcial.
 
 **1.3 Corrigir tombstones**
 
@@ -712,20 +712,20 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 
 - [x] Separar atualização de restauração; o upsert não deve restaurar por padrão. (payload não envia mais `deleted_at`)
 - [x] Definir uma política explícita de restauração. (não há restauração automática; qualquer restauração futura precisa ser explícita)
-- [ ] Comparar `baseRevision` com a versão vigente no servidor.
-- [ ] Preservar tombstones e impedir remoção prematura. (o `deleted_at` remoto é preservado no upsert, mas ainda falta o controle de versão)
-- [ ] Avaliar `revision` ou função transacional no Postgres que confira a versão esperada.
-- [ ] Em conflito, retornar o conflito em vez de sobrescrever silenciosamente.
-- [ ] Teste: exclusão feita em A não é ressuscitada por um B que estava offline. (há teste do payload sem `deleted_at`, mas falta o cenário completo)
+- [x] Comparar `baseRevision` com a versão vigente no servidor. (`update`/`delete` condicional pelo adaptador)
+- [x] Preservar tombstones e impedir remoção prematura. (tombstone remoto preservado; pull não derruba registro com operação pendente)
+- [x] Avaliar `revision` ou função transacional no Postgres que confira a versão esperada. (`revision` + `where revision = baseRevision`; sem RPC)
+- [x] Em conflito, retornar o conflito em vez de sobrescrever silenciosamente. (`{status: "conflict", row, reason}`)
+- [x] Teste: exclusão feita em A não é ressuscitada por um B que estava offline. (tombstone remoto + upsert sem `deleted_at`)
 
 **1.4 Melhorar a resolução de conflitos**
 
-- [ ] Definir o contrato de versão: `revision` monotônica, `updated_at` do servidor, `deleted_at` e `baseRevision`.
-- [ ] Definir a resposta de conflito com as versões envolvidas.
-- [ ] Preservar as duas versões quando não for possível conciliar automaticamente.
-- [ ] Fazer a resolução posterior gerar uma nova operação explícita.
-- [ ] Documentar o contrato antes de alterar tabela, migration ou motor de sync.
-- [ ] Validar primeiro em ambiente de desenvolvimento.
+- [x] Definir o contrato de versão: `revision` monotônica, `updated_at` do servidor, `deleted_at` e `baseRevision`.
+- [x] Definir a resposta de conflito com as versões envolvidas.
+- [x] Preservar as duas versões quando não for possível conciliar automaticamente. (local ativo + remoto no log de conflitos)
+- [ ] Fazer a resolução posterior gerar uma nova operação explícita. (documentado; tela/resolução guiada fica para outra fase)
+- [x] Documentar o contrato antes de alterar tabela, migration ou motor de sync. ([`docs/SYNC_REVISAO.md`](docs/SYNC_REVISAO.md))
+- [ ] Validar primeiro em ambiente de desenvolvimento. (Docker/stack local indisponível)
 - [x] Não perder edições locais feitas durante o pull: o merge é aplicado sobre o estado atual, relido de forma síncrona com a gravação. (regressão coberta por teste)
 
 **1.5 Pull, cursores e paginação**
@@ -911,11 +911,11 @@ src-tauri/dist/js/
 
 **5.1 Banco de dados**
 
-- [ ] Preservar as tabelas `profiles`, `chats`, `messages` e `tags`.
-- [ ] Avaliar `revision`, mecanismos de conflito, registro de operações, índices incrementais e retenção de tombstones.
-- [ ] Definir o contrato de escrita/atualização antes de alterar o schema.
+- [x] Preservar as tabelas `profiles`, `chats`, `messages` e `tags`.
+- [x] Avaliar `revision`, mecanismos de conflito, registro de operações, índices incrementais e retenção de tombstones.
+- [x] Definir o contrato de escrita/atualização antes de alterar o schema ([`docs/SYNC_REVISAO.md`](docs/SYNC_REVISAO.md)).
 
-**Achado confirmado (2026-12-07):** o LWW compara o `updated_at` do cliente com o do servidor (o trigger sobrescreve com `now()`); relógios diferentes podem fazer uma edição local recente perder para uma linha remota mais antiga. A corrida de escrita local durante o pull foi corrigida na F2.15, mas o contrato definitivo continua exigindo `revision` monotônica do servidor, `baseRevision` no upsert e resposta explícita de conflito em vez de sobrescrita silenciosa.
+**Achado confirmado (2026-12-07):** o LWW compara o `updated_at` do cliente com o do servidor (o trigger sobrescreve com `now()`); relógios diferentes podem fazer uma edição local recente perder para uma linha remota mais antiga. A corrida de escrita local durante o pull foi corrigida na F2.15; na R1 o contrato passou a usar `revision` monotônica do servidor, `baseRevision` no push condicional e conflito explícito.
 
 **5.2 Migrations**
 
@@ -924,13 +924,11 @@ Sequência prevista (nomes ilustrativos; criar apenas o que for necessário):
 ```text
 supabase/migrations/
 ├── 0001_accounts_and_sync.sql   (existente)
-├── 0002_sync_revision.sql       (prevista)
-├── 0003_conflict_handling.sql   (prevista)
-└── 0004_sync_indexes.sql        (prevista)
+└── 0002_sync_revision.sql       (criada; revisão + índices de pull)
 ```
 
-- [ ] Cada migration deve ser incremental, revisada, sem apagar dados e testada em desenvolvimento.
-- [ ] Cada migration deve ter instruções de validação e recuperação.
+- [x] Cada migration deve ser incremental, revisada, sem apagar dados e testada em desenvolvimento. **Criada; validação local pendente.**
+- [x] Cada migration deve ter instruções de validação e recuperação.
 - [ ] Nenhuma migration roda em produção sem revisão e backup.
 
 **5.3 Segurança**
@@ -953,7 +951,7 @@ supabase/migrations/
 - [x] Transições de estado de autenticação.
 - [x] Comparação de versões.
 - [x] Tratamento de tombstones.
-- [ ] Resolução de conflitos. (depende de `revision` na F2.19)
+- [x] Resolução de conflitos. (push condicional + log; sem tela de resolução)
 - [x] Cursor composto.
 - [x] Recuperação de falhas.
 
@@ -1718,7 +1716,7 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 ## Plano de refatoração — consolidação pós-Feature 4
 
-**Status:** 🚧 em andamento — R0 concluída em 2026-12-09; R1–R6 pendentes
+**Status:** 🚧 em andamento — R0 concluída em 2026-12-09; R1 implementada localmente em 2026-12-10, aguardando validação da migration e de dois aparelhos; R2–R6 pendentes
 **Prioridade:** 5 (depois da F4; absorve a conclusão da F2.19–F2.21)
 **Referências:** `README.md` (Conta/sync, limitações conhecidas), `docs/ESCRITA_DE_NOTAS.md` (limitações e invariantes), `docs/VALIDACAO_MANUAL.md`, `ARCHITECTURE.md`, seção “Refatoração planejada — F2.14 a F2.21” e este TODO
 **Objetivo:** reduzir o risco de perda de dados e a dívida estrutural sem mudar o comportamento visível, preservando o `content` como Markdown puro, o local-first, a outbox, o LWW/tombstones e a compatibilidade com dados e backups existentes.
@@ -1763,18 +1761,22 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 > Os checkboxes detalhados de schema, conflito e segurança continuam na seção “Refatoração planejada — F2.14 a F2.21”. Esta fase ordena a execução e registra o aceite.
 
-- [ ] Definir o contrato de versão: `revision` monotônica, `baseRevision`, `updated_at` do servidor, `deleted_at` e resposta explícita de conflito.
-- [ ] Criar migration incremental com `revision` e os índices necessários; validar em desenvolvimento, com instruções de recuperação.
-- [ ] Implementar conflito explícito no upsert, preservando as duas versões quando não houver conciliação automática.
-- [ ] Versionar a outbox por operação e conta; remover a entrada só após confirmação da aplicação remota.
-- [ ] Impedir que uma confirmação antiga substitua uma operação pendente mais recente.
-- [ ] Invalidar/abortar requisições em voo quando o transporte permitir, sem descartar a outbox.
-- [ ] Definir retenção/limpeza de tombstones e testar que uma exclusão em A não é ressuscitada por B offline.
-- [ ] Adicionar testes de retry/backoff, conflito local/remoto, falha de rede e sessão revogada.
-- [ ] Validar fisicamente a sincronização entre dois aparelhos.
-- [ ] Atualizar `README.md`, `ARCHITECTURE.md` e este TODO com o contrato final.
+- [x] Definir o contrato de versão: `revision` monotônica, `baseRevision`, `updated_at` do servidor, `deleted_at` e resposta explícita de conflito. Registrado em [`docs/SYNC_REVISAO.md`](docs/SYNC_REVISAO.md).
+- [x] Criar migration incremental com `revision` e os índices necessários; instruções de aplicação e recuperação em [`supabase/migrations/0002_sync_revision.sql`](supabase/migrations/0002_sync_revision.sql) (não aplicada em produção).
+- [ ] Validar a `0002` em desenvolvimento com dois clientes de teste (Docker/stack Supabase local indisponível na execução).
+- [x] Implementar conflito explícito no push condicional, preservando a versão local e registrando a remota em `nomande.conflicts.<uid>`.
+- [x] Versionar a outbox por operação e conta; remover a operação só após confirmação remota ou conflito explícito.
+- [x] Impedir que uma confirmação antiga substitua uma operação pendente mais recente (`opId` + compactação + avanço de `baseRevision`).
+- [x] Abortar requisições em voo no `stop()` via `AbortController`, sem descartar a outbox.
+- [ ] Definir retenção/limpeza de tombstones (não implementada nesta fase).
+- [x] Testar que uma exclusão remota (tombstone) não é ressuscitada por uma edição/upsert local.
+- [x] Adicionar testes de retry/backoff, conflito local/remoto, falha de rede, abort e migração da outbox.
+- [ ] Validar fisicamente a sincronização entre dois aparelhos e a sessão revogada com outbox pendente no aparelho.
+- [x] Atualizar `README.md`, `ARCHITECTURE.md`, `docs/SYNC_REVISAO.md` e este TODO com o contrato final.
 
-**Aceite:** nenhuma edição ou exclusão é perdida/ressuscitada; conflitos são explícitos; a outbox sobrevive a falhas, logout e troca de conta; suíte e dois aparelhos validados.
+**Resultado (R1, 2026-12-10):** outbox v2 com migração automática da v1, confirmação por `opId`, push condicional (`revision`/`baseRevision`), conflito explícito com log por conta, pull que preserva operações pendentes e grava revisões, abort no `stop()` e contagem de conflitos no Perfil. Suíte **53/53** e `check:imports` verdes. Migration e sincronização física continuam pendentes de validação.
+
+**Aceite:** parcial — código e regressões concluídos; faltam a validação da migration/stack Supabase e a sincronização entre dois aparelhos.
 
 ### R2 — Sessão, logout e isolamento por conta
 
@@ -1860,4 +1862,4 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 _A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
 
-_Concluída recentemente: **Feature 4 — Markdown nas notas** (F4.0–F4.10), coberta por testes e validada no Android (Galaxy A05) e no desktop; suíte em **43/43**._
+_Concluída recentemente: **R1 — sync e integridade dos dados** (outbox v2, push condicional, conflito e pull protegido), com suíte em **53/53**; falta validar a migration e dois aparelhos. Antes dela, **Feature 4 — Markdown nas notas** (F4.0–F4.10), validada no Android (Galaxy A05) e no desktop._

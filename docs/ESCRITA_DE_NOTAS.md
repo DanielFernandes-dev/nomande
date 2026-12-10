@@ -288,10 +288,11 @@ actions.messages.delete(chatId, messageId);
 
 `delete`:
 
-1. Filtra a lista removendo a nota pelo `id`.
-2. `storage.saveMessages(chatId, restantes)` — a chave do chat permanece, agora
+1. Registra `messages/delete` na outbox **antes** de remover o registro local,
+   para que o payload guarde o último estado conhecido (usado no log de conflito).
+2. Filtra a lista removendo a nota pelo `id`.
+3. `storage.saveMessages(chatId, restantes)` — a chave do chat permanece, agora
    com um array vazio.
-3. Registra `messages/delete` na outbox (sem `at` explícito; usa o instante atual).
 4. Mostra o toast "Nota excluida".
 
 A exclusão é **lógica na nuvem**, não física: o push não remove a linha; ele grava
@@ -312,17 +313,31 @@ A outbox é separada do cache de dados, em `nomande.outbox.<uid>`. O formato é:
 
 ```json
 {
-  "messages": { "<id>": { "op": "upsert" | "delete", "at": "ISO" } },
-  "chats":    { "<id>": { "op": "upsert" | "delete", "at": "ISO" } },
-  "tags":     { "<id>": { "op": "upsert" | "delete", "at": "ISO" } }
+  "version": 2,
+  "operations": {
+    "op-...": {
+      "id": "op-...",
+      "table": "messages",
+      "recordId": "<id>",
+      "type": "upsert" | "update" | "delete" | "create" | "restore",
+      "payload": {},
+      "baseRevision": 3,
+      "at": "ISO"
+    }
+  }
 }
 ```
 
 Regras:
 
-- **Compactação:** no máximo uma entrada por `(tabela, id)`. A última operação
-  substitui a anterior; o `at` é o horário local da mudança e serve para saber se
-  a entrada mudou durante um flush (não é enviado ao servidor).
+- **Migração:** a outbox v1 (`{ tabela: { id: { op, at } } }`) é convertida na
+  leitura para operações `upsert`/`delete` com `baseRevision: null`; nenhuma
+  intenção é descartada.
+- **Compactação:** no máximo uma operação por `(tabela, id)`. A última intenção
+  substitui a anterior e recebe um `opId` novo; o `at` é o horário local da
+  mudança. Uma confirmação antiga não apaga uma edição mais nova.
+- **Payload:** retrato do registro no momento da intenção (Markdown cru). Em
+  `delete`, guarda o último estado conhecido para o log de conflito.
 - **Debounce:** cada `record` reagenda um flush para 1,2 s depois. Um novo envio
   reinicia o relógio.
 - **Gravação verificada:** a outbox também é relida e conferida antes de valer.
@@ -333,28 +348,38 @@ conversa antes das filhas). Para uma nota:
 
 | Operação | O que é enviado |
 |---|---|
-| `upsert` | `id`, `user_id` (uid ativo), `chat_id`, `content`, `is_own`, `created_at`, `updated_at`. |
-| `delete` | `remote.tombstone("messages", ids, now)` → `update { deleted_at: now, updated_at: now }`. |
+| `create` | `insert` de `id`, `user_id` (uid ativo), `chat_id`, `content`, `is_own`, `created_at`, `updated_at`. |
+| `update` | `update ... where id = ? and revision = baseRevision`. Zero linhas = conflito. |
+| `upsert` (legado) | `upsert` sem checagem de revisão, mantendo compatibilidade. |
+| `delete` | `update { deleted_at, updated_at } where id = ? and revision = baseRevision`; zero linhas com registro vivo = conflito. |
 
 Detalhes do push de notas:
 
 - O `user_id` vem do namespace ativo, nunca do registro local.
-- O upsert **omite `deleted_at`**. Numa linha existente, a coluna é preservada e
-  um tombstone remoto não é revivido; numa linha nova, assume `null`.
+- O caminho de atualização/upsert **omite `deleted_at`**. Numa linha existente, a
+  coluna é preservada e um tombstone remoto não é revivido; numa linha nova,
+  assume `null`.
 - Notas cujo `chatId` não existe localmente são ignoradas (órfãs de importação não
   satisfazem a FK).
-- Depois de push + pull bem-sucedidos, `clearSyncedEntries` remove da outbox
-  apenas as entradas que ainda batem com o snapshot (mesmo `op` e mesmo `at`).
-  Uma edição feita durante o flush permanece pendente para o próximo ciclo.
+- Cada operação confirmada é removida pelo `opId`, nunca por `(tabela, id)`. Uma
+  edição feita durante o flush permanece pendente e sua base avança para a revisão
+  recém-confirmada.
+- Em conflito, a versão local continua ativa, a remota vai para
+  `nomande.conflicts.<uid>` e a operação conflitante sai da outbox.
 
 ## 10. Pull e merge
 
 O pull baixa páginas de 1000 linhas por tabela, com cursor composto
 `(updated_at, id)` e 10 s de sobreposição. Para notas:
 
-- Linhas com `deleted_at` removem a nota local.
+- Linhas com `deleted_at` removem a nota local (salvo se houver operação
+  pendente ou conflito não resolvido para ela).
 - Linhas sem tombstone são mescladas por **last-write-wins** usando `updated_at`
   estrito: se o remoto não for mais novo, o local permanece.
+- Registros com operação pendente na outbox ou conflito não resolvido **não** são
+  sobrescritos pelo pull, mesmo com relógio local atrasado.
+- A `revision` recebida é gravada em `nomande.revisions.<uid>` e serve de base
+  para o próximo push.
 - `is_own` é normalizado (`row.is_own !== false`).
 - Notas cujo `chat_id` ainda não existe localmente são ignoradas naquele merge;
   a conversa é mesclada antes (a ordem é `chats` → `messages` → `tags`).
@@ -378,15 +403,16 @@ is_own boolean not null default true,
 created_at timestamptz not null default now(),
 updated_at timestamptz not null default now(),
 deleted_at timestamptz,
+revision bigint not null default 1,
 constraint messages_chat_owner_fk
   foreign key (chat_id, user_id)
   references public.chats (id, user_id)
   on delete cascade
 ```
 
-- O trigger `messages_touch_updated_at` (`before insert or update`) força
-  `updated_at = now()` no servidor. O `updated_at` enviado pelo cliente serve de
-  referência local, mas a versão que vale no LWW remoto é a do servidor.
+- O trigger `messages_bump_revision` (`before insert or update`) força
+  `revision = 1` no insert, `revision = old.revision + 1` no update e
+  `updated_at = now()` no servidor. O cliente nunca escolhe `revision`.
 - RLS: `select`/`update` exigem `user_id = auth.uid()` **e** que a conversa
   pertença ao mesmo usuário; `insert` idem; `delete` usa `user_id = auth.uid()`.
   O pull é filtrado pelo RLS, não por um `user_id` explícito no cliente.
@@ -400,9 +426,9 @@ constraint messages_chat_owner_fk
 - `created_at` é do relógio do aparelho e define a ordem dentro do chat e a hora
   exibida.
 - `updated_at` local é do relógio do aparelho e decide o LWW no merge local.
-- No servidor, `updated_at` é reescrito por `now()`. O push **não** devolve esse
-  valor ao cache imediatamente; a convergência acontece no pull seguinte, que
-  traz a linha do servidor (mais nova) e atualiza o cache local.
+- No servidor, `updated_at` é reescrito por `now()` e `revision` avança a cada
+  update. O push confirma a revisão nova e a grava em `nomande.revisions.<uid>`;
+  o pull seguinte também traz a linha do servidor e atualiza o cache local.
 - Relógio do aparelho adiantado/atrasado pode distorcer ordem e LWW. Mantenha
   data/hora automáticas.
 
@@ -420,6 +446,8 @@ constraint messages_chat_owner_fk
 - Excluir e editar são operações locais-first: a UI não espera a nuvem.
 - Um tombstone remoto de nota vence a presença local; um upsert não revive
   tombstone (`deleted_at` nunca é enviado como `null`).
+- Um conflito de revisão preserva a versão local, guarda a remota em
+  `nomande.conflicts.<uid>` e bloqueia o pull daquele registro até a resolução.
 - O merge de dados não realimenta a outbox (não gera eco de sincronização).
 - A nota não tem limite de tamanho no cliente; o limite prático é o
   `localStorage` e o campo `text` do Postgres.
@@ -428,9 +456,11 @@ constraint messages_chat_owner_fk
 
 - **Sem Realtime:** outro aparelho só vê a nota no próximo ciclo (polling de 30 s
   + foco/rede + debounce). Não roda com o app fechado.
-- **LWW por registro inteiro:** não há merge por campo nem tela de conflito.
-  Empate de `updated_at` mantém o local.
-- **Relógio do cliente:** a versão local depende do horário do aparelho.
+- **LWW por registro inteiro:** não há merge por campo nem tela de resolução.
+  Empate de `updated_at` mantém o local. Conflitos de revisão ficam visíveis
+  apenas como contagem no Perfil e bloqueiam o pull do registro até a resolução.
+- **Relógio do cliente:** a versão local depende do horário do aparelho, mas uma
+  operação pendente/conflito não é sobrescrita pelo pull.
 - **Sem paginação de notas:** o chat carrega e renderiza a lista inteira.
 - **Rascunho é por conversa, mas só em memória:** fechar o app descarta o texto
   não enviado; ele não vai para o `localStorage` nem para a outbox.

@@ -1,3 +1,5 @@
+import { uid } from "./dom.js";
+import { countOutbox } from "./storage/model.js";
 import { createPullService } from "./sync/pullService.js";
 import { createPushService } from "./sync/pushService.js";
 import { createSupabaseRemote } from "./sync/remoteAdapter.js";
@@ -12,6 +14,26 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function findRow(data, table, recordId) {
+  if (table === "chats") {
+    const row = data.chats.find(item => item.id === recordId);
+    return row ? { row } : null;
+  }
+
+  for (const [chatId, list] of Object.entries(data[table] || {})) {
+    const row = list.find(item => item.id === recordId);
+    if (row) return { row, chatId };
+  }
+
+  return null;
+}
+
+function rowPayload(table, found) {
+  if (!found) return null;
+  if (table === "chats") return clone(found.row);
+  return clone({ ...found.row, chat_id: found.chatId });
+}
+
 export function createSync({
   remote = null,
   storage,
@@ -24,6 +46,7 @@ export function createSync({
     state: remote ? "idle" : "local",
     lastSync: null,
     pending: 0,
+    conflicts: 0,
     error: null,
   };
   let flushing = false;
@@ -33,6 +56,7 @@ export function createSync({
   let started = false;
   let debounceTimer = null;
   let interval = null;
+  let activeController = null;
   const pushService = createPushService({ remote, tables: TABLES });
   const pullService = createPullService({
     remote,
@@ -58,12 +82,15 @@ export function createSync({
   }
 
   function countPending() {
-    const outbox = storage.getOutbox();
-    return TABLES.reduce((sum, table) => sum + Object.keys(outbox[table] || {}).length, 0);
+    return countOutbox(storage.getOutbox());
+  }
+
+  function countConflicts() {
+    return storage.countConflicts();
   }
 
   function refreshPending() {
-    setStatus({ pending: countPending() });
+    setStatus({ pending: countPending(), conflicts: countConflicts() });
   }
 
   function refreshLastSync() {
@@ -74,12 +101,145 @@ export function createSync({
     return Boolean(!stopped && remote && storage.getNamespace());
   }
 
-  function record(table, op, id, at = new Date().toISOString()) {
-    if (!canSync() || !id) return;
+  // Remove operações por id. A compactação sempre gera um id novo, então uma
+  // confirmação antiga nunca apaga a edição mais recente do mesmo registro.
+  function removeOperations(ids) {
+    if (ids.length === 0) return;
+    const current = storage.getOutbox();
+    let changed = false;
+
+    ids.forEach(id => {
+      if (current.operations[id]) {
+        delete current.operations[id];
+        changed = true;
+      }
+    });
+
+    if (changed) storage.saveOutbox(current);
+  }
+
+  // Uma edição feita durante o envio nasceu da mesma base que acabou de ser
+  // confirmada. Avançar a base evita um conflito falso no próximo ciclo.
+  function advancePendingBases(table, recordId, fromRevision, toRevision) {
+    if (toRevision === null || toRevision === undefined) return;
 
     const outbox = storage.getOutbox();
-    if (!outbox[table]) outbox[table] = {};
-    outbox[table][id] = { op, at };
+    let changed = false;
+
+    Object.values(outbox.operations).forEach(operation => {
+      if (
+        operation.table === table &&
+        operation.recordId === recordId &&
+        operation.baseRevision === fromRevision
+      ) {
+        operation.baseRevision = toRevision;
+        if (operation.type === "upsert") operation.type = "update";
+        changed = true;
+      }
+    });
+
+    if (changed) storage.saveOutbox(outbox);
+  }
+
+  function applyPushResult(result) {
+    const appliedIds = [];
+
+    (result.applied || []).forEach(item => {
+      appliedIds.push(item.opId);
+      const revision = Number(item.row?.revision);
+      if (Number.isInteger(revision) && revision >= 1) {
+        storage.setRevision(item.table, item.recordId, revision);
+        advancePendingBases(
+          item.table,
+          item.recordId,
+          item.baseRevision ?? null,
+          revision
+        );
+      }
+    });
+
+    (result.skipped || []).forEach(item => appliedIds.push(item.opId));
+    removeOperations(appliedIds);
+
+    (result.conflicts || []).forEach(item => {
+      // A versão local continua ativa; só a operação conflitante sai da
+      // outbox, para não entrar em retry infinito. Uma edição feita depois
+      // dela continua pendente e passa a usar a revisão remota como base.
+      const current = storage.getOutbox();
+      let changed = false;
+      const remoteRevision = Number(item.remote?.revision);
+      const hasRemoteRevision =
+        Number.isInteger(remoteRevision) && remoteRevision >= 1;
+
+      Object.values(current.operations).forEach(operation => {
+        if (
+          operation.table !== item.table ||
+          operation.recordId !== item.recordId
+        ) {
+          return;
+        }
+
+        if (!item.opId || operation.id === item.opId) {
+          delete current.operations[operation.id];
+          changed = true;
+          return;
+        }
+
+        if (hasRemoteRevision) {
+          operation.baseRevision = remoteRevision;
+          if (operation.type === "upsert") operation.type = "update";
+          changed = true;
+        }
+      });
+      if (changed) storage.saveOutbox(current);
+      if (hasRemoteRevision) {
+        storage.setRevision(item.table, item.recordId, remoteRevision);
+      }
+
+      const data = storage.getAll();
+      const local = rowPayload(item.table, findRow(data, item.table, item.recordId));
+
+      storage.addConflict({
+        id: `cf-${uid()}`,
+        table: item.table,
+        recordId: item.recordId,
+        reason: item.reason || "revision",
+        local: local || item.local || null,
+        remote: item.remote || null,
+        baseRevision: item.baseRevision ?? null,
+        at: new Date().toISOString(),
+      });
+    });
+  }
+
+  function record(table, op, recordId, at = new Date().toISOString()) {
+    if (!canSync() || !recordId || !TABLES.includes(table)) return;
+
+    const data = storage.getAll();
+    const found = findRow(data, table, recordId);
+    const baseRevision = storage.getRevision(table, recordId);
+    const outbox = storage.getOutbox();
+
+    Object.values(outbox.operations).forEach(operation => {
+      if (operation.table === table && operation.recordId === recordId) {
+        delete outbox.operations[operation.id];
+      }
+    });
+
+    const id = `op-${uid()}`;
+    const type =
+      op === "delete" ? "delete" : baseRevision === null ? "upsert" : "update";
+
+    outbox.operations[id] = {
+      id,
+      table,
+      recordId,
+      type,
+      payload: rowPayload(table, found),
+      baseRevision,
+      at,
+    };
+
     storage.saveOutbox(outbox);
     refreshPending();
     schedule();
@@ -99,26 +259,6 @@ export function createSync({
     onRetry: () => flush(),
   });
 
-  function clearSyncedEntries(snapshot) {
-    const current = storage.getOutbox();
-
-    TABLES.forEach(table => {
-      const source = snapshot[table] || {};
-      Object.entries(source).forEach(([id, entry]) => {
-        const now = current[table]?.[id];
-        if (now && now.at === entry.at && now.op === entry.op) {
-          delete current[table][id];
-        }
-      });
-
-      if (current[table] && Object.keys(current[table]).length === 0) {
-        delete current[table];
-      }
-    });
-
-    storage.saveOutbox(current);
-  }
-
   async function flush({ pullOnly = false } = {}) {
     if (!canSync()) {
       return status;
@@ -131,7 +271,7 @@ export function createSync({
     }
 
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      setStatus({ state: "offline", pending: countPending() });
+      setStatus({ state: "offline", pending: countPending(), conflicts: countConflicts() });
       return status;
     }
 
@@ -141,43 +281,59 @@ export function createSync({
     const namespace = storage.getNamespace();
     const isCurrent = () =>
       !stopped && generation === myGeneration && storage.getNamespace() === namespace;
+    const controller =
+      typeof AbortController !== "undefined" ? new AbortController() : null;
+    const signal = controller?.signal;
 
+    activeController = controller;
     flushing = true;
     setStatus({ state: "syncing", error: null });
 
     try {
       const snapshot = clone(storage.getOutbox());
-      const data = storage.getAll();
       const userId = getUserId();
 
       if (!pullOnly) {
-        await pushService.pushOutbox(snapshot, data, userId);
+        const result = await pushService.pushOutbox(snapshot, {
+          userId,
+          signal,
+          data: storage.getAll(),
+        });
         if (!isCurrent()) return status;
+        applyPushResult(result);
+        refreshPending();
+        if (result.error) throw result.error;
       }
 
-      const pulled = await pullService.pullAll(isCurrent);
+      const pulled = await pullService.pullAll(isCurrent, signal);
       if (!pulled.applied) return status;
-
-      if (!pullOnly) {
-        if (!isCurrent()) return status;
-        clearSyncedEntries(snapshot);
-      }
 
       // O teto de páginas foi atingido: agenda outro ciclo em vez de fingir
       // que a tabela terminou.
       if (pulled.more) pendingFlush = true;
 
       retryManager.reset();
-      setStatus({ state: "idle", pending: countPending(), error: null });
+      setStatus({
+        state: "idle",
+        pending: countPending(),
+        conflicts: countConflicts(),
+        error: null,
+      });
       refreshLastSync();
     } catch (error) {
+      if (signal?.aborted || !isCurrent()) {
+        // Logout/troca de conta: não registra erro nem descarta a outbox.
+        return status;
+      }
       setStatus({
         state: "error",
         error: error?.message || String(error),
         pending: countPending(),
+        conflicts: countConflicts(),
       });
       retryManager.schedule();
     } finally {
+      if (activeController === controller) activeController = null;
       flushing = false;
       const shouldRerun = pendingFlush && canSync() && status.state !== "error";
       pendingFlush = false;
@@ -189,31 +345,65 @@ export function createSync({
     return status;
   }
 
+  function enqueueRecord(outbox, table, recordId, payload, at, baseRevision) {
+    const id = `op-${uid()}`;
+    outbox.operations[id] = {
+      id,
+      table,
+      recordId,
+      type: baseRevision === null ? "upsert" : "update",
+      payload,
+      baseRevision,
+      at,
+    };
+  }
+
   function enqueueAll() {
     if (!canSync()) return;
 
     const data = storage.getAll();
     const outbox = storage.getOutbox();
-    const chatIds = new Set(data.chats.map(chat => chat.id));
+
+    // Preserva exclusões pendentes e reconstrui as demais a partir do estado
+    // atual. A compactação por registro é feita ao gravar.
+    Object.values(outbox.operations).forEach(operation => {
+      if (operation.type !== "delete") delete outbox.operations[operation.id];
+    });
 
     data.chats.forEach(chat => {
-      if (!outbox.chats) outbox.chats = {};
-      outbox.chats[chat.id] = { op: "upsert", at: chat.updated_at };
+      enqueueRecord(
+        outbox,
+        "chats",
+        chat.id,
+        clone(chat),
+        chat.updated_at,
+        storage.getRevision("chats", chat.id)
+      );
     });
 
     Object.entries(data.messages).forEach(([chatId, list]) => {
-      if (!chatIds.has(chatId)) return;
-      if (!outbox.messages) outbox.messages = {};
       list.forEach(message => {
-        outbox.messages[message.id] = { op: "upsert", at: message.updated_at };
+        enqueueRecord(
+          outbox,
+          "messages",
+          message.id,
+          clone({ ...message, chat_id: chatId }),
+          message.updated_at,
+          storage.getRevision("messages", message.id)
+        );
       });
     });
 
     Object.entries(data.tags).forEach(([chatId, list]) => {
-      if (!chatIds.has(chatId)) return;
-      if (!outbox.tags) outbox.tags = {};
       list.forEach(tag => {
-        outbox.tags[tag.id] = { op: "upsert", at: tag.updated_at };
+        enqueueRecord(
+          outbox,
+          "tags",
+          tag.id,
+          clone({ ...tag, chat_id: chatId }),
+          tag.updated_at,
+          storage.getRevision("tags", tag.id)
+        );
       });
     });
 
@@ -228,7 +418,7 @@ export function createSync({
   }
 
   function handleOffline() {
-    setStatus({ state: "offline", pending: countPending() });
+    setStatus({ state: "offline", pending: countPending(), conflicts: countConflicts() });
   }
 
   function handleVisibility() {
@@ -265,6 +455,8 @@ export function createSync({
     // Invalida qualquer flush em voo: ele não pode gravar no próximo namespace.
     generation += 1;
     pendingFlush = false;
+    if (activeController) activeController.abort();
+    activeController = null;
     if (debounceTimer) clearTimeout(debounceTimer);
     retryManager.clear();
     if (interval) clearInterval(interval);
@@ -297,6 +489,7 @@ export function createSync({
       return {
         ...status,
         pending: countPending(),
+        conflicts: countConflicts(),
         lastSync: storage.getLastSync(),
       };
     },

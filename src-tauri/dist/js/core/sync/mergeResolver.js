@@ -10,11 +10,17 @@ export function isNewer(candidate, current) {
   return a > b;
 }
 
-export function mergeChats(data, rows) {
+export function mergeChats(data, rows, isPending = () => false, hasPendingChild = () => false) {
   const byId = new Map(data.chats.map(chat => [chat.id, chat]));
 
   rows.forEach(row => {
+    // Registros com intenção local pendente não são sobrescritos pelo pull.
+    if (isPending("chats", row.id)) return;
+
     if (row.deleted_at) {
+      // Uma exclusão remota não pode derrubar uma edição local ainda pendente
+      // em uma nota/tag da mesma conversa.
+      if (hasPendingChild(row.id)) return;
       byId.delete(row.id);
       delete data.messages[row.id];
       delete data.tags[row.id];
@@ -37,11 +43,12 @@ export function mergeChats(data, rows) {
   data.chats = [...byId.values()];
 }
 
-export function mergeList(data, table, rows) {
+export function mergeList(data, table, rows, isPending = () => false) {
   const chatIds = new Set(data.chats.map(chat => chat.id));
 
   rows.forEach(row => {
     if (!chatIds.has(row.chat_id)) return;
+    if (isPending(table, row.id)) return;
 
     const list = data[table][row.chat_id] || (data[table][row.chat_id] = []);
     const index = list.findIndex(item => item.id === row.id);
