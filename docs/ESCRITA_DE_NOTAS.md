@@ -494,17 +494,19 @@ Em `tests/*.test.mjs`, os cenários que exercitam este caminho incluem:
 - "rotação para paisagem mantém chat e envio";
 - "Voltar fecha modal e preserva rascunho em prévia";
 - "abas do editor e folha de ações funcionam por teclado";
+- "offline com sessão expirada abre pelo retrato local sem tocar na rede";
+- "refresh pendurado não bloqueia o restore online";
 - "falha de gravação mostra toast e mantém estado anterior";
 - "outbox compacta, merge LWW vence e tombstones removem";
 - "edição local durante o pull não é perdida";
 - "cursor não avança se a gravação local falhar";
 - "flush em voo não grava depois da troca de namespace".
 
-Para rodar: `npm test` (suíte completa com **73 testes**).
+Para rodar: `npm test` (suíte completa com **75 testes**).
 
 ## 16. Estado da implementação e validação
 
-A Feature 4 (F4.0–F4.10) está concluída. A suíte `npm test` tem **73 testes**,
+A Feature 4 (F4.0–F4.10) está concluída. A suíte `npm test` tem **75 testes**,
 todos passando, incluindo os cenários de Markdown, XSS, editor multilinha,
 edição, conteúdo importado/remoto e sync. Nenhuma alteração foi feita em
 `DATA_VERSION`, chaves, outbox, cursores, LWW, tombstones, RLS, schema ou

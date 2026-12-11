@@ -669,6 +669,119 @@ test("autenticação e sessão", async t => {
     await context.close();
   });
 
+  await t.test("offline com sessão expirada abre pelo retrato local sem tocar na rede", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+
+      const expired = {
+        user: { id: "u-offline", email: "offline@example.com" },
+        access_token: "old",
+        refresh_token: "refresh-old",
+        expires_at: Math.floor(Date.now() / 1000) - 60,
+      };
+
+      let getCalls = 0;
+      let refreshCalls = 0;
+      window.supabase = {
+        createClient: () => ({
+          auth: {
+            getSession: async () => {
+              getCalls += 1;
+              return { data: { session: null }, error: null };
+            },
+            refreshSession: async () => {
+              refreshCalls += 1;
+              return new Promise(() => {});
+            },
+            signOut: async () => ({ error: null }),
+          },
+        }),
+      };
+
+      const { createAuth } = await import("/js/core/auth.js");
+      const store = {
+        getItem: async key => (key === "nomande.session" ? JSON.stringify(expired) : null),
+        setItem: async () => {},
+        removeItem: async () => {},
+      };
+
+      const auth = createAuth({
+        config: {
+          supabaseUrl: "https://example.supabase.co",
+          supabaseAnonKey: "anon-key",
+          redirectTo: "com.nomande.app://auth/callback",
+        },
+        store,
+      });
+
+      const started = Date.now();
+      const session = await auth.restore();
+      const elapsed = Date.now() - started;
+      delete window.supabase;
+
+      return { userId: session?.user?.id, elapsed, getCalls, refreshCalls };
+    });
+
+    assert.equal(result.userId, "u-offline");
+    assert.ok(result.elapsed < 1000, `restore demorou ${result.elapsed}ms`);
+    assert.equal(result.getCalls, 0);
+    assert.equal(result.refreshCalls, 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("refresh pendurado não bloqueia o restore online", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const expired = {
+        user: { id: "u-timeout", email: "timeout@example.com" },
+        access_token: "old",
+        refresh_token: "refresh-old",
+        expires_at: Math.floor(Date.now() / 1000) - 60,
+      };
+
+      window.supabase = {
+        createClient: () => ({
+          auth: {
+            getSession: async () => ({ data: { session: null }, error: null }),
+            refreshSession: async () => new Promise(() => {}),
+            signOut: async () => ({ error: null }),
+          },
+        }),
+      };
+
+      const { createAuth } = await import("/js/core/auth.js");
+      const store = {
+        getItem: async key => (key === "nomande.session" ? JSON.stringify(expired) : null),
+        setItem: async () => {},
+        removeItem: async () => {},
+      };
+
+      const auth = createAuth({
+        config: {
+          supabaseUrl: "https://example.supabase.co",
+          supabaseAnonKey: "anon-key",
+          redirectTo: "com.nomande.app://auth/callback",
+        },
+        store,
+        networkTimeoutMs: 50,
+      });
+
+      const started = Date.now();
+      const session = await auth.restore();
+      const elapsed = Date.now() - started;
+      delete window.supabase;
+
+      return { userId: session?.user?.id, elapsed };
+    });
+
+    assert.equal(result.userId, "u-timeout");
+    assert.ok(result.elapsed < 1500, `restore demorou ${result.elapsed}ms`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("SDK é a fonte de verdade quando as duas sessões existem", async () => {
     const { context, page, errors } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {

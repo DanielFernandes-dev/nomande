@@ -294,7 +294,7 @@ O formato continua compatível com as versões anteriores e com backups exportad
 - `secureStore.js` usa `plugin:keyring-store|*` dentro do Tauri. Fora do Tauri (testes/desenvolvimento), usa `localStorage`; se o keyring falhar no app, a sessão fica apenas em memória.
 - `signIn()` chama `signInWithOAuth({ provider: "google", skipBrowserRedirect: true })` e abre a URL no navegador do sistema via `plugin:opener|open_url`.
 - `handleUrl()` valida scheme `com.nomande.app:`, host `auth` e path `/callback`, ignora callback repetido e troca o code por sessão com `exchangeCodeForSession`.
-- `restore()` usa a sessão protegida; se expirou, tenta `getSession()` e depois `refreshSession()`. Sem rede, mantém a sessão local para uso offline. Sessão revogada limpa apenas a sessão, não o cache de dados.
+- `restore()` usa a sessão protegida; se expirou, tenta `getSession()` e depois `refreshSession()` com prazo de 3 s. Offline (`navigator.onLine` falso) ou com o prazo esgotado, usa o retrato local imediatamente para não bloquear a primeira tela. Sessão revogada limpa apenas a sessão, não o cache de dados.
 - `main.js` só monta `auth` ou `migration` quando não há sessão/migração pendente; sem sessão, as telas de dados não são abertas.
 - Logout para o sync, chama `auth.signOut()`, remove o namespace da conta e volta para `auth` com reset de histórico. Se houver pendências ou conflitos, `saveRecovery(uid)` preserva dados, outbox, revisões e conflitos antes da limpeza; “descartar” remove essa recuperação e o cache da conta ativa. Outras contas e a flag de migração permanecem.
 
@@ -355,7 +355,7 @@ A suíte usa `playwright-core` com o Chrome do sistema, apenas como `devDependen
 - exportação/importação;
 - validação de transições e parâmetros.
 
-Estado atual: **73/73 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
+Estado atual: **75/75 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
 
 ---
 

@@ -12,7 +12,31 @@ export { parseCallback };
 
 const SESSION_KEY = "nomande.session";
 
-export function createAuth({ config, store = createSecureStore() }) {
+// Sem rede o refresh pode ficar pendurado por muito tempo (o fetch não falha
+// imediatamente no WebView). O restore nunca deve bloquear a primeira tela:
+// depois deste prazo ele segue com o retrato local da sessão.
+const AUTH_NETWORK_TIMEOUT_MS = 3000;
+
+function isOffline() {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+function withTimeout(promise, ms, fallback) {
+  let timer = null;
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+export function createAuth({
+  config,
+  store = createSecureStore(),
+  networkTimeoutMs = AUTH_NETWORK_TIMEOUT_MS,
+}) {
   const isConfigured = isAuthConfigured(config);
   const client = createAuthClient({ config, store });
   let session = null;
@@ -45,7 +69,7 @@ export function createAuth({ config, store = createSecureStore() }) {
     }
   }
 
-  async function useStoredIfPossible(stored) {
+  async function useStoredIfPossible(stored, { allowNetwork = true } = {}) {
     if (!stored) return null;
 
     if (!isExpired(stored.expires_at)) {
@@ -54,15 +78,16 @@ export function createAuth({ config, store = createSecureStore() }) {
       return session;
     }
 
-    if (!client) {
-      // Sem SDK (testes/desenvolvimento) ou sem rede: mantém o cache local.
+    if (!client || !allowNetwork || isOffline()) {
+      // Sem SDK, sem rede ou com o prazo de restore esgotado: mantém o cache
+      // local. O refresh acontece quando a conexão voltar.
       session = stored;
       return session;
     }
 
     try {
-      const { data } = await client.auth.getSession();
-      const normalized = normalizeSession(data?.session);
+      const sdk = await withTimeout(client.auth.getSession(), networkTimeoutMs, null);
+      const normalized = normalizeSession(sdk?.data?.session);
       if (normalized) {
         session = normalized;
         await persist(session);
@@ -72,17 +97,25 @@ export function createAuth({ config, store = createSecureStore() }) {
       // Continua para a tentativa de refresh.
     }
 
+    if (isOffline()) {
+      session = stored;
+      return session;
+    }
+
     try {
-      const { data, error } = await client.auth.refreshSession({
-        refresh_token: stored.refresh_token,
-      });
+      const refreshed = await withTimeout(
+        client.auth.refreshSession({ refresh_token: stored.refresh_token }),
+        networkTimeoutMs,
+        null
+      );
+      const { data, error } = refreshed || {};
 
       if (!error) {
         const next = normalizeSession(data?.session);
         if (next) {
           session = next;
           await persist(session);
-          return session;
+          return next;
         }
       }
 
@@ -110,15 +143,34 @@ export function createAuth({ config, store = createSecureStore() }) {
   }
 
   async function restore() {
+    // Offline: usa o retrato local imediatamente. Tentar renovar o token aqui
+    // pode deixar a primeira tela em branco enquanto o fetch não falha.
+    if (isOffline()) {
+      const stored = await readStoredSession();
+      if (stored) {
+        session = stored;
+        return session;
+      }
+      return null;
+    }
+
     // O SDK é a fonte de verdade quando está disponível; o retrato normalizado
     // é a reserva para quando o SDK não existe ou não consegue ler a sessão.
-    const fromSdk = await readSdkSession();
-    if (fromSdk) return useStoredIfPossible(fromSdk);
+    const timedOut = Symbol("timeout");
+    const fromSdk = await withTimeout(readSdkSession(), networkTimeoutMs, timedOut);
+
+    if (fromSdk && fromSdk !== timedOut) {
+      return useStoredIfPossible(fromSdk);
+    }
 
     // Se o SDK não tem sessão, ainda pode existir um retrato utilizável
-    // (por exemplo, falha parcial de gravação ou SDK indisponível).
+    // (por exemplo, falha parcial de gravação ou SDK indisponível). Se a
+    // leitura do SDK estourou o prazo, não tenta outra rodada de rede: usa o
+    // retrato local e deixa o refresh para quando a conexão voltar.
     const stored = await readStoredSession();
-    if (stored) return useStoredIfPossible(stored);
+    if (stored) {
+      return useStoredIfPossible(stored, { allowNetwork: fromSdk !== timedOut });
+    }
 
     return null;
   }

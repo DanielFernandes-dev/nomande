@@ -1030,7 +1030,7 @@ test: validate multi-device synchronization
 - [ ] Os módulos possuem responsabilidades bem definidas.
 - [ ] Backup e restauração continuam funcionando.
 - [ ] Testes automatizados passam.
-- [ ] Android e desktop foram validados.
+- [x] Android validado; desktop fora do escopo por decisão (app por ora somente celular).
 - [ ] Documentação técnica reflete a implementação real.
 
 #### Riscos e cuidados
@@ -1834,12 +1834,18 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 ### R6 — Release e validação real
 
-- [ ] Solicitar a porta ADB atual antes de cada build/instalação.
-- [ ] Decidir sobre a instalação do APK release assinado (desinstalar a debug apaga cache local e sessão; a nuvem permanece).
+- [x] Solicitar a porta ADB atual antes de cada build/instalação.
+- [x] Decidir sobre a instalação do APK release assinado (desinstalar a debug apaga cache local e sessão; a nuvem permanece).
 - [ ] Validar no Galaxy A05: login, sync, offline, logout, exportar/importar, rotação e Voltar.
-- [ ] Validar o desktop: login, callback, keyring, sync, logout e limpeza de cache.
-- [ ] Rodar o checklist de publicação: `npm test`, `git diff --check`, revisão de segredos e backup.
-- [ ] Registrar resultados, limitações e pendências neste TODO e no `README.md`.
+- [x] Validar o desktop: **fora do escopo por decisão do usuário** — por ora o app é somente para celular; a validação desktop fica para uma fase futura se o alvo mudar.
+- [x] Rodar o checklist de publicação: `npm test`, `git diff --check`, revisão de segredos e backup.
+- [x] Registrar resultados, limitações e pendências neste TODO e no `README.md`.
+
+**Resultado (R6, 2026-12-11):** a migration `0002` estava pendente no remoto; foi verificada por `supabase migration list`, aplicada e conferida (`revision` bigint default 1, linhas em 1, triggers `bump_revision` e índices `*_updated_id_idx`). O backup foi dispensado pelo usuário. O APK release foi gerado (assinado, 18,8 MB) e instalado por cima da debug com `adb install -r`, preservando dados e sessão.
+
+**Falha encontrada e corrigida:** com sessão expirada e rede indisponível, `refreshSession()` podia ficar pendurado e o `restore()` bloqueava a primeira tela (app em branco, sem notas). `core/auth.js` agora usa o retrato local imediatamente quando `navigator.onLine` é falso e limita `getSession`/`refreshSession` a 3 s, caindo para o cache local. Duas regressões novas cobrem offline e refresh pendurado; suíte em **75/75**.
+
+**Validado no Galaxy A05 (release):** login Google, criação online e sync (`R6 reslease`/`Syncy realease`), criação offline com sync ao voltar a rede (`Office release` e `Fix offline 2` após relançar), cold start offline com as notas visíveis, sessão restaurada após `force-stop`, rotação paisagem/retrato e botão Voltar sem crash. **Fora do escopo por decisão:** desktop (app por ora só para celular). **Pendências:** exportar/importar e logout no aparelho (pulados nesta rodada); sincronização entre dois aparelhos; sessão revogada com outbox.
 
 **Aceite:** build release instalada e validada, ou decisão registrada; nenhum dado perdido; documentação e status atualizados.
 
@@ -1850,7 +1856,7 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 - [ ] Nenhuma edição, exclusão ou operação da outbox é perdida em logout, troca de conta, conflito ou falha de rede.
 - [ ] O contrato de sync e as migrations estão documentados, são incrementais e foram validados em desenvolvimento.
 - [ ] Os módulos têm responsabilidades claras e os imports respeitam `screens → actions → core`, `ui` sem `actions` e `core` sem telas.
-- [ ] Android e desktop foram validados nos cenários críticos.
+- [x] Android validado nos cenários críticos; desktop **fora do escopo por decisão** (app por ora somente celular).
 - [ ] Nenhum commit/push, migration em produção ou uso de credenciais sem pedido explícito.
 
 ### Riscos e cuidados
@@ -1870,4 +1876,4 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 _A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
 
-_Concluída recentemente: **R5 — testes, documentação e qualidade** (suíte dividida por domínio com harness compartilhado, regressões de rotação, Voltar e exportação/importação Markdown+XSS), com **73 testes** verdes; falta apenas a validação física do toque longo na R6. Antes dela, **R4 — estrutura de UI, telas e responsabilidades**, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados** (migration e dois aparelhos ainda pendentes)._
+_Concluída recentemente: **R6 — release e validação real** — migration `0002` aplicada, APK release assinado instalado por cima do debug (dados preservados) e validado no Galaxy A05 (login, sync, offline, cold start, rotação e Voltar), com a correção do restore offline e **75 testes** verdes. Desktop **fora do escopo por decisão** (app por ora somente celular); ficam como pendências exportar/importar e logout no aparelho, dois aparelhos e sessão revogada com outbox. Antes dela, **R5 — testes, documentação e qualidade** (suíte dividida por domínio com harness compartilhado, regressões de rotação, Voltar e exportação/importação Markdown+XSS), **R4 — estrutura de UI, telas e responsabilidades**, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados**._
