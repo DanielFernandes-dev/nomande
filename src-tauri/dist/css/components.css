@@ -205,7 +205,14 @@
 .note-tab.is-active {
   background: var(--primary-container);
   border-color: var(--primary);
-  color: var(--on-primary-container);
+  color: var(--primary);
+}
+
+.note-tab:focus-visible,
+.action-sheet-btn:focus-visible,
+.profile-actions button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .note-editor-toolbar {

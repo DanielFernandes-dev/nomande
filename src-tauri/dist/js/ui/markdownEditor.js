@@ -29,7 +29,16 @@ export function createMarkdownEditor({ container, textarea }) {
   const toolbar = container.querySelector("[data-toolbar]");
   const writePane = container.querySelector(".note-editor-write");
   const previewPane = container.querySelector("[data-preview]");
+  const baseId = container.id || `editor-${Math.random().toString(36).slice(2)}`;
   let mode = "write";
+
+  if (writePane && !writePane.id) writePane.id = `${baseId}-write`;
+  if (previewPane && !previewPane.id) previewPane.id = `${baseId}-preview`;
+
+  [writePane, previewPane].forEach(panel => {
+    if (!panel) return;
+    panel.setAttribute("role", "tabpanel");
+  });
 
   function updateValue(value, selectionStart, selectionEnd) {
     textarea.value = value;
@@ -96,13 +105,45 @@ export function createMarkdownEditor({ container, textarea }) {
       const selected = tab.dataset.mode === mode;
       tab.classList.toggle("is-active", selected);
       tab.setAttribute("aria-selected", String(selected));
+      tab.setAttribute("tabindex", selected ? "0" : "-1");
+      if (selected) tab.setAttribute("aria-controls", previewing ? previewPane?.id : writePane?.id);
     });
 
     if (previewing) refreshPreview();
   }
 
-  tabs.forEach(tab => {
+  function focusTab(index) {
+    const tab = tabs[(index + tabs.length) % tabs.length];
+    if (!tab) return;
+    setMode(tab.dataset.mode);
+    tab.focus();
+  }
+
+  tabs.forEach((tab, index) => {
+    if (tab.dataset.mode === "write" && !tab.hasAttribute("tabindex")) {
+      tab.setAttribute("tabindex", "0");
+    }
+    const target = tab.dataset.mode === "preview" ? previewPane : writePane;
+    if (target?.id) tab.setAttribute("aria-controls", target.id);
     tab.addEventListener("click", () => setMode(tab.dataset.mode));
+    tab.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        focusTab(index + 1);
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        focusTab(index - 1);
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        focusTab(0);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        focusTab(tabs.length - 1);
+      } else if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        setMode(tab.dataset.mode);
+      }
+    });
   });
 
   toolbar?.addEventListener("click", event => {

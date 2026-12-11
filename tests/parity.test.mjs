@@ -582,7 +582,7 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
-  await t.test("resumo continua toast e botões do cabeçalho seguem inertes", async () => {
+  await t.test("resumo continua toast e botão de compartilhar foi removido", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Resumo");
     await page.fill("#message-input", "conteúdo");
@@ -592,8 +592,8 @@ test("paridade e contratos da refatoração", async t => {
     assert.match(await page.locator("#toast").innerText(), /O chat "Resumo" tem 1 nota/);
     assert.equal(await page.locator("#toast").isVisible(), true);
 
+    assert.equal(await page.locator("#chat-share-btn").count(), 0);
     await page.click("#chat-edit-btn");
-    await page.click("#chat-share-btn");
     assert.equal(await page.locator("#chat-detail").isVisible(), true);
     assert.deepEqual(errors, []);
     await context.close();
@@ -3568,6 +3568,36 @@ test("paridade e contratos da refatoração", async t => {
     assert.ok(result.pushed.some(op => op.table === "chats" && op.type === "delete" && op.recordId === "c-remote-only" && op.baseRevision === 7));
     assert.ok(result.pushed.some(op => op.table === "chats" && op.recordId === "c-local"));
     assert.deepEqual(result.outbox, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("abas do editor e folha de ações funcionam por teclado", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Teclado");
+    await page.fill("#message-input", "nota");
+    await page.click("#send-btn");
+
+    const writeTab = page.locator('#composer-tabs [data-mode="write"]');
+    const previewTab = page.locator('#composer-tabs [data-mode="preview"]');
+    await writeTab.focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await previewTab.getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator("#composer-editor [data-preview]").isVisible(), true);
+
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await writeTab.getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator("#message-input").isVisible(), true);
+
+    await longPress(page, page.locator(".message-bubble"));
+    assert.equal(await page.locator("#action-sheet-overlay").isVisible(), true);
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.getAttribute("data-action-index")),
+      "0"
+    );
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+    assert.equal(await page.locator("#chat-detail").isVisible(), true);
     assert.deepEqual(errors, []);
     await context.close();
   });

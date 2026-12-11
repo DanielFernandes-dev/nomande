@@ -54,7 +54,7 @@ enviado ao Supabase.
 | `src-tauri/dist/js/core/sync/pushService.js` | Traduz a outbox para linhas enviadas ao Supabase. |
 | `src-tauri/dist/js/core/sync/pullService.js` | Baixa páginas, aplica o merge e avança cursores. |
 | `src-tauri/dist/js/core/sync/mergeResolver.js` | Regras de LWW e tombstones. |
-| `src-tauri/dist/js/ui/overlays.js` | Modal de edição e confirmação de exclusão da nota. |
+| `src-tauri/dist/js/ui/overlays/notes.js` | Fluxos de menu, edição e confirmação de exclusão da nota. |
 | `src-tauri/dist/js/vendor/marked.esm.js` | marked 18.4.1 (MIT), vendorizado. |
 | `src-tauri/dist/js/vendor/purify.esm.js` | DOMPurify 3.5.1 (MPL-2.0 OR Apache-2.0), vendorizado. |
 | `supabase/migrations/0001_accounts_and_sync.sql` | Tabela `messages`, trigger de `updated_at`, FK e RLS. |
@@ -250,7 +250,7 @@ Dois caminhos chegam ao mesmo overlay:
 - toque longo → "Editar nota".
 
 A navegação despacha `editNote` com `{ chatId, messageId }`. O overlay
-(`ui/overlays.js`) busca a nota atual, abre o modal já preenchido **em modo
+(`ui/overlays/notes.js`) busca a nota atual, abre o modal já preenchido **em modo
 Markdown** (multilinha, abas de prévia e toolbar) e, ao confirmar:
 
 ```js
@@ -472,10 +472,6 @@ constraint messages_chat_owner_fk
   claro/escuro nem `prefers-color-scheme`.
 - **Notas antigas:** quem já usava `#`, `*`, `-` etc. como texto passa a vê-los
   formatados; o backup preserva o Markdown original.
-- **Falha de escrita não tem tratamento de UI:** a exceção do storage não vira
-  toast no chat.
-- **Botão de compartilhar do cabeçalho é inerte:** o fluxo de "enviar para outro
-  chat" não está implementado (`share: "inert"` em `appFlow.js`).
 - **Sem anexos, menções, reações ou edição colaborativa.**
 - **Sem criptografia em repouso:** o conteúdo fica no `localStorage` do WebView,
   protegido pelo sandbox do app.

@@ -101,6 +101,7 @@ export function createModal() {
     }) {
       setMarkdownMode(multiline);
       titleEl.textContent = title;
+      input.setAttribute("aria-label", multiline ? "Conteúdo da nota" : title);
       input.value = value;
       input.placeholder = placeholder || "";
       confirmBtn.textContent = confirmLabel;

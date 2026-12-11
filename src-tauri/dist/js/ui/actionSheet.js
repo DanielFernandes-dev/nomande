@@ -7,6 +7,11 @@ export function createActionSheet() {
   let actions = [];
   let onDismiss = null;
   let openedAt = 0;
+  let previousFocus = null;
+
+  function buttons() {
+    return Array.from(sheet.querySelectorAll("button"));
+  }
 
   function close({ silent = true } = {}) {
     const dismiss = onDismiss;
@@ -14,6 +19,10 @@ export function createActionSheet() {
     actions = [];
     overlay.classList.add("hidden");
     sheet.innerHTML = "";
+    if (previousFocus && typeof previousFocus.focus === "function") {
+      previousFocus.focus();
+    }
+    previousFocus = null;
     if (!silent && dismiss) dismiss();
   }
 
@@ -23,11 +32,37 @@ export function createActionSheet() {
     }
   });
 
+  overlay.addEventListener("keydown", event => {
+    if (overlay.classList.contains("hidden")) return;
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close({ silent: false });
+      return;
+    }
+
+    if (event.key !== "Tab") return;
+
+    const list = buttons();
+    if (list.length === 0) return;
+    const first = list[0];
+    const last = list[list.length - 1];
+
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+
   return {
     open({ title, actions: list, showCancel = true, onDismiss: dismiss }) {
       actions = list;
       onDismiss = dismiss || null;
       openedAt = Date.now();
+      previousFocus = document.activeElement;
 
       sheet.innerHTML = `
         <div class="action-sheet-title">${escapeHtml(title)}</div>
@@ -40,6 +75,9 @@ export function createActionSheet() {
       `;
 
       overlay.classList.remove("hidden");
+      sheet.setAttribute("aria-label", title);
+      const firstButton = sheet.querySelector("button");
+      firstButton?.focus();
 
       sheet.querySelectorAll("[data-action-index]").forEach(button => {
         button.addEventListener("click", () => {

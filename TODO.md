@@ -1807,15 +1807,17 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 ### R4 — Estrutura de UI, telas e responsabilidades
 
-- [ ] Extrair de `chatScreen.js` o compositor, a renderização da lista de notas e os handlers de editar/excluir.
-- [ ] Extrair de `profileScreen.js` as estatísticas e as ações da conta.
-- [ ] Reduzir `overlays.js` a um controlador genérico + fluxos específicos de edição/exclusão.
-- [ ] Revisar `navigate.js` e `main.js` para manter composição, sessão e sync fora das telas.
-- [ ] Preservar as regras: `screens/` só escreve via `actions/`, `ui/` não importa `actions/`, `core/` não conhece telas.
-- [ ] Implementar ou remover o botão de compartilhar inerte (`share: "inert"` em `appFlow.js`).
-- [ ] Revisar foco, labels, abas, contraste e navegação por teclado no editor e nos overlays.
+- [x] Extrair de `chatScreen.js` o compositor, a renderização da lista de notas e os handlers de editar/excluir.
+- [x] Extrair de `profileScreen.js` as estatísticas e as ações da conta.
+- [x] Reduzir `overlays.js` a um controlador genérico + fluxos específicos de edição/exclusão.
+- [x] Revisar `navigate.js` e `main.js` para manter composição, sessão e sync fora das telas.
+- [x] Preservar as regras: `screens/` só escreve via `actions/`, `ui/` não importa `actions/`, `core/` não conhece telas.
+- [x] Implementar ou remover o botão de compartilhar inerte (`share: "inert"` em `appFlow.js`).
+- [x] Revisar foco, labels, abas, contraste e navegação por teclado no editor e nos overlays.
 
-**Aceite:** nenhuma tela ou overlay concentra regra de negócio; imports respeitam as regras; comportamento visual e gestos preservados.
+**Resultado (R4, 2026-12-11):** `chatScreen.js` virou composição de `chat/composer.js`, `chat/messagesView.js` e `chat/tagsView.js`; `profileScreen.js` delega status/sync, estatísticas, backup e conta a `profile/*`. `ui/overlays.js` agrega fluxos (`overlays/sidebar|chats|notes.js`) sobre `ui/overlayController.js`. O botão de compartilhar inerte foi removido do HTML e do fluxo. Acessibilidade: abas com `role="tablist"`/setas/Home/End e `aria-controls`, textareas rotulados, folha de ações com foco inicial, foco preso, Escape e restauração de foco, contraste da aba ativa ajustado e `:focus-visible` visível. `navigate.js`/`main.js` revisados sem mover sessão/sync para telas.
+
+**Aceite:** telas e overlays sem regra de negócio; imports verdes (`check:imports`, 68 arquivos); comportamento visual/gestos preservados. Suíte **65/65**.
 
 ### R5 — Testes, documentação e qualidade
 
@@ -1866,4 +1868,4 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 _A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
 
-_Concluída recentemente: **R3 — camada de dados local** (storage por stores, paginação de notas, rascunhos persistidos por conta, toast em falha de gravação, importação reconciliada/remapeada), com suíte em **64/64**; faltam as validações físicas de conversas grandes/importação real. Antes dela, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados** (migration e dois aparelhos ainda pendentes)._
+_Concluída recentemente: **R4 — estrutura de UI, telas e responsabilidades** (chat/perfil decompostos, overlays sobre controlador genérico, compartilhar removido e acessibilidade do editor/folha de ações), com suíte em **65/65**; faltam as validações físicas. Antes dela, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados** (migration e dois aparelhos ainda pendentes)._

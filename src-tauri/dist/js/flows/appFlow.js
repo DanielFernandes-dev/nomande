@@ -39,7 +39,7 @@ export const appFlow = {
         editNote: "editNote",
         deleteNote: "confirmNote",
       },
-      actions: { summary: "toast", share: "inert", tags: "dialog" },
+      actions: { summary: "toast", tags: "dialog" },
     },
     profile: {
       type: "screen",

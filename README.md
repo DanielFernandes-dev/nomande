@@ -136,8 +136,10 @@ src-tauri/dist/
     │   ├── authScreen.js      # login Google
     │   ├── migrationScreen.js # escolha dos dados pré-contas
     │   ├── chatsScreen.js
-    │   ├── chatScreen.js
-    │   └── profileScreen.js   # conta, sync, backup e logout
+    │   ├── chatScreen.js      # composição da conversa
+    │   ├── chat/              # composer, lista de notas e tags
+    │   ├── profileScreen.js   # composição da conta
+    │   └── profile/           # status/sync, estatísticas, backup e ações
     ├── ui/
     │   ├── chrome.js          # menu, voltar, busca e FAB por tela
     │   ├── modal.js
@@ -145,7 +147,9 @@ src-tauri/dist/
     │   ├── actionSheet.js
     │   ├── longPress.js
     │   ├── sidebar.js
-    │   └── overlays.js        # comportamento dos nós overlay
+    │   ├── overlayController.js # modal/folha de ações genéricos
+    │   ├── overlays/          # fluxos de sidebar, conversas e notas
+    │   └── overlays.js        # agrega os fluxos de overlay
     ├── vendor/
     │   ├── supabase.js        # supabase-js vendorizado (v2.120.0)
     │   ├── marked.esm.js      # marked 18.4.1 (MIT)
@@ -192,7 +196,6 @@ flowchart TD
 
   subgraph efeitos [Sem troca de tela]
     summary[Resumo → toast]
-    share[Compartilhar → inerte]
     tags[Tags → diálogo nativo]
     backup[Exportar/importar]
     sync[Sincronização automática/manual]
@@ -231,7 +234,6 @@ flowchart TD
   confirmNote -- cancelar --> chat
 
   chat -. resumo .-> summary
-  chat -. compartilhar .-> share
   chat -. tags .-> tags
   profile -. exportar/importar .-> backup
   chats -. escrita/login/online .-> sync
@@ -509,7 +511,7 @@ adb logcat | grep -iE "nomande|tauri|keyring|supabase|chromium|error"
 
 - Criar conversa abre a conversa nova.
 - Resumo mostra toast, não abre tela.
-- Compartilhar nota e “Editar chat” do cabeçalho continuam inertes.
+- “Editar chat” do cabeçalho continua inerte; o antigo botão de compartilhar foi removido.
 - Tags usam `prompt()` nativo e excluem sem confirmação.
 - Exportar no Android continua sem salvar arquivo (limitação do wry).
 - Toque longo usa 500 ms e tolerância de 10 px.
@@ -566,7 +568,7 @@ npm run check:imports
 npm run measure:chat
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos) e corridas de troca de conta. Estado atual: **59/59 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
+A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, paginação de notas, rascunhos por conta, falha de gravação com toast, importação remapeada/reconciliada, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos), corridas de troca de conta e navegação por teclado nas abas/folha de ações. Estado atual: **65/65 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
 
 ### Build Android
 
@@ -626,7 +628,7 @@ Regras do projeto:
 
 ### Adicionando uma tela ou overlay
 
-1. Crie o módulo em `screens/` (tela) ou `ui/` + `overlays.js` (overlay).
+1. Crie o módulo em `screens/` (tela) ou `ui/overlays/` e registre-o em `ui/overlays.js` (overlay).
 2. Registre o módulo em `js/main.js`.
 3. Declare o nó e as arestas em `js/flows/appFlow.js`.
 4. Navegue com `nav.dispatch("evento", { params })`; nunca chame outra tela diretamente.

@@ -49,15 +49,20 @@ src-tauri/dist/
     │   ├── authScreen.js      # login Google e estados
     │   ├── migrationScreen.js # decisão dos dados pré-contas
     │   ├── chatsScreen.js
-    │   ├── chatScreen.js
-    │   └── profileScreen.js   # conta, sync, backup e logout
+    │   ├── chatScreen.js      # composição da conversa
+    │   ├── chat/              # composer, lista de notas e tags
+    │   ├── profileScreen.js   # composição da conta
+    │   └── profile/           # status/sync, estatísticas, backup e ações
     ├── ui/
     │   ├── chrome.js          # menu, voltar, busca e FAB por tela
     │   ├── modal.js
+    │   ├── markdownEditor.js  # abas, toolbar e prévia do editor
     │   ├── actionSheet.js
     │   ├── longPress.js
     │   ├── sidebar.js
-    │   └── overlays.js        # comportamento dos nós overlay
+    │   ├── overlayController.js # modal/folha de ações genéricos
+    │   ├── overlays/          # fluxos de sidebar, conversas e notas
+    │   └── overlays.js        # agrega os fluxos de overlay
     ├── vendor/
     │   └── supabase.js        # supabase-js vendorizado (v2.120.0)
     └── actions/
@@ -104,7 +109,6 @@ flowchart TD
 
   subgraph efeitos [Sem troca de tela]
     summary[Resumo → toast]
-    share[Compartilhar → inerte]
     tags[Tags → diálogo nativo]
     backup[Exportar/importar]
     sync[Sincronização automática/manual]
@@ -143,7 +147,6 @@ flowchart TD
   confirmNote -- cancelar --> chat
 
   chat -. resumo .-> summary
-  chat -. compartilhar .-> share
   chat -. tags .-> tags
   profile -. exportar/importar .-> backup
   chats -. escrita/login/online .-> sync
@@ -323,7 +326,7 @@ O formato continua compatível com as versões anteriores e com backups exportad
 
 - Criar conversa abre a conversa nova.
 - Resumo mostra toast, não abre tela.
-- Compartilhar nota e “Editar chat” do cabeçalho continuam inertes.
+- “Editar chat” do cabeçalho continua inerte; o antigo botão de compartilhar foi removido.
 - Tags usam `prompt()` nativo e excluem sem confirmação.
 - Exportar no Android continua sem salvar arquivo (limitação do wry).
 - Toque longo usa 500 ms e tolerância de 10 px.
@@ -352,7 +355,7 @@ A suíte usa `playwright-core` com o Chrome do sistema, apenas como `devDependen
 - exportação/importação;
 - validação de transições e parâmetros.
 
-Estado atual: **64/64 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
+Estado atual: **65/65 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
 
 ---
 
