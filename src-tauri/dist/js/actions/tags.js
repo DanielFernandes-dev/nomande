@@ -15,17 +15,18 @@ export function createTagActions(storage, changes = { record() {} }) {
         updated_at: now,
       };
       tags.push(tag);
-      storage.saveTags(chatId, tags);
+      if (!storage.saveTags(chatId, tags)) return false;
       changes.record("tags", "upsert", tag.id, now);
       showToast("Tag criada");
       return true;
     },
 
     delete(chatId, tagId) {
-      changes.record("tags", "delete", tagId);
       const tags = storage.getTags(chatId).filter(tag => tag.id !== tagId);
-      storage.saveTags(chatId, tags);
+      if (!storage.saveTags(chatId, tags)) return false;
+      changes.record("tags", "delete", tagId);
       showToast("Tag removida");
+      return true;
     },
   };
 }

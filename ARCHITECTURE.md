@@ -251,8 +251,9 @@ Regras:
 
 - Conteúdo do usuário é inserido com `escapeHtml` ou `textContent`.
 - `innerHTML` é usado apenas com markup próprio.
-- A importação valida a forma dos dados antes de substituir o armazenamento.
+- A importação valida a forma dos dados antes de substituir o armazenamento; ids que colidem com outras contas locais são remapeados antes da gravação.
 - Dados inválidos no `localStorage` caem no estado padrão, sem quebrar a UI.
+- Falhas de gravação mostram toast e restauram o estado confirmado em disco; ações locais não enfileiram sync quando a escrita falha.
 - Testes cobrem `<script>`, atributos HTML, aspas e caracteres especiais.
 - O SQL do Supabase habilita RLS em todas as tabelas e valida a FK composta de mensagens/tags com a conversa do mesmo usuário.
 - A CSP restringe `connect-src` ao app e ao domínio do Supabase; o cliente usa apenas a anon key.
@@ -266,6 +267,8 @@ Regras:
 - Revisões do servidor por conta: `nomande.revisions.<uid>` (fora de `nomande.data`).
 - Log de conflitos por conta: `nomande.conflicts.<uid>` (contagem no Perfil).
 - Cursores por tabela: `nomande.lastSync.<uid>`.
+- Rascunhos por conta: `nomande.drafts.<uid>` (Markdown puro, fora de `nomande.data`).
+- Flag de reconciliação pós-importação: `nomande.importPending.<uid>`.
 - Decisão de migração por conta: `nomande.migration.<uid>`.
 - Formato: `{ chats: [], messages: {}, tags: {} }`, com `created_at`/`updated_at` por registro.
 - A chave `nomande.data` (sem sufixo) representa os dados anteriores às contas e serve apenas como fonte de migração; depois da decisão ela é removida.
@@ -275,7 +278,7 @@ Regras:
   - `nomande.tags.<chatId>`
 - Após migrar, as chaves antigas são removidas.
 - Excluir uma conversa também limpa suas mensagens e tags.
-- No logout, `clearNamespace(uid)` remove dados, outbox, revisões, conflitos e cursores **daquela conta**. Antes, se houver pendências ou conflitos e o usuário escolher guardar, `saveRecovery(uid)` copia dados, outbox, revisões e conflitos para uma área isolada; outras contas não são tocadas.
+- No logout, `clearNamespace(uid)` remove dados, outbox, revisões, conflitos, cursores, rascunhos e flag de importação **daquela conta**. Antes, se houver pendências ou conflitos e o usuário escolher guardar, `saveRecovery(uid)` copia dados, outbox, revisões, conflitos e a flag de importação para uma área isolada; outras contas não são tocadas.
 
 O formato continua compatível com as versões anteriores e com backups exportados.
 
@@ -298,6 +301,7 @@ O formato continua compatível com as versões anteriores e com backups exportad
 
 - `core/sync.js` recebe um `remote` (`createSupabaseRemote`) e o `storage` com namespace ativo.
 - Escritas das actions chamam `changes.record(tabela, op, id, at)`, que captura o payload local, compacta uma operação por `(tabela, id)` com `opId` novo, guarda `baseRevision` e agenda um flush com debounce.
+- Importação autoritativa: `handleImport()` enfileira o estado importado, marca `nomande.importPending.<uid>` e, antes do push, lê o servidor para enfileirar exclusões das linhas que só existem lá.
 - `flush()`:
   1. envia as operações na ordem `chats` → `messages` → `tags` (exclusões de filhos antes da conversa);
   2. usa `update`/`delete` condicional (`where id = ? and revision = baseRevision`) e `insert` para `create`;
@@ -348,7 +352,7 @@ A suíte usa `playwright-core` com o Chrome do sistema, apenas como `devDependen
 - exportação/importação;
 - validação de transições e parâmetros.
 
-Estado atual: **59/59 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
+Estado atual: **64/64 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
 
 ---
 

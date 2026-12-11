@@ -78,8 +78,11 @@ export function createOverlays({ storage, actions, ui, nav }) {
           value: chat.name,
           confirmLabel: "Salvar",
           onConfirm(name) {
-            actions.chats.update(chatId, name);
-            nav.dispatch("saved", { chatId });
+            if (actions.chats.update(chatId, name)) {
+              nav.dispatch("saved", { chatId });
+            } else {
+              nav.dispatch("dismiss");
+            }
           },
           onCancel() {
             nav.dispatch("dismiss");
@@ -107,8 +110,11 @@ export function createOverlays({ storage, actions, ui, nav }) {
               label: "Excluir conversa",
               danger: true,
               onClick: () => {
-                actions.chats.delete(chatId);
-                nav.dispatch("confirmed", { chatId });
+                if (actions.chats.delete(chatId)) {
+                  nav.dispatch("confirmed", { chatId });
+                } else {
+                  nav.dispatch("dismiss");
+                }
               },
             },
           ],
@@ -165,8 +171,11 @@ export function createOverlays({ storage, actions, ui, nav }) {
           confirmLabel: "Salvar",
           multiline: true,
           onConfirm(content) {
-            actions.messages.edit(chatId, messageId, content);
-            nav.dispatch("saved", { chatId });
+            if (actions.messages.edit(chatId, messageId, content)) {
+              nav.dispatch("saved", { chatId });
+            } else {
+              nav.dispatch("dismiss");
+            }
           },
           onCancel() {
             nav.dispatch("dismiss");
@@ -194,8 +203,11 @@ export function createOverlays({ storage, actions, ui, nav }) {
               label: "Excluir nota",
               danger: true,
               onClick: () => {
-                actions.messages.delete(chatId, messageId);
-                nav.dispatch("confirmed", { chatId });
+                if (actions.messages.delete(chatId, messageId)) {
+                  nav.dispatch("confirmed", { chatId });
+                } else {
+                  nav.dispatch("dismiss");
+                }
               },
             },
           ],

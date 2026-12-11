@@ -8,7 +8,7 @@ export function createMessageActions(storage, changes = { record() {} }) {
       if (!text || !chatId) return false;
 
       const now = new Date().toISOString();
-      const messages = storage.getMessages(chatId);
+      const data = storage.getAll();
       const message = {
         id: uid(),
         content: text,
@@ -16,15 +16,22 @@ export function createMessageActions(storage, changes = { record() {} }) {
         created_at: now,
         updated_at: now,
       };
-      messages.push(message);
-      storage.saveMessages(chatId, messages);
-      changes.record("messages", "upsert", message.id, now);
+      const chats = data.chats.map(chat =>
+        chat.id === chatId ? { ...chat, updated_at: now } : chat
+      );
 
-      const chats = storage.getChats();
-      const chat = chats.find(item => item.id === chatId);
-      if (chat) {
-        chat.updated_at = now;
-        storage.saveChats(chats);
+      const saved = storage.replaceAll({
+        chats,
+        messages: {
+          ...data.messages,
+          [chatId]: [...(data.messages[chatId] || []), message],
+        },
+        tags: data.tags,
+      });
+      if (!saved) return false;
+
+      changes.record("messages", "upsert", message.id, now);
+      if (data.chats.some(chat => chat.id === chatId)) {
         changes.record("chats", "upsert", chatId, now);
       }
 
@@ -40,17 +47,18 @@ export function createMessageActions(storage, changes = { record() {} }) {
 
       message.content = newContent.trim();
       message.updated_at = new Date().toISOString();
-      storage.saveMessages(chatId, messages);
+      if (!storage.saveMessages(chatId, messages)) return false;
       changes.record("messages", "upsert", messageId, message.updated_at);
       showToast("Nota atualizada");
       return true;
     },
 
     delete(chatId, messageId) {
-      changes.record("messages", "delete", messageId);
       const messages = storage.getMessages(chatId).filter(item => item.id !== messageId);
-      storage.saveMessages(chatId, messages);
+      if (!storage.saveMessages(chatId, messages)) return false;
+      changes.record("messages", "delete", messageId);
       showToast("Nota excluida");
+      return true;
     },
   };
 }

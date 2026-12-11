@@ -21,9 +21,13 @@ export function chatScreen({ storage, actions, nav }) {
     textarea: messageInput,
   });
 
-  const drafts = new Map();
+  const draftsSaveDelay = 250;
+  const pageSize = 50;
+  const windows = new Map();
+  let draftTimer = null;
   let chatId = null;
   let scrollTop = 0;
+  let windowSize = pageSize;
 
   function autoResize() {
     const maxHeight = Math.max(56, Math.round(window.innerHeight * 0.32));
@@ -33,15 +37,29 @@ export function chatScreen({ storage, actions, nav }) {
     messageInput.style.overflowY = messageInput.scrollHeight > maxHeight ? "auto" : "hidden";
   }
 
-  function saveDraft() {
+  function persistDraft() {
     if (!chatId) return;
-    const value = messageInput.value;
-    if (value.trim()) drafts.set(chatId, value);
-    else drafts.delete(chatId);
+    storage.saveDraft(chatId, messageInput.value);
+  }
+
+  function scheduleDraftSave() {
+    if (draftTimer) clearTimeout(draftTimer);
+    draftTimer = setTimeout(() => {
+      draftTimer = null;
+      persistDraft();
+    }, draftsSaveDelay);
+  }
+
+  function saveDraft() {
+    if (draftTimer) {
+      clearTimeout(draftTimer);
+      draftTimer = null;
+    }
+    persistDraft();
   }
 
   function restoreDraft() {
-    messageInput.value = drafts.get(chatId) || "";
+    messageInput.value = chatId ? storage.getDraft(chatId) : "";
     editor.reset();
     autoResize();
   }
@@ -51,15 +69,16 @@ export function chatScreen({ storage, actions, nav }) {
     const text = messageInput.value.trim();
     if (!text) return;
 
+    if (!actions.messages.send(chatId, text)) return;
+
     messageInput.value = "";
-    drafts.delete(chatId);
+    storage.saveDraft(chatId, "");
     editor.reset();
     autoResize();
-    actions.messages.send(chatId, text);
     renderMessages({ scrollToBottom: true });
   }
 
-  function renderMessages({ scrollToBottom = false } = {}) {
+  function renderMessages({ scrollToBottom = false, preserveScroll = false } = {}) {
     const messages = storage.getMessages(chatId);
 
     if (messages.length === 0) {
@@ -76,7 +95,15 @@ export function chatScreen({ storage, actions, nav }) {
       return;
     }
 
-    messagesContainer.innerHTML = messages.map(message => `
+    const start = Math.max(0, messages.length - windowSize);
+    const visible = messages.slice(start);
+    const previousHeight = messagesContainer.scrollHeight;
+    const previousTop = messagesContainer.scrollTop;
+    const older = start > 0
+      ? `<button class="load-older-btn" type="button">Carregar ${Math.min(pageSize, start)} nota(s) anterior(es)</button>`
+      : "";
+
+    messagesContainer.innerHTML = older + visible.map(message => `
       <div class="message-bubble ${message.is_own ? "own" : "other"}" data-msg-id="${escapeAttr(message.id)}">
         <div class="message-text markdown-body">${render(message.content)}</div>
         <div class="message-meta">
@@ -88,6 +115,14 @@ export function chatScreen({ storage, actions, nav }) {
         </div>
       </div>
     `).join("");
+
+    const olderButton = messagesContainer.querySelector(".load-older-btn");
+    if (olderButton) {
+      olderButton.addEventListener("click", () => {
+        windowSize += pageSize;
+        renderMessages({ preserveScroll: true });
+      });
+    }
 
     messagesContainer.querySelectorAll(".msg-edit-btn").forEach(button => {
       button.addEventListener("click", () => {
@@ -107,7 +142,10 @@ export function chatScreen({ storage, actions, nav }) {
       });
     });
 
-    if (scrollToBottom) {
+    if (preserveScroll) {
+      messagesContainer.scrollTop =
+        previousTop + (messagesContainer.scrollHeight - previousHeight);
+    } else if (scrollToBottom) {
       messagesContainer.scrollTop = messagesContainer.scrollHeight;
     }
   }
@@ -196,7 +234,10 @@ export function chatScreen({ storage, actions, nav }) {
     openExternal(link.getAttribute("href"));
   });
 
-  messageInput.addEventListener("input", autoResize);
+  messageInput.addEventListener("input", () => {
+    autoResize();
+    scheduleDraftSave();
+  });
   sendBtn.addEventListener("click", sendMessage);
   messageInput.addEventListener("keydown", handleInputKeydown);
   backBtn.addEventListener("click", () => nav.dispatch("back"));
@@ -213,6 +254,7 @@ export function chatScreen({ storage, actions, nav }) {
 
       const reentering = meta.reenter === true;
       chatId = nextChatId;
+      windowSize = windows.get(chatId) || pageSize;
 
       content.style.display = "none";
       detail.classList.remove("hidden");
@@ -232,6 +274,7 @@ export function chatScreen({ storage, actions, nav }) {
 
     onExit() {
       saveDraft();
+      if (chatId) windows.set(chatId, windowSize);
       scrollTop = messagesContainer.scrollTop;
       chatId = null;
       detail.classList.add("hidden");

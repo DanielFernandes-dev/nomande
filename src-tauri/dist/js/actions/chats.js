@@ -15,7 +15,7 @@ export function createChatActions(storage, changes = { record() {} }) {
         updated_at: now,
       };
       chats.push(chat);
-      storage.saveChats(chats);
+      if (!storage.saveChats(chats)) return null;
       changes.record("chats", "upsert", chat.id, now);
       showToast("Conversa criada");
       return chat.id;
@@ -30,7 +30,7 @@ export function createChatActions(storage, changes = { record() {} }) {
 
       chat.name = name.trim();
       chat.updated_at = new Date().toISOString();
-      storage.saveChats(chats);
+      if (!storage.saveChats(chats)) return false;
       changes.record("chats", "upsert", chatId, chat.updated_at);
       showToast("Conversa atualizada");
       return true;
@@ -41,14 +41,20 @@ export function createChatActions(storage, changes = { record() {} }) {
       const tags = storage.getTags(chatId);
       const now = new Date().toISOString();
 
+      const data = storage.getAll();
+      const saved = storage.replaceAll({
+        chats: data.chats.filter(item => item.id !== chatId),
+        messages: { ...data.messages, [chatId]: [] },
+        tags: { ...data.tags, [chatId]: [] },
+      });
+      if (!saved) return false;
+
       messages.forEach(message => changes.record("messages", "delete", message.id, now));
       tags.forEach(tag => changes.record("tags", "delete", tag.id, now));
       changes.record("chats", "delete", chatId, now);
 
-      storage.saveChats(storage.getChats().filter(item => item.id !== chatId));
-      storage.saveMessages(chatId, []);
-      storage.saveTags(chatId, []);
       showToast("Conversa excluida");
+      return true;
     },
   };
 }

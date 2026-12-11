@@ -147,6 +147,18 @@
   gap: 8px;
 }
 
+.load-older-btn {
+  align-self: center;
+  margin-bottom: 4px;
+  padding: 6px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 999px;
+  background: var(--surface-container);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  cursor: pointer;
+}
+
 .message-bubble {
   max-width: 88%;
   min-width: 150px;

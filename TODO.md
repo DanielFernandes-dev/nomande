@@ -1793,15 +1793,17 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 ### R3 — Camada de dados local
 
-- [ ] Dividir `core/storage.js` (425 linhas) em fachada + stores de dados, outbox, cursores e migração, preservando a API pública e o formato em disco.
-- [ ] Adicionar carregamento paginado de notas no chat (hoje a lista inteira é lida e renderizada).
-- [ ] Decidir e implementar a persistência de rascunhos por conversa no `localStorage` (ou registrar formalmente que continuam só em memória).
-- [ ] Tratar falha de escrita com toast e caminho de recuperação, em vez de apenas propagar a exceção.
-- [ ] Reconciliar importação com a nuvem para que linhas só remotas não “reapareçam” após o pull.
-- [ ] Resolver colisão de `id` global em importações entre contas (namespace ou validação explícita).
-- [ ] Registrar a decisão sobre criptografia em repouso: implementar com chave por conta no keyring/rotação ou manter explicitamente fora do escopo.
+- [x] Dividir `core/storage.js` (425 linhas) em fachada + stores de dados, outbox, cursores e migração, preservando a API pública e o formato em disco.
+- [x] Adicionar carregamento paginado de notas no chat (hoje a lista inteira é lida e renderizada).
+- [x] Decidir e implementar a persistência de rascunhos por conversa no `localStorage` (ou registrar formalmente que continuam só em memória).
+- [x] Tratar falha de escrita com toast e caminho de recuperação, em vez de apenas propagar a exceção.
+- [x] Reconciliar importação com a nuvem para que linhas só remotas não “reapareçam” após o pull.
+- [x] Resolver colisão de `id` global em importações entre contas (namespace ou validação explícita).
+- [x] Registrar a decisão sobre criptografia em repouso: implementar com chave por conta no keyring/rotação ou manter explicitamente fora do escopo.
 
-**Aceite:** o comportamento observável e o formato dos dados continuam iguais; falhas de storage ficam visíveis; conversas grandes não travam a tela.
+**Resultado (R3, 2026-12-11):** `storage.js` virou fachada sobre stores (`data/outbox/revisions/conflicts/cursor/drafts/flags/recovery/migration`) com a mesma API/chaves. O chat carrega as últimas 50 notas e oferece “Carregar notas anteriores” preservando a rolagem. Rascunhos passaram a ser persistidos por conta/conversa em `nomande.drafts.<uid>` (Markdown puro), limpos no logout e separados de `nomande.data`. Falhas de gravação mostram toast, restauram o cache confirmado e as actions deixam de enfileirar sync quando a escrita falha. Importação remapeia ids que colidem com outras contas locais, marca reconciliação pendente e, antes do push, enfileira exclusões para linhas remotas ausentes no backup (evita “ressurreição” pelo pull); conflitos `23505` no caminho de compatibilidade também viram conflito explícito. Criptografia em repouso segue **fora do escopo** nesta fase: exigiria chave por conta no keyring, rotação/recuperação, migração do formato e impacto em backup/exportação — decisão registrada, sem implementação.
+
+**Aceite:** código e regressões concluídos; comportamento/formato preservados. Falta validação manual de conversas grandes/importação real no aparelho/desktop.
 
 ### R4 — Estrutura de UI, telas e responsabilidades
 
@@ -1864,4 +1866,4 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 _A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
 
-_Concluída recentemente: **R2 — sessão, logout e isolamento por conta** (conflitos no logout, guardar/descartar, corridas de namespace e sessão revogada), com suíte em **59/59**; faltam as validações físicas no aparelho e no desktop. Antes dela, **R1 — sync e integridade dos dados** (outbox v2, push condicional, conflito e pull protegido), com a migration e dois aparelhos ainda pendentes._
+_Concluída recentemente: **R3 — camada de dados local** (storage por stores, paginação de notas, rascunhos persistidos por conta, toast em falha de gravação, importação reconciliada/remapeada), com suíte em **64/64**; faltam as validações físicas de conversas grandes/importação real. Antes dela, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados** (migration e dois aparelhos ainda pendentes)._

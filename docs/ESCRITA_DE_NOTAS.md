@@ -82,20 +82,20 @@ Tudo passa por `sendMessage()` em `chatScreen.js`:
 1. Ignora se `chatId` ainda não foi definido.
 2. Faz `messageInput.value.trim()`.
 3. Se o texto ficar vazio, não faz nada (espaços em branco não criam nota).
-4. **Limpa o campo e o rascunho da conversa antes** de chamar a ação.
+4. **Só limpa o campo e o rascunho da conversa depois** que a gravação local confirma (`actions.messages.send` retorna sucesso).
 5. Chama `actions.messages.send(chatId, text)`.
 6. Chama `renderMessages({ scrollToBottom: true })` — a tela relê o storage em vez
    de confiar no objeto recém-criado.
 
 ### Rascunho por conversa
 
-Os rascunhos ficam em um `Map<chatId, texto>` **em memória**, em `chatScreen.js`:
+Os rascunhos ficam em `nomande.drafts.<uid>` (Markdown puro), isolados por conta:
 
-- ao sair do chat, o texto não vazio é guardado;
+- ao sair do chat, o texto atual é salvo;
+- durante a digitação, o texto é salvo com debounce;
 - ao abrir a conversa, o rascunho é restaurado;
-- ao enviar, o rascunho daquela conversa é apagado;
-- fechar o app descarta os rascunhos (não vão para o `localStorage` nem para a
-  outbox).
+- ao enviar com sucesso, o rascunho daquela conversa é apagado;
+- no logout, os rascunhos da conta são removidos junto com o namespace.
 
 ## 2. Modelo da nota
 

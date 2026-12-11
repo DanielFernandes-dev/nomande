@@ -290,6 +290,19 @@ export function createSync({
     setStatus({ state: "syncing", error: null });
 
     try {
+      const reconciliation = await reconcileImportedRows(isCurrent, signal);
+      if (!isCurrent()) return status;
+      if (reconciliation === "incomplete") {
+        setStatus({
+          state: "error",
+          error: "A importação ainda não pôde ser reconciliada com a nuvem.",
+          pending: countPending(),
+          conflicts: countConflicts(),
+        });
+        retryManager.schedule();
+        return status;
+      }
+
       const snapshot = clone(storage.getOutbox());
       const userId = getUserId();
 
@@ -412,6 +425,78 @@ export function createSync({
     schedule();
   }
 
+  // Depois de uma importação, o backup é a fonte autoritativa da conta. Antes
+  // do próximo push, registra como exclusão tudo o que existe só no servidor,
+  // para que o pull não ressuscite essas linhas no estado local.
+  async function reconcileImportedRows(isCurrent, signal) {
+    if (!storage.hasImportPending()) return "none";
+
+    const collected = await pullService.collectAll(signal);
+    if (!isCurrent()) return "stale";
+    if (!collected.complete) return "incomplete";
+
+    const data = storage.getAll();
+    const local = {
+      chats: new Set(data.chats.map(chat => chat.id)),
+      messages: new Set(
+        Object.values(data.messages).flat().map(message => message.id)
+      ),
+      tags: new Set(Object.values(data.tags).flat().map(tag => tag.id)),
+    };
+
+    const outbox = storage.getOutbox();
+    const existing = new Set(
+      Object.values(outbox.operations).map(
+        operation => `${operation.table}:${operation.recordId}`
+      )
+    );
+    const now = new Date().toISOString();
+    let changed = false;
+
+    TABLES.forEach(table => {
+      (collected.rows[table] || []).forEach(row => {
+        if (!row || typeof row.id !== "string" || !row.id) return;
+        if (row.deleted_at) return;
+        if (local[table].has(row.id)) return;
+        if (existing.has(`${table}:${row.id}`)) return;
+
+        const revision = Number(row.revision);
+        const baseRevision =
+          Number.isInteger(revision) && revision >= 1 ? revision : null;
+        const id = `op-${uid()}`;
+
+        outbox.operations[id] = {
+          id,
+          table,
+          recordId: row.id,
+          type: "delete",
+          payload: row,
+          baseRevision,
+          at: now,
+        };
+        existing.add(`${table}:${row.id}`);
+        changed = true;
+      });
+    });
+
+    if (changed) {
+      storage.saveOutbox(outbox);
+      refreshPending();
+    }
+
+    storage.clearImportPending();
+    return "done";
+  }
+
+  function handleImport() {
+    if (!canSync()) return false;
+
+    enqueueAll();
+    storage.markImportPending();
+    schedule();
+    return true;
+  }
+
   function handleOnline() {
     setStatus({ state: "idle" });
     flush();
@@ -477,6 +562,7 @@ export function createSync({
     flush,
     pullNow: () => flush({ pullOnly: true }),
     enqueueAll,
+    handleImport,
     resetCursor() {
       storage.clearLastSync();
       status = { ...status, lastSync: null };

@@ -7,5 +7,9 @@ export function createBackupActions(storage) {
     import(json) {
       return storage.import(json);
     },
+
+    lastReport() {
+      return storage.getLastImportReport?.() || null;
+    },
   };
 }

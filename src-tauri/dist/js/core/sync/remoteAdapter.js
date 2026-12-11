@@ -109,7 +109,20 @@ export function createSupabaseRemote(client) {
         client.from(table).upsert([row], { onConflict: "id" }).select("*"),
         signal
       );
-      if (error) throw error;
+      if (error) {
+        // O id é PK global. Se ele já pertence a outra conta (ou a um registro
+        // que a RLS não deixa atualizar), registra conflito em vez de entrar
+        // em retry infinito.
+        if (error.code === "23505") {
+          const current = await fetchRow(table, recordId, signal);
+          return {
+            status: "conflict",
+            row: current,
+            reason: current?.deleted_at ? "deleted" : "exists",
+          };
+        }
+        throw error;
+      }
       return { status: "applied", row: data?.[0] || null };
     }
 

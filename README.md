@@ -439,7 +439,9 @@ main.js   →  tudo (composição, auth, sync e sessão)
 | `nomande.data.<uid>` | Cache da conta. | Logout / limpeza do app. |
 | `nomande.outbox.<uid>` | Operações pendentes da conta. | Logout / limpeza do app. |
 | `nomande.lastSync.<uid>` | Cursores de pull por tabela. | Logout / reset de cursor. |
-| `nomande.recovery.<uid>` | Cópia de dados, outbox, revisões e conflitos preservada no logout com pendências. | Restauração na mesma conta ou descarte explícito. |
+| `nomande.drafts.<uid>` | Rascunhos do compositor por conversa (Markdown puro). | Logout da conta ou envio/limpeza explícita. |
+| `nomande.importPending.<uid>` | Marca que uma importação autoritativa ainda precisa reconciliar exclusões remotas. | Limpa após reconciliação/push bem-sucedido. |
+| `nomande.recovery.<uid>` | Cópia de dados, outbox, revisões, conflitos e flag de importação preservada no logout com pendências. | Restauração na mesma conta ou descarte explícito. |
 | `nomande.migration.<uid>` | Texto `done`; decisão de migração já tomada. | **Não** é removida no logout. |
 | `nomande.session` | Retrato normalizado da sessão (armazenamento seguro). | Logout / sessão revogada. |
 | `nomande.auth` | Sessão interna do SDK Supabase (armazenamento seguro). | Logout / SDK. |
@@ -465,15 +467,12 @@ main.js   →  tudo (composição, auth, sync e sessão)
 - Conflitos de revisão preservam a versão local, registram a remota em `nomande.conflicts.<uid>` e só aparecem como contagem no Perfil; a resolução exige uma edição explícita posterior. A migration `0002` precisa ser aplicada e revisada antes de uma build que envie `baseRevision` a valer plenamente.
 - Clientes antigos continuam funcionando com upsert sem `baseRevision`; nesse caminho não há detecção de conflito e o risco de LWW antigo permanece até a atualização.
 - Tombstones não são revividos automaticamente pelo upsert e não têm retenção/limpeza.
-- `id` é PK global por tabela; importações manuais podem colidir entre contas.
-- Não há Realtime: o ciclo é polling de 30 s + eventos de foco/rede + debounce, e não roda com o app fechado.
-- Importação não é espelho: linhas que só existem na nuvem podem reaparecer após o pull.
-- Caches de outras contas e a flag de migração permanecem no aparelho após o logout.
-- O cliente não consome `profiles`; os dados exibidos no Perfil vêm da sessão.
-- O keyring pode cair para memória; nesse caso a sessão não sobrevive a fechar o app.
-- O primeiro login exige rede. Não há fila de autenticação offline.
-- O relógio do aparelho ainda influencia o merge do pull (LWW por `updated_at`), mas registros com operação pendente não são sobrescritos. Mantenha data/hora automáticas.
-- O cache de dados (`nomande.data*`/`nomande.outbox*`) **não** é criptografado nesta fase; fica no `localStorage` do WebView, protegido pelo sandbox do app. Criptografar exigiria uma chave por conta no keyring, rotação/recuperação e migração dos dados já gravados; sem keyring disponível seria apenas ofuscação.
+- `id` é PK global por tabela. A importação remapeia ids que já existem em outras contas locais; se um id importado já existir no servidor em outra conta, o push trata como conflito explícito.
+- Importação é autoritativa para a conta ativa: após importar, o sync tenta marcar no servidor como excluídas as linhas remotas que não existem no backup. Se essa reconciliação não puder completar, o app não avança o estado como concluído.
+- Não há Realtime: o ciclo é polling de 30 s + eventos de foco/rede + debounce, e não roda com o app fechado/segundo plano.
+- O retry de sync é exponencial, mas sem jitter e sem indicador de progresso além do status.
+- Se o relógio local estiver errado, a ordenação local pode ficar estranha até a resposta do servidor; a regra de desempate é manter o local.
+- Criptografia em repouso não foi implementada (decisão R3). O acesso depende do sandbox do SO; a sessão fica no keyring nativo (ou memória no desktop quando o keyring falha). Para implementar: chave por conta no keyring, rotação/recuperação, migração do formato e impacto no backup/exportação.
 
 ### Diagnóstico e operação
 

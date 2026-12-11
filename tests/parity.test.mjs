@@ -3350,6 +3350,228 @@ test("paridade e contratos da refatoração", async t => {
     await context.close();
   });
 
+  await t.test("rascunho persiste por conta e conversa após recarregar", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Rascunho");
+    await page.fill("#message-input", "rascunho persistido");
+    await page.waitForTimeout(350);
+
+    const stored = await page.evaluate((uid) =>
+      localStorage.getItem(`nomande.drafts.${uid}`)
+    , TEST_UID);
+    assert.match(stored || "", /rascunho persistido/);
+
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector(".chat-list-item");
+    await page.locator(".chat-list-item", { hasText: "Rascunho" }).locator(".chat-main").click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+    assert.equal(await page.inputValue("#message-input"), "rascunho persistido");
+
+    // Draft de outra conta não vaza.
+    const leak = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const storage = createStorage();
+      storage.setNamespace("outra-conta");
+      return storage.getDraft("qualquer");
+    });
+    assert.equal(leak, "");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("chat pagina notas antigas sob demanda", async () => {
+    const { context, page, errors } = await openPage();
+    await page.evaluate((key) => {
+      const at = "2026-01-01T00:00:00.000Z";
+      const messages = Array.from({ length: 60 }, (_, index) => ({
+        id: `m-${index + 1}`,
+        content: `nota ${index + 1}`,
+        is_own: true,
+        created_at: at,
+        updated_at: at,
+      }));
+      localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Paginação", created_at: at, updated_at: at }],
+        messages: { c1: messages },
+        tags: {},
+      }));
+    }, DATA_KEY);
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector(".chat-list-item");
+
+    await page.locator(".chat-list-item", { hasText: "Paginação" }).locator(".chat-main").click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+
+    assert.equal(await page.locator(".message-bubble").count(), 50);
+    assert.equal(await page.locator(".load-older-btn").count(), 1);
+    assert.match(await page.locator(".load-older-btn").innerText(), /10/);
+    assert.equal((await page.locator(".message-bubble").last().innerText()).includes("nota 60"), true);
+
+    await page.locator(".load-older-btn").click();
+    assert.equal(await page.locator(".message-bubble").count(), 60);
+    assert.equal(await page.locator(".load-older-btn").count(), 0);
+    assert.match(await page.locator(".message-bubble").first().innerText(), /nota 1/);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("falha de gravação mostra toast e mantém estado anterior", async () => {
+    const { context, page } = await openPage();
+    await createChat(page, "Falha");
+    await page.fill("#message-input", "nota antes da falha");
+    await page.click("#send-btn");
+    await page.waitForSelector(".message-bubble");
+
+    const result = await page.evaluate(async (key) => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const before = localStorage.getItem(key);
+      const messages = [];
+      const originalError = console.error;
+      console.error = (...args) => { messages.push(args.map(String).join(" ")); };
+      let calls = 0;
+      const storage = createStorage({
+        onWriteError: () => { calls += 1; },
+      });
+      storage.setNamespace("test-user");
+
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, value) {
+        if (k === key) throw new Error("quota");
+        return original.call(this, k, value);
+      };
+      let returned;
+      try {
+        returned = storage.saveChats([{ id: "x", name: "quebrado", created_at: "2026-01-01T00:00:00.000Z", updated_at: "2026-01-01T00:00:00.000Z" }]);
+      } finally {
+        Storage.prototype.setItem = original;
+        console.error = originalError;
+      }
+
+      return {
+        returned,
+        calls,
+        kept: localStorage.getItem(key) === before,
+        name: JSON.parse(localStorage.getItem(key)).chats[0].name,
+        logged: messages.some(message => message.includes("Não foi possível salvar os dados")),
+      };
+    }, DATA_KEY);
+
+    assert.equal(result.returned, false);
+    assert.equal(result.calls, 1);
+    assert.equal(result.kept, true);
+    assert.equal(result.name, "Falha");
+    assert.equal(result.logged, true);
+    await context.close();
+  });
+
+  await t.test("importação remapeia ids que colidem com outra conta local", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const at = "2026-01-01T00:00:00.000Z";
+
+      // Outra conta local já possui os mesmos ids.
+      localStorage.setItem("nomande.data.other", JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Outra", created_at: at, updated_at: at }],
+        messages: { c1: [{ id: "m1", content: "outra", is_own: true, created_at: at, updated_at: at }] },
+        tags: { c1: [{ id: "t1", name: "outra", created_at: at, updated_at: at }] },
+      }));
+
+      const storage = createStorage();
+      storage.setNamespace("test-user");
+      const ok = storage.import(JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Importada", created_at: at, updated_at: at }],
+        messages: { c1: [{ id: "m1", content: "minha", is_own: true, created_at: at, updated_at: at }] },
+        tags: { c1: [{ id: "t1", name: "minha", created_at: at, updated_at: at }] },
+      }));
+
+      const data = storage.getAll();
+      const report = storage.getLastImportReport();
+      const other = JSON.parse(localStorage.getItem("nomande.data.other"));
+      return {
+        ok,
+        remapped: report?.remapped > 0,
+        chatId: data.chats[0].id,
+        chatName: data.chats[0].name,
+        messageId: data.messages[data.chats[0].id][0].id,
+        tagId: data.tags[data.chats[0].id][0].id,
+        otherUntouched: other.chats[0].id === "c1" && other.messages.c1[0].id === "m1",
+      };
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.remapped, true);
+    assert.notEqual(result.chatId, "c1");
+    assert.equal(result.chatName, "Importada");
+    assert.notEqual(result.messageId, "m1");
+    assert.notEqual(result.tagId, "t1");
+    assert.equal(result.otherUntouched, true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("importação autoritativa remove no servidor linhas ausentes no backup", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+      const at = "2026-05-01T00:00:00.000Z";
+      const remoteAt = "2026-05-02T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c-local", name: "Local", created_at: at, updated_at: at }],
+        messages: {},
+        tags: {},
+      });
+
+      const pushed = [];
+      const remote = {
+        async pushOperation(op) {
+          pushed.push({ table: op.table, type: op.type, recordId: op.recordId, baseRevision: op.baseRevision });
+          return { status: "applied", row: { id: op.recordId, revision: 9 } };
+        },
+        async pull(table) {
+          if (table === "chats") {
+            return [
+              { id: "c-local", name: "Local", created_at: at, updated_at: at, revision: 1 },
+              { id: "c-remote-only", name: "Remota", created_at: at, updated_at: remoteAt, revision: 7 },
+            ];
+          }
+          return [];
+        },
+      };
+
+      const sync = createSync({
+        remote,
+        storage,
+        getUserId: () => "u1",
+      });
+
+      sync.handleImport();
+      await sync.flush();
+
+      return {
+        pushed,
+        importPending: storage.hasImportPending(),
+        outbox: Object.values(storage.getOutbox().operations).map(op => ({
+          table: op.table, type: op.type, recordId: op.recordId,
+        })),
+      };
+    });
+
+    assert.equal(result.importPending, false);
+    assert.ok(result.pushed.some(op => op.table === "chats" && op.type === "delete" && op.recordId === "c-remote-only" && op.baseRevision === 7));
+    assert.ok(result.pushed.some(op => op.table === "chats" && op.recordId === "c-local"));
+    assert.deepEqual(result.outbox, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("contratos do navegador e do fluxo", async () => {
     const { context, page } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {

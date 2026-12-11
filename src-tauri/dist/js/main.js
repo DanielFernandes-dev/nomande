@@ -23,7 +23,9 @@ import { showToast } from "./core/toast.js";
 
 migrateLegacyKeys();
 
-const storage = createStorage();
+const storage = createStorage({
+  onWriteError: message => showToast(message),
+});
 const secureStore = createSecureStore();
 const auth = createAuth({ config, store: secureStore });
 
@@ -32,7 +34,12 @@ let sync = null;
 
 const changes = {
   record(...args) {
-    sync?.record(...args);
+    try {
+      sync?.record(...args);
+    } catch (error) {
+      console.error("Falha ao enfileirar a sincronização:", error);
+      showToast("Não foi possível enfileirar a sincronização.");
+    }
   },
 };
 

@@ -81,8 +81,15 @@ export function profileScreen({
       const reader = new FileReader();
       reader.onload = readEvent => {
         if (actions.backup.import(readEvent.target.result)) {
-          getSync()?.enqueueAll();
-          showToast("Dados importados com sucesso");
+          const sync = getSync();
+          const report = actions.backup.lastReport();
+          if (sync?.handleImport) sync.handleImport();
+          else sync?.enqueueAll();
+
+          const suffix = report?.remapped
+            ? " Alguns ids foram ajustados para evitar conflito."
+            : "";
+          showToast(`Dados importados com sucesso.${suffix}`);
           nav.dispatch("imported");
         } else {
           showToast("Erro ao importar dados");

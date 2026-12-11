@@ -167,5 +167,20 @@ export function createPullService({
     return { applied: true, more };
   }
 
-  return { pullTable, pullAll };
+  // Leitura integral sem escrita: usada pela reconciliação de uma importação
+  // autoritativa, que precisa saber quais registros existem só no servidor.
+  async function collectAll(signal) {
+    const rows = {};
+    let complete = true;
+
+    for (const table of tables) {
+      const page = await pullTable(table, null, signal);
+      rows[table] = page.rows;
+      if (!page.complete) complete = false;
+    }
+
+    return { rows, complete };
+  }
+
+  return { pullTable, pullAll, collectAll };
 }
