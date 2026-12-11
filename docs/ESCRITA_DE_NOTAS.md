@@ -461,9 +461,11 @@ constraint messages_chat_owner_fk
   apenas como contagem no Perfil e bloqueiam o pull do registro até a resolução.
 - **Relógio do cliente:** a versão local depende do horário do aparelho, mas uma
   operação pendente/conflito não é sobrescrita pelo pull.
-- **Sem paginação de notas:** o chat carrega e renderiza a lista inteira.
-- **Rascunho é por conversa, mas só em memória:** fechar o app descarta o texto
-  não enviado; ele não vai para o `localStorage` nem para a outbox.
+- **Paginação de notas:** o chat carrega 50 notas por página e busca as antigas
+  sob demanda; a rolagem preservada no retorno do chat continua coberta.
+- **Rascunho persistido por conta e conversa:** o texto não enviado fica no
+  `localStorage` e sobrevive a reload; ainda não vai para a outbox nem para a
+  nuvem.
 - **Markdown da v1:** sem imagens, tabelas, task lists, highlight, índice, preview
   de links ou split view. HTML bruto é literal, por segurança.
 - **Sem atalhos de formatação:** a toolbar cobre negrito, itálico, riscado,
@@ -478,7 +480,7 @@ constraint messages_chat_owner_fk
 
 ## 15. Regressões cobertas
 
-Em `tests/parity.test.mjs`, os cenários que exercitam este caminho incluem:
+Em `tests/*.test.mjs`, os cenários que exercitam este caminho incluem:
 
 - "mantém o formato de `nomande.data` ao criar e editar";
 - "cria conversa, abre o chat, envia nota e volta";
@@ -488,16 +490,21 @@ Em `tests/parity.test.mjs`, os cenários que exercitam este caminho incluem:
 - "editor aceita multilinha, prévia, toolbar e rascunho por conversa";
 - "edição de nota aceita Markdown multilinha";
 - "conteúdo remoto ou importado renderiza Markdown sem XSS";
+- "exportação e importação preservam Markdown e bloqueiam XSS";
+- "rotação para paisagem mantém chat e envio";
+- "Voltar fecha modal e preserva rascunho em prévia";
+- "abas do editor e folha de ações funcionam por teclado";
+- "falha de gravação mostra toast e mantém estado anterior";
 - "outbox compacta, merge LWW vence e tombstones removem";
 - "edição local durante o pull não é perdida";
 - "cursor não avança se a gravação local falhar";
 - "flush em voo não grava depois da troca de namespace".
 
-Para rodar: `npm test` (suíte completa com **43 testes**).
+Para rodar: `npm test` (suíte completa com **73 testes**).
 
 ## 16. Estado da implementação e validação
 
-A Feature 4 (F4.0–F4.10) está concluída. A suíte `npm test` tem **43 testes**,
+A Feature 4 (F4.0–F4.10) está concluída. A suíte `npm test` tem **73 testes**,
 todos passando, incluindo os cenários de Markdown, XSS, editor multilinha,
 edição, conteúdo importado/remoto e sync. Nenhuma alteração foi feita em
 `DATA_VERSION`, chaves, outbox, cursores, LWW, tombstones, RLS, schema ou

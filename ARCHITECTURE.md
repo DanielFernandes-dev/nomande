@@ -355,7 +355,7 @@ A suíte usa `playwright-core` com o Chrome do sistema, apenas como `devDependen
 - exportação/importação;
 - validação de transições e parâmetros.
 
-Estado atual: **65/65 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
+Estado atual: **73/73 testes passando**. A validação com Supabase real, Google OAuth e dois aparelhos depende das credenciais e do Galaxy A05.
 
 ---
 

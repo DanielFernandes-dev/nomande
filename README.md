@@ -568,7 +568,7 @@ npm run check:imports
 npm run measure:chat
 ```
 
-A suíte serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, paginação de notas, rascunhos por conta, falha de gravação com toast, importação remapeada/reconciliada, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos), corridas de troca de conta e navegação por teclado nas abas/folha de ações. Estado atual: **65/65 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
+A suíte serve `src-tauri/dist/` localmente e é dividida por domínio em `tests/ui-flows`, `markdown`, `data`, `auth`, `sync` e `storage`, com o harness em `tests/helpers/harness.mjs`. Cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, paginação de notas, rascunhos por conta, falha de gravação com toast, importação remapeada/reconciliada, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos), corridas de troca de conta, navegação por teclado nas abas/folha de ações, rotação para paisagem, Voltar com modal/prévia e exportação/importação Markdown+XSS. Estado atual: **73/73 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
 
 ### Build Android
 
@@ -623,7 +623,7 @@ Regras do projeto:
 - Não adicionar dependências de runtime; `playwright-core` é apenas `devDependency`.
 - Preservar os comportamentos listados em **Funcionalidades atuais** e as chaves de dados.
 - Escapar conteúdo do usuário (`escapeHtml`/`textContent`) e validar importações.
-- Atualizar/adicionar testes em `tests/parity.test.mjs` quando o comportamento mudar.
+- Atualizar/adicionar testes em `tests/<domínio>.test.mjs` (e utilitários em `tests/helpers/`) quando o comportamento mudar.
 - Não fazer `git commit` nem `git push` sem pedido explícito.
 
 ### Adicionando uma tela ou overlay

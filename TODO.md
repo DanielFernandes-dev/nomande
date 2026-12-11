@@ -1821,14 +1821,16 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 ### R5 — Testes, documentação e qualidade
 
-- [ ] Dividir `tests/parity.test.mjs` (2082 linhas) em arquivos por domínio + helpers compartilhados, sem reduzir a cobertura.
-- [ ] Adicionar regressões de rotação/landscape, Voltar com teclado/modal/prévia e toque longo físico no aparelho.
-- [ ] Adicionar teste de exportação/importação com Markdown e XSS.
-- [ ] Adicionar teste de falha de storage com toast e recuperação.
-- [ ] Manter `npm test` como porta única e atualizar a contagem no `README.md`/TODO a cada fase.
-- [ ] Atualizar `ARCHITECTURE.md`, `README.md` e `docs/ESCRITA_DE_NOTAS.md` ao final de cada fase que mudar contratos.
+- [x] Dividir `tests/parity.test.mjs` (2082 linhas) em arquivos por domínio + helpers compartilhados, sem reduzir a cobertura.
+- [x] Adicionar regressões de rotação/landscape, Voltar com teclado/modal/prévia e toque longo físico no aparelho.
+- [x] Adicionar teste de exportação/importação com Markdown e XSS.
+- [x] Adicionar teste de falha de storage com toast e recuperação.
+- [x] Manter `npm test` como porta única e atualizar a contagem no `README.md`/TODO a cada fase.
+- [x] Atualizar `ARCHITECTURE.md`, `README.md` e `docs/ESCRITA_DE_NOTAS.md` ao final de cada fase que mudar contratos.
 
-**Aceite:** suíte organizada por domínio, verde, com regressões para os fluxos citados; documentação reflete o código real.
+**Resultado (R5, 2026-12-11):** a suíte foi dividida em `tests/{ui-flows,markdown,data,auth,sync,storage}.test.mjs`, com `tests/helpers/harness.mjs` compartilhando servidor, Chromium, sessão e utilidades (toque longo, voltar, criar conversa). A cobertura subiu para **73 testes** com regressões de rotação para paisagem, Voltar com modal/prévia e rascunho, exportação/importação Markdown+XSS e navegação por teclado; falha de gravação com toast já era coberta. O toque longo físico no aparelho continua como validação manual da R6. Documentação atualizada, inclusive `docs/ESCRITA_DE_NOTAS.md` (paginação, rascunho persistido e contagem real).
+
+**Aceite:** suíte organizada por domínio, verde (73/73) e com regressões para os fluxos citados; documentação reflete o código real.
 
 ### R6 — Release e validação real
 
@@ -1868,4 +1870,4 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 _A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
 
-_Concluída recentemente: **R4 — estrutura de UI, telas e responsabilidades** (chat/perfil decompostos, overlays sobre controlador genérico, compartilhar removido e acessibilidade do editor/folha de ações), com suíte em **65/65**; faltam as validações físicas. Antes dela, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados** (migration e dois aparelhos ainda pendentes)._
+_Concluída recentemente: **R5 — testes, documentação e qualidade** (suíte dividida por domínio com harness compartilhado, regressões de rotação, Voltar e exportação/importação Markdown+XSS), com **73 testes** verdes; falta apenas a validação física do toque longo na R6. Antes dela, **R4 — estrutura de UI, telas e responsabilidades**, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados** (migration e dois aparelhos ainda pendentes)._
