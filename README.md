@@ -22,13 +22,15 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 - Voltar para a lista preservando busca e rolagem.
 - Perfil com contagem de conversas e notas.
 
+A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `localStorage`; a UI nunca espera o Supabase, e a outbox é preenchida depois. Nota vazia ou só com espaços não é criada. Enviar uma nota atualiza `chat.updated_at` e sobe a conversa na lista; editar ou excluir uma nota **não** muda a posição da conversa. Excluir uma nota é imediato na tela e lógico na nuvem (tombstone); excluir uma conversa também enfileira os tombstones das notas e tags dela.
+
 ### Markdown nas notas
 
 - Campo multilinha: **Enter/Shift+Enter** quebram linha, **Ctrl/Cmd+Enter** envia; o botão de envio continua funcionando.
 - Abas **Escrever/Prévia** e toolbar básica (negrito, itálico, riscado, título, lista, citação, código e link).
 - Sintaxe da v1: títulos `#`–`######`, negrito, itálico, riscado, listas, citação, código inline/bloco, links `http:`/`https:` e `---`.
 - O `content` continua sendo Markdown puro; o HTML é gerado só na tela e sempre sanitizado (sem imagens, tabelas, task lists ou HTML interpretado).
-- Rascunho em memória por conversa; editar nota também aceita Markdown multilinha.
+- Rascunho persistido por conta e conversa em `nomande.drafts.<uid>` (Markdown puro): restaurado ao abrir e apagado ao enviar; não vai para a outbox nem para a nuvem. Editar nota também aceita Markdown multilinha.
 - Links abrem fora do WebView e o app funciona offline.
 
 ### Editar e excluir
@@ -361,6 +363,8 @@ Em todas: o destino é gravado, relido e conferido antes de a decisão valer; em
 - Push condicional: `update`/`delete` usam `where id = ? and revision = baseRevision`; `create` trata `23505` como conflito. O caminho `upsert` continua existindo só para operações sem revisão conhecida.
 - `user_id` vem do uid ativo, nunca do registro local. A ordem `chats` → `messages` → `tags` garante a FK; notas/tags cujo pai não existe localmente são ignoradas.
 - Depois de uma confirmação, a revisão do servidor é gravada em `nomande.revisions.<uid>` e a operação é removida pelo `opId`. Em conflito, a operação conflitante sai da outbox e o retrato remoto vai para `nomande.conflicts.<uid>`; a versão local continua ativa e o pull ignora esse registro até uma resolução explícita.
+- Resposta do push: `{ status: "applied", row }` ou `{ status: "conflict", row, reason }`, com `reason` em `revision`, `exists`, `deleted` ou `missing`. O log de conflitos guarda `{ version: 1, items: [{ id, table, recordId, reason, local, remote, baseRevision, at }] }`.
+- Resolver um conflito exige uma operação explícita (`update` com `baseRevision` igual à revisão remota, ou `restore`) e reler a linha, porque o cursor pode já ter passado por ela; o log não é apagado automaticamente.
 - Merge: tombstone de conversa remove também notas/tags locais; LWW é por registro inteiro; listas são ordenadas por `created_at`.
 
 **Constantes**
@@ -399,6 +403,8 @@ Migration: [`supabase/migrations/0001_accounts_and_sync.sql`](supabase/migration
 - RLS habilitado em todas; as policies exigem `user_id = auth.uid()` e, nos filhos, que a conversa pertença ao mesmo usuário. `authenticated` recebe grants; `anon` não tem acesso às tabelas.
 
 Invariantes: `updated_at` e `revision` são do servidor (o cliente não força uma versão mais nova); `user_id` deve ser o `auth.uid()`; a conversa precisa existir antes dos filhos; exclusão é lógica; `id` é PK global por tabela; o pull é filtrado pelo RLS, não por um `user_id` explícito. O SQL Editor do Supabase ignora RLS — use-o para inspecionar dados, não para provar isolamento.
+
+**Rollout e recuperação da `0002`:** faça backup do banco e revise a migration; aplique em desenvolvimento e valide com dois clientes; aplique em produção **antes** de publicar uma build que envie `baseRevision`; clientes antigos continuam via `upsert` (sem detecção de conflito) até atualizar. Para reverter: remover os triggers/função novos, recriar `touch_updated_at` e só então remover as colunas `revision` — guarde backup, porque a remoção perde a base de conflito.
 
 ### Regras de dependência
 
@@ -441,6 +447,7 @@ main.js   →  tudo (composição, auth, sync e sessão)
 | `nomande.data.<uid>` | Cache da conta. | Logout / limpeza do app. |
 | `nomande.outbox.<uid>` | Operações pendentes da conta. | Logout / limpeza do app. |
 | `nomande.lastSync.<uid>` | Cursores de pull por tabela. | Logout / reset de cursor. |
+| `nomande.revisions.<uid>` | Revisão de servidor conhecida por registro (`chats/messages/tags`), usada como `baseRevision` no próximo push. Não entra em backup nem em `nomande.data`. | Logout / limpeza do app (ou preservada na recovery). |
 | `nomande.drafts.<uid>` | Rascunhos do compositor por conversa (Markdown puro). | Logout da conta ou envio/limpeza explícita. |
 | `nomande.importPending.<uid>` | Marca que uma importação autoritativa ainda precisa reconciliar exclusões remotas. | Limpa após reconciliação/push bem-sucedido. |
 | `nomande.recovery.<uid>` | Cópia de dados, outbox, revisões, conflitos e flag de importação preservada no logout com pendências. | Restauração na mesma conta ou descarte explícito. |
@@ -461,13 +468,26 @@ main.js   →  tudo (composição, auth, sync e sessão)
 
 **Não renomeie nem remova as chaves antigas sem manter a migração.** O formato continua compatível com backups já exportados; dados inválidos no `localStorage` caem no estado padrão sem quebrar a UI.
 
+### Modelo da nota e invariantes
+
+Uma nota (“message” no código) tem `id` gerado no cliente (`text` PK global), `content` em **Markdown puro**, `is_own`, `created_at` (ordem e hora exibida) e `updated_at` (versão usada no LWW). `messages` é um objeto `chatId → array`, e toda nota pertence a uma conversa.
+
+- **Enviar:** faz `trim`, ignora vazio/só espaços, grava localmente, atualiza `chat.updated_at` (a conversa sobe na lista) e enfileira `messages` + `chats` na outbox. O campo só é limpo depois que a gravação local confirma.
+- **Editar:** atualiza `content` e `updated_at`; não altera `created_at` nem `chat.updated_at`.
+- **Excluir:** registra a intenção na outbox **antes** de remover a nota (para guardar o último estado no payload) e some da tela na hora. Na nuvem a exclusão é lógica (tombstone); a chave do chat pode permanecer com array vazio.
+- **Cascata:** excluir a conversa enfileira `delete` de notas e tags e limpa as listas locais; no pull, o tombstone da conversa remove os filhos.
+- **Ordem:** notas são ordenadas por `created_at`; conversas, por `updated_at` decrescente. Enviar sobe a conversa; editar/excluir nota não.
+- **Paginação:** o chat carrega **50 notas por página** e busca as antigas sob demanda, preservando a rolagem ao voltar.
+- **Falha de gravação:** o storage relê e compara o valor gravado; se divergir, restaura o anterior e retorna falha. O app mostra toast e mantém o estado anterior (coberto por regressão).
+
 ### Limitações conhecidas (contas e sync)
 
-- A sincronização entre dois aparelhos físicos ainda não foi validada fisicamente; o backend foi validado com dois usuários temporários, CRUD autenticado e RLS.
-- O APK release assinado é gerado, mas o aparelho de validação usa a build debug. Instalar release sobre debug normalmente exige desinstalar (apaga cache local e sessão; a nuvem permanece).
+- A sincronização entre dois aparelhos físicos ainda não foi validada; o backend foi validado com dois usuários temporários, CRUD autenticado e RLS.
+- O APK release assinado foi gerado e instalado por cima da debug com `adb install -r` no Galaxy A05, preservando dados e sessão; login, sync, offline, cold start, rotação e Voltar foram validados. Faltam exportar/importar e o logout real no aparelho.
+- A migration `0002_sync_revision.sql` foi aplicada e verificada no projeto de produção (`revision` default 1, triggers e índices). A validação local com dois clientes de teste continua pendente porque o Docker/stack Supabase não está disponível neste ambiente.
 - LWW é por registro inteiro, sem merge por campo nem tela de resolução de conflito. Empate de `updated_at` mantém o local.
-- Conflitos de revisão preservam a versão local, registram a remota em `nomande.conflicts.<uid>` e só aparecem como contagem no Perfil; a resolução exige uma edição explícita posterior. A migration `0002` precisa ser aplicada e revisada antes de uma build que envie `baseRevision` a valer plenamente.
-- Clientes antigos continuam funcionando com upsert sem `baseRevision`; nesse caminho não há detecção de conflito e o risco de LWW antigo permanece até a atualização.
+- Conflitos de revisão preservam a versão local, registram a remota em `nomande.conflicts.<uid>` e só aparecem como contagem no Perfil; a resolução exige uma edição explícita posterior. Enquanto houver conflito, o pull ignora aquele registro para não sobrescrever o estado local.
+- Contrato de sync (aplicado pela migration `0002`): `revision bigint` monotônica por registro, `updated_at`/`revision` definidos pelo servidor (`bump_revision`), push condicional com `baseRevision` (`create`/`update`/`delete`/`restore`; `upsert` só para operações legadas sem base). Ordem segura de rollout: backup → aplicar `0002` → publicar build com `baseRevision`; clientes antigos seguem com `upsert` sem detecção de conflito até atualizar.
 - Tombstones não são revividos automaticamente pelo upsert e não têm retenção/limpeza.
 - `id` é PK global por tabela. A importação remapeia ids que já existem em outras contas locais; se um id importado já existir no servidor em outra conta, o push trata como conflito explícito.
 - Importação é autoritativa para a conta ativa: após importar, o sync tenta marcar no servidor como excluídas as linhas remotas que não existem no backup. Se essa reconciliação não puder completar, o app não avança o estado como concluído.
@@ -475,6 +495,15 @@ main.js   →  tudo (composição, auth, sync e sessão)
 - O retry de sync é exponencial, mas sem jitter e sem indicador de progresso além do status.
 - Se o relógio local estiver errado, a ordenação local pode ficar estranha até a resposta do servidor; a regra de desempate é manter o local.
 - Criptografia em repouso não foi implementada (decisão R3). O acesso depende do sandbox do SO; a sessão fica no keyring nativo (ou memória no desktop quando o keyring falha). Para implementar: chave por conta no keyring, rotação/recuperação, migração do formato e impacto no backup/exportação.
+
+### Limitações de escrita e Markdown
+
+- **Markdown da v1:** sem imagens, tabelas, task lists, highlight, índice, preview de links ou split view. HTML bruto é sempre texto literal.
+- **Sem atalhos de formatação:** a toolbar cobre negrito, itálico, riscado, título, lista, citação, código e link; `Ctrl+B`/`Ctrl+I` não existem.
+- **Tema único:** somente o tema escuro atual, sem alternância claro/escuro nem `prefers-color-scheme`.
+- **Notas antigas:** quem já usava `#`, `*`, `-` etc. como texto passa a vê-los formatados; o backup preserva o Markdown original.
+- **Rascunhos** ficam por conta/conversa no `localStorage` e não são sincronizados nem enviados à nuvem.
+- **Sem anexos, menções, reações ou edição colaborativa.** Uma nota não tem limite de tamanho no cliente; o limite prático é o `localStorage` e o campo `text` do Postgres.
 
 ### Diagnóstico e operação
 
@@ -523,6 +552,72 @@ adb logcat | grep -iE "nomande|tauri|keyring|supabase|chromium|error"
 ### Testes e validação
 
 A suíte e o comando estão em [Testes](#testes). Ela serve `src-tauri/dist/` localmente e cobre paridade dos fluxos, migração e formato de `nomande.data`, overlays e History API, gate de autenticação, namespace por conta, callback/deep link, outbox, merge LWW, tombstones, logout, segurança de conteúdo, exportação/importação e validação de transições/parâmetros.
+
+### Roteiro de validação manual
+
+Complementa o `npm test`; cobre o que só aparece no WebView real, no teclado virtual e nos gestos do aparelho.
+
+**Preparação**
+
+- Confirmar a porta ADB atual (`adb devices`); ela muda quando o Wi-Fi é reciclado.
+- Rodar `npm test` e `npm run check:imports` antes do build.
+- Confirmar que a migration `0002_sync_revision.sql` foi aplicada **antes** de instalar uma build que envie `baseRevision`.
+- Buildar a variante correta (`--debug` ou release) e instalar com `adb install -r`; release sobre debug pode exigir desinstalar (apaga cache/sessão locais).
+- Abrir o app e conferir console/logcat.
+
+**Android — fluxos principais**
+
+- Login Google real, callback e restauração da sessão após fechar/reabrir.
+- Criar conversa, abrir, enviar nota e voltar para a lista.
+- Editar e excluir nota pelo toque longo físico; cancelar e confirmar.
+- Criar, aplicar e remover tag; busca filtra e sobrevive ao retorno do chat.
+- Perfil com as contagens corretas.
+- Markdown: escrever, alternar Escrever/Prévia, usar a toolbar e enviar.
+- Enter/Shift+Enter quebram linha; Ctrl/Cmd+Enter envia; o botão de envio funciona.
+- Edição de nota aceita múltiplas linhas e preserva o Markdown original.
+- Com o teclado virtual aberto, composer e textarea continuam visíveis.
+- Bloco de código e URL longa rolam no próprio elemento, sem overflow horizontal.
+- Link `http:`/`https:` abre no navegador do sistema sem navegar o WebView.
+- HTML bruto/XSS aparece como texto e não executa.
+- Nota criada/editada/excluída offline entra na fila e sincroniza ao voltar a rede.
+- Persistência após reload e após `am force-stop` + relançamento.
+- Backup: exportar, importar e conferir que o Markdown cru foi preservado.
+- Logout: “Sair e guardar” e “Sair e descartar” com pendências na outbox.
+- Login em outra conta não mostra dados da conta anterior.
+
+**Sincronização entre dois aparelhos**
+
+- Editar uma nota no aparelho A e confirmar que o B recebe a versão nova no próximo ciclo.
+- Excluir uma conversa no A, deixar o B offline, editar a mesma conversa no B e religar: o tombstone do A não pode ser ressuscitado.
+- Editar a mesma nota nos dois aparelhos: o conflito aparece como contagem no Perfil, a versão local permanece e a remota fica em `nomande.conflicts.<uid>`.
+- Após um conflito, o pull não sobrescreve o registro local.
+- Sair com outbox pendente, entrar de novo na mesma conta e confirmar que as operações continuam e sincronizam.
+- Confirmar que uma build antiga (sem `baseRevision`) continua sincronizando após a migration.
+
+**Sessão e logout**
+
+- Sair com pendências e escolher **guardar**: reentrar na mesma conta e confirmar dados, outbox e conflitos.
+- Sair com pendências e escolher **descartar**: a recuperação daquela conta some e outra conta guardada continua intacta.
+- Provocar conflito, sair guardando e reentrar: o conflito continua no log e o pull não sobrescreve a versão local.
+- Deixar a rede cair durante a renovação de sessão expirada: a outbox permanece e o app continua utilizável offline.
+- Revogar a sessão no Supabase: o app volta ao login sem apagar `nomande.data.<uid>`/`nomande.outbox.<uid>`.
+
+**Navegação e layout**
+
+- Botão Voltar fecha teclado, modal/prévia, overlay e só depois troca de tela.
+- Rotação/landscape mantém composer, mensagens e overlays utilizáveis.
+- Rolagem da lista e do chat preserva a posição ao voltar.
+- Tema escuro mantém contraste de texto, links, código e placeholders.
+
+**Desktop (quando o alvo for reativado)**
+
+- Login, callback e restauração da sessão (keyring ou fallback documentado).
+- Navegação por telas, overlays e History API.
+- Criar/editar/excluir conversa e nota; Markdown e prévia.
+- Sync, logout e limpeza do cache da conta.
+- Janela redimensionada (900×620, 1024×700, 1440×900) sem overflow horizontal.
+
+**Registro:** anotar data, aparelho/navegador, build, porta ADB e resultados no `TODO.md`; registrar falhas com passos de reprodução, console/logcat e se houve perda de dados.
 
 ### Build e validação no aparelho
 

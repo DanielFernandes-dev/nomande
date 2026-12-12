@@ -724,7 +724,7 @@ Problema atual: o upsert envia `deleted_at: null`, podendo reativar um registro 
 - [x] Definir a resposta de conflito com as versões envolvidas.
 - [x] Preservar as duas versões quando não for possível conciliar automaticamente. (local ativo + remoto no log de conflitos)
 - [ ] Fazer a resolução posterior gerar uma nova operação explícita. (documentado; tela/resolução guiada fica para outra fase)
-- [x] Documentar o contrato antes de alterar tabela, migration ou motor de sync. ([`docs/SYNC_REVISAO.md`](docs/SYNC_REVISAO.md))
+- [x] Documentar o contrato antes de alterar tabela, migration ou motor de sync. (README, “Conta, sessão e sincronização” e “Modelo remoto”)
 - [ ] Validar primeiro em ambiente de desenvolvimento. (Docker/stack local indisponível)
 - [x] Não perder edições locais feitas durante o pull: o merge é aplicado sobre o estado atual, relido de forma síncrona com a gravação. (regressão coberta por teste)
 
@@ -913,7 +913,7 @@ src-tauri/dist/js/
 
 - [x] Preservar as tabelas `profiles`, `chats`, `messages` e `tags`.
 - [x] Avaliar `revision`, mecanismos de conflito, registro de operações, índices incrementais e retenção de tombstones.
-- [x] Definir o contrato de escrita/atualização antes de alterar o schema ([`docs/SYNC_REVISAO.md`](docs/SYNC_REVISAO.md)).
+- [x] Definir o contrato de escrita/atualização antes de alterar o schema (README, “Conta, sessão e sincronização” e “Modelo remoto”).
 
 **Achado confirmado (2026-12-07):** o LWW compara o `updated_at` do cliente com o do servidor (o trigger sobrescreve com `now()`); relógios diferentes podem fazer uma edição local recente perder para uma linha remota mais antiga. A corrida de escrita local durante o pull foi corrigida na F2.15; na R1 o contrato passou a usar `revision` monotônica do servidor, `baseRevision` no push condicional e conflito explícito.
 
@@ -1328,7 +1328,7 @@ export const appFlow = {
 
 **Status:** ✅ concluída em 2026-12-09 — F4.0 a F4.10 implementadas, com suíte em **43/43** e validação no Galaxy A05 e no desktop. Nenhuma mudança de schema, `DATA_VERSION`, outbox, cursores, LWW ou tombstones.
 **Prioridade:** 4 (pode começar depois de fechar a F2.19 ou em paralelo, desde que não toque no contrato de sync)
-**Referências:** `docs/ESCRITA_DE_NOTAS.md`, `README.md` (conta/sync/persistência) e este checklist
+**Referências:** `README.md` (conta/sync/persistência, modelo da nota e limitações) e este checklist
 **Objetivo:** permitir escrever, editar e visualizar Markdown dentro das notas, mantendo o `content` como texto Markdown puro, o armazenamento local-first, a outbox, o LWW/tombstones e a compatibilidade com notas e backups antigos.
 
 > **Regras desta frente:**
@@ -1623,7 +1623,7 @@ HTML seguro → .message-text / prévia
 - [x] Medir renderização de notas longas; memoizar se necessário.
 - [x] Revisar acessibilidade do editor (foco, labels, abas).
 - [x] Atualizar a contagem de testes no `README.md` e neste TODO.
-- [x] Revisar o `docs/ESCRITA_DE_NOTAS.md` para refletir o novo fluxo.
+- [x] Revisar o `README.md` (modelo da nota, renderização e limitações) para refletir o novo fluxo.
 
 **Aceite:** suíte verde, sem regressão de segurança, performance aceitável e documentação sincronizada.
 
@@ -1704,21 +1704,21 @@ HTML seguro → .message-text / prévia
 ## Pendências imediatas
 
 1. **Sync entre dois aparelhos:** validar fisicamente com duas instalações (backend/RLS já validados com dois usuários temporários).
-2. **Logout real no aparelho:** executar a saída (apaga o cache local) e validar o caminho “Sair e guardar/descartar” com pendências na outbox.
-3. **Keyring no desktop:** validar persistência e restauração da sessão fora do Android.
-4. **APK release assinado:** decidir sobre desinstalar a build debug para instalar a release (a nuvem preserva os dados; o cache local e a sessão são apagados).
-5. **F2.19 — `revision` e conflitos:** definir contrato de escrita (`revision`, `baseRevision`, resposta de conflito) e migrations incrementais antes de produção.
+2. **Logout real no aparelho:** executar a saída (apaga o cache local) e validar “Sair e guardar/descartar” com pendências na outbox.
+3. **Exportar/importar no aparelho:** executar o fluxo completo no release e conferir a preservação do Markdown cru.
+4. **Sessão revogada com outbox:** revogar no Supabase e confirmar que o app volta ao login sem apagar dados/outbox.
+5. **Keyring no desktop:** **fora do escopo por decisão** — por ora o app é somente para celular; reavaliar se o alvo mudar.
 6. **Porta ADB:** solicitar a porta atual antes de qualquer build/instalação; ela muda quando o Wi-Fi é reciclado.
 
-_A ordem de execução, as fases e os critérios de aceite estão no plano de refatoração abaixo._
+_O checklist manual completo (preparação, fluxos Android, dois aparelhos, sessão/logout, navegação e desktop) fica no `README.md`, em “Roteiro de validação manual”. A migration `0002` foi aplicada e verificada em produção; o release assinado foi instalado e validado no Galaxy A05._
 
 ---
 
 ## Plano de refatoração — consolidação pós-Feature 4
 
-**Status:** 🚧 em andamento — R0 concluída em 2026-12-09; R1 implementada localmente em 2026-12-10, aguardando validação da migration e de dois aparelhos; R2–R6 pendentes
+**Status:** ✅ concluído — R0–R6 executadas; R6 validou o release no Galaxy A05 e encerrou com pendências de validação física registradas abaixo.
 **Prioridade:** 5 (depois da F4; absorve a conclusão da F2.19–F2.21)
-**Referências:** `README.md` (Conta/sync, limitações conhecidas), `docs/ESCRITA_DE_NOTAS.md` (limitações e invariantes), `docs/VALIDACAO_MANUAL.md`, `ARCHITECTURE.md`, seção “Refatoração planejada — F2.14 a F2.21” e este TODO
+**Referências:** `README.md` (conta/sync, modelo da nota, limitações e roteiro de validação manual), `ARCHITECTURE.md`, seção “Refatoração planejada — F2.14 a F2.21” e este TODO
 **Objetivo:** reduzir o risco de perda de dados e a dívida estrutural sem mudar o comportamento visível, preservando o `content` como Markdown puro, o local-first, a outbox, o LWW/tombstones e a compatibilidade com dados e backups existentes.
 
 > **Base persistente (2026-12-09):**
@@ -1744,7 +1744,7 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 - [x] Revisar os imports reais e comparar com as regras de dependência do `README.md`/`ARCHITECTURE.md`; divergências registradas e guardrail criado em `npm run check:imports` (`43` arquivos, `0` violações).
 - [x] Medir a abertura do chat e a renderização de uma conversa longa (200 notas): **713–736 ms** no Chromium headless (420×820), mediana de ~716 ms; `scrollHeight` de 20.989 px e 160 elementos Markdown renderizados. Reproduzível com `npm run measure:chat`.
 - [x] Congelar os contratos que não podem mudar nesta frente: formato de `nomande.data` (versão 1), Markdown cru no `content`, chaves da outbox/cursores, RLS e LWW/tombstones.
-- [x] Criar um checklist manual curto para Android: [`docs/VALIDACAO_MANUAL.md`](docs/VALIDACAO_MANUAL.md), cobrindo rotação/landscape, Voltar com teclado/modal/prévia, toque longo físico, exportar/importar e desktop.
+- [x] Criar um checklist manual curto para Android, absorvido no `README.md` (“Roteiro de validação manual”), cobrindo rotação/landscape, Voltar com teclado/modal/prévia, toque longo físico, exportar/importar e desktop.
 - [x] Garantir que `git diff --check` e a revisão de segredos entram no fechamento de cada fase (regra registrada; executar em toda fase).
 
 **Contratos congelados na R0:**
@@ -1761,8 +1761,8 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 
 > Os checkboxes detalhados de schema, conflito e segurança continuam na seção “Refatoração planejada — F2.14 a F2.21”. Esta fase ordena a execução e registra o aceite.
 
-- [x] Definir o contrato de versão: `revision` monotônica, `baseRevision`, `updated_at` do servidor, `deleted_at` e resposta explícita de conflito. Registrado em [`docs/SYNC_REVISAO.md`](docs/SYNC_REVISAO.md).
-- [x] Criar migration incremental com `revision` e os índices necessários; instruções de aplicação e recuperação em [`supabase/migrations/0002_sync_revision.sql`](supabase/migrations/0002_sync_revision.sql) (não aplicada em produção).
+- [x] Definir o contrato de versão: `revision` monotônica, `baseRevision`, `updated_at` do servidor, `deleted_at` e resposta explícita de conflito. Registrado no `README.md` (“Conta, sessão e sincronização” e “Modelo remoto”).
+- [x] Criar migration incremental com `revision` e os índices necessários; instruções de aplicação e recuperação em [`supabase/migrations/0002_sync_revision.sql`](supabase/migrations/0002_sync_revision.sql) (aplicada e verificada em produção em 2026-12-11).
 - [ ] Validar a `0002` em desenvolvimento com dois clientes de teste (Docker/stack Supabase local indisponível na execução).
 - [x] Implementar conflito explícito no push condicional, preservando a versão local e registrando a remota em `nomande.conflicts.<uid>`.
 - [x] Versionar a outbox por operação e conta; remover a operação só após confirmação remota ou conflito explícito.
@@ -1772,11 +1772,11 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 - [x] Testar que uma exclusão remota (tombstone) não é ressuscitada por uma edição/upsert local.
 - [x] Adicionar testes de retry/backoff, conflito local/remoto, falha de rede, abort e migração da outbox.
 - [ ] Validar fisicamente a sincronização entre dois aparelhos e a sessão revogada com outbox pendente no aparelho.
-- [x] Atualizar `README.md`, `ARCHITECTURE.md`, `docs/SYNC_REVISAO.md` e este TODO com o contrato final.
+- [x] Atualizar `README.md`, `ARCHITECTURE.md` e este TODO com o contrato final.
 
-**Resultado (R1, 2026-12-10):** outbox v2 com migração automática da v1, confirmação por `opId`, push condicional (`revision`/`baseRevision`), conflito explícito com log por conta, pull que preserva operações pendentes e grava revisões, abort no `stop()` e contagem de conflitos no Perfil. Suíte **53/53** e `check:imports` verdes. Migration e sincronização física continuam pendentes de validação.
+**Resultado (R1, 2026-12-10):** outbox v2 com migração automática da v1, confirmação por `opId`, push condicional (`revision`/`baseRevision`), conflito explícito com log por conta, pull que preserva operações pendentes e grava revisões, abort no `stop()` e contagem de conflitos no Perfil. Suíte **53/53** e `check:imports` verdes. Em 2026-12-11 a `0002` foi aplicada e verificada em produção; falta a validação local com dois clientes e a sincronização física entre dois aparelhos.
 
-**Aceite:** parcial — código e regressões concluídos; faltam a validação da migration/stack Supabase e a sincronização entre dois aparelhos.
+**Aceite:** parcial — código e regressões concluídos; falta a validação local com dois clientes e a sincronização física entre dois aparelhos.
 
 ### R2 — Sessão, logout e isolamento por conta
 
@@ -1826,9 +1826,9 @@ _A ordem de execução, as fases e os critérios de aceite estão no plano de re
 - [x] Adicionar teste de exportação/importação com Markdown e XSS.
 - [x] Adicionar teste de falha de storage com toast e recuperação.
 - [x] Manter `npm test` como porta única e atualizar a contagem no `README.md`/TODO a cada fase.
-- [x] Atualizar `ARCHITECTURE.md`, `README.md` e `docs/ESCRITA_DE_NOTAS.md` ao final de cada fase que mudar contratos.
+- [x] Atualizar `ARCHITECTURE.md` e `README.md` ao final de cada fase que mudar contratos.
 
-**Resultado (R5, 2026-12-11):** a suíte foi dividida em `tests/{ui-flows,markdown,data,auth,sync,storage}.test.mjs`, com `tests/helpers/harness.mjs` compartilhando servidor, Chromium, sessão e utilidades (toque longo, voltar, criar conversa). A cobertura subiu para **73 testes** com regressões de rotação para paisagem, Voltar com modal/prévia e rascunho, exportação/importação Markdown+XSS e navegação por teclado; falha de gravação com toast já era coberta. O toque longo físico no aparelho continua como validação manual da R6. Documentação atualizada, inclusive `docs/ESCRITA_DE_NOTAS.md` (paginação, rascunho persistido e contagem real).
+**Resultado (R5, 2026-12-11):** a suíte foi dividida em `tests/{ui-flows,markdown,data,auth,sync,storage}.test.mjs`, com `tests/helpers/harness.mjs` compartilhando servidor, Chromium, sessão e utilidades (toque longo, voltar, criar conversa). A cobertura subiu para **73 testes** com regressões de rotação para paisagem, Voltar com modal/prévia e rascunho, exportação/importação Markdown+XSS e navegação por teclado; falha de gravação com toast já era coberta. O toque longo físico no aparelho continua como validação manual da R6. Documentação atualizada no `README.md` e no `ARCHITECTURE.md` (paginação, rascunho persistido e contagem real).
 
 **Aceite:** suíte organizada por domínio, verde (73/73) e com regressões para os fluxos citados; documentação reflete o código real.
 
