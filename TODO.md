@@ -1701,6 +1701,318 @@ HTML seguro → .message-text / prévia
 
 ---
 
+## Feature 5 — Compartilhar/encaminhar notas, notas fixadas e teclado (mobile)
+
+**Status:** 📋 planejada — nenhum código alterado até aqui
+**Prioridade:** 6 (próxima feature de produto depois de R0–R6)
+**Dependências:** F4 (Markdown), R1 (sync/outbox), R3 (storage), R4 (navegação)
+**Alvo:** celular (WebView Android). Desktop continua **fora do escopo**.
+**Regras de ouro:** `content` continua Markdown puro; HTML renderizado nunca é persistido; nenhuma migration em produção sem revisão + backup; nenhum commit/push sem pedido explícito.
+
+### 5.1 Objetivo
+
+Transformar os dois botões do canto superior direito do chat em ações reais e corrigir o ciclo de teclado/foco/rolagem:
+
+1. **Compartilhar/encaminhar**: o antigo lápis (`#chat-edit-btn`, inerte) passa a abrir a seleção de notas, com compartilhamento externo e encaminhamento para outras conversas.
+2. **Notas fixadas**: a antiga prancheta (`#chat-summary-btn`, resumo efêmero) passa a abrir as notas fixadas do chat, persistidas e sincronizadas numa entidade própria.
+3. **Teclado**: não abrir sozinho ao entrar no chat; abrir só no toque do composer; permanecer aberto após enviar se já estava aberto; fechar antes de seleção/folhas; repinar a rolagem quando o viewport encolher.
+
+A edição da conversa continua no **toque longo da lista** (Feature 1); ela não volta para o header. O resumo local pode virar **“Resumo rápido”** em menu secundário, sem IA.
+
+### 5.2 Decisões de produto
+
+| Tema | Decisão |
+| --- | --- |
+| Botão esquerdo do par | Sai `#chat-edit-btn`/lápis; entra `#chat-share-btn` com ícone de compartilhar e `aria-label="Compartilhar notas"`. |
+| Botão direito do par | Sai `#chat-summary-btn`/prancheta; entra `#chat-pinned-btn` com ícone de fixar e `aria-label="Notas fixadas"`. |
+| Editar conversa | Continua no toque longo da lista; não é mais ação do header do chat. |
+| Resumo | Deixa de ser botão principal; vira **“Resumo rápido”** em menu secundário (folha de fixadas ou menu do chat). Sem IA, sem promessa de resumo inteligente. |
+| Seleção | Ao tocar em compartilhar, o chat entra em modo de seleção de notas (checkboxes, barra de ações, Voltar cancela). |
+| Compartilhar | Texto **Markdown puro** via `ACTION_SEND`/`EXTRA_TEXT`/`createChooser` no Android. Nunca envia o HTML renderizado. |
+| Encaminhar | Cópia não destrutiva para uma ou mais conversas; novos ids; `is_own: true`; origem intacta; grava local antes da outbox. |
+| Fixar | Entidade separada `pinned_messages`; não altera `updated_at` da nota nem a LWW de `messages`. |
+| Fixar/desafixar | Pelo toque longo da nota e pela folha de fixadas; a folha permite “Ir para nota” e “Desafixar”. |
+| Conteúdo da nota | A fixação referencia a nota; a prévia lê o `content` atual. Editar a nota atualiza a prévia; excluir a nota/chat remove a fixação. |
+| Teclado ao entrar | **Não abre**. O usuário lê primeiro; teclado só no toque explícito no composer. |
+| Teclado ao enviar | Permanece aberto **se já estava aberto**; não abre se o usuário nunca focou o campo. |
+| Overlays | Seleção, folha de compartilhar, folha de fixadas e menu de nota fecham o teclado antes de abrir. Modal de edição de nota foca o campo, como hoje. |
+| Desktop | Fora do escopo. O plugin de share pode ser Android-only, com fallback de navegador para testes. |
+
+### 5.3 Modelo de dados local (`nomande.data` v1)
+
+Adicionar uma chave opcional, **sem bump de versão** (o formato continua v1; ausência = vazio):
+
+```js
+{
+  version: 1,
+  chats: [],
+  messages: { [chatId]: [/* … */] },
+  tags: { [chatId]: [/* … */] },
+  pinned_messages: {
+    [chatId]: [
+      {
+        id: "pin-<messageId>", // determinístico
+        message_id: "<messageId>",
+        created_at: "…",       // momento da fixação
+        updated_at: "…"
+      }
+    ]
+  }
+}
+```
+
+Regras:
+
+- `pinned_messages` não guarda cópia do texto nem HTML; só a referência `message_id`.
+- Um `pinned_messages` ausente é normalizado para `{}` (compatível com dados e backups antigos).
+- `id` determinístico `pin-<messageId>` converge entre aparelhos que fixam a mesma nota. Se já existir revisão remota para esse id (tombstone de uma desafixação anterior), o re-pin usa um `uid()` novo para não ressuscitar o tombstone por engano.
+- A UI deduplica por `message_id` como defesa contra duplicatas criadas offline por dois aparelhos.
+- Excluir nota ou conversa remove as fixações correspondentes localmente e enfileira as exclusões na outbox.
+- Exportação/importação inclui `pinned_messages`; `prepareImportedData` remapeia ids, reescreve `message_id` quando a mensagem for remapeada e descarta fixações órfãs.
+- Backups gerados por builds antigas não têm a chave; a importação trata como vazio. Backups novos lidos por builds antigas perdem as fixações no próximo save (limitação conhecida e aceitável, pois só há uma build em produção).
+
+### 5.4 Modelo remoto — migration `0003_pinned_messages.sql`
+
+Nova tabela no padrão de `messages`/`tags`:
+
+```sql
+create table if not exists public.pinned_messages (
+  id text primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  chat_id text not null,
+  message_id text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz,
+  revision bigint not null default 1,
+  constraint pinned_messages_chat_owner_fk
+    foreign key (chat_id, user_id)
+    references public.chats (id, user_id)
+    on delete cascade
+);
+```
+
+- Índices: `(user_id, updated_at, id)` para o pull e `(chat_id)` para joins/limpeza.
+- Trigger `pinned_messages_bump_revision` com `public.bump_revision()` (criado na `0002`).
+- RLS espelhando `tags`, com verificação adicional de que `message_id` pertence a uma mensagem do próprio usuário.
+- `grant select, insert, update, delete` para `authenticated`; `revoke all` de `anon`.
+- Não criar FK composta para `messages` nesta rodada (a tabela não tem `unique (id, user_id)` e a validação de dono fica na RLS + limpeza local). Documentar a decisão e a alternativa.
+- Preparar o script de reversão (remover policies, trigger, índices e tabela) e o passo a passo de backup/revisão antes de aplicar.
+- **Não aplicar em produção** sem backup, revisão e validação local com dois clientes (quando o stack local estiver disponível).
+
+### 5.5 Sincronização, backup e integridade
+
+- Adicionar `"pinned_messages"` a `SYNC_TABLES` (`core/storage/model.js`) e `TABLES` (`core/sync.js`). Isso propaga para outbox, revisões, conflitos e cursores.
+- Completar os pontos que hoje têm listas explícitas:
+  - `defaultData`, `versionedData`, `normalizeData`, `emptyRevisions` e `mergeData` em `model.js`;
+  - `mergeChats`/`mergeList` em `sync/mergeResolver.js` (forma limpa da fixação + cascata no tombstone de chat);
+  - `indexLocal`, `remoteRow` e `orderOperations` em `sync/pushService.js`;
+  - objeto inicial de `revisions` e qualquer lista de tabelas em `sync/pullService.js`;
+  - `findRow`/`rowPayload` em `sync.js` (o formato aninhado por `chatId` já é compatível com o laço existente).
+- Ordem dos upserts: `chats → messages → tags → pinned_messages`. Ordem das exclusões: `pinned_messages → tags → messages → chats`.
+- `mergeChats` deve apagar `data.pinned_messages[chatId]` quando o chat receber tombstone, além de `messages` e `tags`.
+- `messages.delete` e `chats.delete` precisam varrer e remover as fixações afetadas, registrando `pinned_messages/delete` para cada uma.
+- `prepareImportedData` (`core/storage/importIds.js`): coletar ids de outras contas, detectar duplicatas, remapear `id`, atualizar `message_id` quando a mensagem mudar de id e descartar pin órfão.
+- `summarizeData` pode continuar contando apenas chats/notas/tags; se o perfil for mostrar fixações, adicionar contagem separada sem alterar `hasContent`.
+- Cursores: uma tabela nova começa em `cursorWithOverlap(undefined)`, que já cai no epoch; não há migração de cursor.
+- Outbox v2 não muda de versão; só passa a aceitar a tabela nova (a validação já usa `SYNC_TABLES`).
+
+### 5.6 Fluxo de navegação e telas
+
+Acrescentar ao `appFlow.js` (sem lógica no fluxo):
+
+```js
+chat: {
+  // …
+  on: {
+    back: "chats",
+    openNoteMenu: "menuNote",
+    editNote: "editNote",
+    deleteNote: "confirmNote",
+    openShare: "shareSheet",
+    openPinned: "pinnedNotes",
+  },
+},
+shareSheet:   { type: "overlay", parent: "chat", on: { selectNotes: "selectNotes", dismiss: "chat" } },
+selectNotes:  { type: "overlay", parent: "chat", on: { forward: "forwardNotes", dismiss: "chat" } },
+forwardNotes: { type: "overlay", parent: "chat", on: { confirmed: "chat", dismiss: "selectNotes" } },
+pinnedNotes:  { type: "overlay", parent: "chat", on: { goToMessage: "chat", dismiss: "chat" } },
+```
+
+- `selectNotes` é um overlay **sem DOM próprio**: `onEnter` chama `screens.chat.setSelectionMode(true)` e `onExit` chama `setSelectionMode(false)`. Assim o Voltar do Android cancela a seleção sem sair do chat. `onExit` só esconde a UI; os ids selecionados continuam na tela até confirmar, cancelar de verdade ou reentrar em `selectNotes` (o cancelamento do `forwardNotes` volta para a seleção).
+- `createOverlays` passa a receber `screens` (`main.js`) para o overlay de seleção falar com a tela de chat.
+- `shareSheet`: folha com “Compartilhar a conversa”, “Selecionar notas” e “Cancelar”.
+- `selectNotes`: header vira “Selecionar notas”, composer some, barra inferior com “Compartilhar” e “Encaminhar”. Compartilhar executa o share nativo e volta ao chat; Encaminhar abre `forwardNotes`.
+- `forwardNotes`: lista de conversas com busca; seleção de um ou mais destinos; confirmar chama `actions.messages.forward(...)` e volta ao chat.
+- `pinnedNotes`: folha com as fixadas; “Ir para nota” despacha `goToMessage` para `chat` com `{ chatId, messageId }`; “Desafixar” atualiza a folha sem fechar; estado vazio explica como fixar.
+- `menuNote` ganha a ação **Fixar nota/Desafixar nota** (chama `actions.pins.toggle` e fecha). Não é preciso criar nó novo para o toggle.
+- Manter `aria-label`/`title` coerentes com a ação real e `type="button"`; alvos de toque de pelo menos 44×44 dp.
+- Atualizar/remover o metadado `chat.actions` (hoje `summary: "toast"` e `tags: "dialog"` não são consumidos por `navigate.js`).
+
+### 5.7 Arquivos afetados
+
+| Arquivo | Mudança |
+| --- | --- |
+| `src-tauri/dist/index.html` | Header do chat: novos botões/ícones/rótulos; barra de seleção; viewport com `interactive-widget`. |
+| `src-tauri/dist/css/screens.css` | Alvos de toque, modo de seleção (composer oculto, checkboxes, barra), destaque da nota fixada. |
+| `src-tauri/dist/css/components.css` | Folha de fixadas, lista de conversas para encaminhar, estados vazios. |
+| `src-tauri/dist/js/flows/appFlow.js` | Nós/arestas de share, seleção, encaminhamento e fixadas. |
+| `src-tauri/dist/js/screens/chatScreen.js` | Sem autofocus; `setSelectionMode`, `goToMessage`, share/forward, repin via `visualViewport`. |
+| `src-tauri/dist/js/screens/chat/messagesView.js` | `goToMessage`, carregar páginas até a nota, `isNearBottom`, destaque temporário, seleção por checkbox. |
+| `src-tauri/dist/js/screens/chat/composer.js` | Refoco condicional após enviar, `autoResize` no resize, helpers de foco/blur. |
+| `src-tauri/dist/js/actions/messages.js` | `forward`; cascata de fixações no `delete`; nenhum HTML persistido. |
+| `src-tauri/dist/js/actions/pins.js` | Novo: `pin`, `unpin`, `toggle`, `list`, `removeByMessage`, `removeByChat`. |
+| `src-tauri/dist/js/ui/overlays/notes.js` | Ação Fixar/Desafixar no `menuNote`. |
+| `src-tauri/dist/js/ui/overlays.js` + `overlays/share.js` + `overlays/pins.js` | Novos overlays e injeção de `screens`. |
+| `src-tauri/dist/js/core/share.js` | Wrapper do share nativo com fallback de navegador. |
+| `src-tauri/dist/js/core/storage/model.js` | `SYNC_TABLES`, normalização, merge, revisões e backup de `pinned_messages`. |
+| `src-tauri/dist/js/core/storage/importIds.js` | Remapeamento de pin e descarte de órfãos. |
+| `src-tauri/dist/js/core/storage/dataStore.js` | `getPinned`/`savePinned` (ou equivalente) na fachada. |
+| `src-tauri/dist/js/core/sync.js` | Tabela/ordem, `findRow`, `rowPayload`, `enqueueAll`. |
+| `src-tauri/dist/js/core/sync/{pushService,pullService,mergeResolver}.js` | Suporte à tabela e à cascata. |
+| `supabase/migrations/0003_pinned_messages.sql` | Nova tabela, RLS, trigger, índices, grants e reversão. |
+| `src-tauri/Cargo.toml`, `src-tauri/src/lib.rs`, `src-tauri/capabilities/default.json` | Plugin local de share e permissão. |
+| `src-tauri/gen/android/.../AndroidManifest.xml` | `windowSoftInputMode="adjustResize"`. |
+| `tests/*.test.mjs` | Atualizar formato v1, sync, fluxos, share/pin e teclado. |
+
+### 5.8 Fases de implementação
+
+1. **F5.0 — Linha de base**: rodar a suíte, registrar HEAD e confirmar que `pinned_messages` não existe em nenhum lugar; proteger o comportamento atual com testes antes de mexer.
+2. **F5.1 — Teclado/foco/rolagem**: remover autofocus de entrada, repin via `visualViewport`/`resize`, refoco condicional após envio, `autoResize` no resize, `blur` antes de seleção/folhas, `windowSoftInputMode` e `interactive-widget`. É a fase de menor risco e maior ganho.
+3. **F5.2 — Header e fluxo**: trocar os dois botões, ícones, rótulos, alvos de toque, nós/arestas e testes de navegação. Nenhum botão visível inerte.
+4. **F5.3 — Seleção + compartilhar**: modo de seleção com Voltar cancelando, barra de ações, texto Markdown puro, plugin nativo Android, fallback de navegador e testes.
+5. **F5.4 — Encaminhar**: `actions.messages.forward`, escolha de destinos, novos ids, `is_own: true`, persistência local antes da outbox, testes offline.
+6. **F5.5 — Fixações local + UI**: `pinned_messages` no storage, `actions.pins`, Fixar/Desafixar no toque longo, folha de fixadas, `goToMessage` com paginação e destaque.
+7. **F5.6 — Sync + migration + backup**: tabela remota `0003`, `SYNC_TABLES`, push/pull/merge, cascatas, importação/exportação e testes de dois clientes/mocks.
+8. **F5.7 — Fechamento**: acessibilidade, documentação (`README`/`TODO`/varredura), suíte completa, validação física no aparelho e registro das pendências.
+
+### 5.9 Checklist detalhado
+
+#### (a) Compartilhar e encaminhar
+
+- [ ] Renomear/substituir o header: `#chat-share-btn` e `#chat-pinned-btn`; remover `#chat-edit-btn`/`#chat-summary-btn` e atualizar testes que os citam.
+- [ ] Ícones e rótulos corretos (`Compartilhar notas`, `Notas fixadas`), `type="button"`, `title` e área de toque ≥ 44×44 dp.
+- [ ] `chat.on.openShare`/`openPinned` e nós `shareSheet`, `selectNotes`, `forwardNotes`, `pinnedNotes` no fluxo.
+- [ ] `shareSheet` com “Compartilhar a conversa”, “Selecionar notas” e “Cancelar”; fechar o teclado antes de abrir.
+- [ ] Modo de seleção: classe no `#chat-detail`, checkboxes acessíveis (`aria-checked`), toque na bolha alterna, composer oculto, barra inferior visível, “Selecionar todas”/“Limpar” se couber no escopo.
+- [ ] Voltar do Android, botão do header e Escape cancelam a seleção sem sair do chat.
+- [ ] Compartilhar seleção: ordenar por `created_at`, juntar `content` com `\n\n`, não renderizar HTML, limitar/avisar se a conversa for muito grande.
+- [ ] Compartilhar conversa inteira: mesmo formato Markdown, incluindo todas as notas (não só as 50 renderizadas).
+- [ ] `core/share.js` chama o plugin nativo; fallback `navigator.share` e, se ausente, toast claro (sem falhar em silêncio).
+- [ ] Plugin `tauri-plugin-share` (Rust + Kotlin): `Intent.ACTION_SEND`, `type="text/plain"`, `EXTRA_TEXT`, `Intent.createChooser`, `FLAG_ACTIVITY_NEW_TASK` quando necessário; registrar em `lib.rs` e na capability.
+- [ ] `actions.messages.forward(sourceChatId, messageIds, targetChatIds)`: valida origem/destino, cria cópias com novos ids, `is_own: true`, `created_at/updated_at` agora, preserva o Markdown cru.
+- [ ] Atualizar `updated_at` dos chats de destino; persistir local antes de `changes.record`; enfileirar cada mensagem e cada chat.
+- [ ] Encaminhar para várias conversas é uma operação única para o usuário, mas cada cópia é um registro independente (sem id compartilhado).
+- [ ] Origem intacta: nenhum `updated_at`, conteúdo ou fixação da origem muda.
+- [ ] Funciona offline; se a gravação local falhar, não enfileira e mostra erro.
+- [ ] Folha de destinos com busca por nome, estado vazio, “Nenhuma conversa” e confirmação com quantidade (“Encaminhar 3 notas para 2 conversas”).
+- [ ] Ao concluir, sair da seleção, limpar ids selecionados e mostrar toast.
+
+#### (b) Notas fixadas
+
+- [ ] Adicionar `pinned_messages` a `defaultData`, `versionedData`, `normalizeData` (`{}` quando ausente) e `SYNC_TABLES`.
+- [ ] `defaultData`/`emptyData` e o cache continuam compatíveis com dados antigos; `DATA_VERSION` permanece 1.
+- [ ] `storage.getPinned(chatId)`/`savePinned(chatId, list)` (ou equivalente) na fachada.
+- [ ] `actions.pins.toggle(chatId, messageId)`: fixa se não existe, desafixa se existe; id determinístico; trata re-pin após tombstone com id novo; `created_at` da fixação; `updated_at` agora.
+- [ ] Não alterar `message.updated_at` ao fixar/desafixar; não reescrever `content`.
+- [ ] `menuNote` mostra “Fixar nota” ou “Desafixar nota” conforme o estado; fecha o menu e mostra toast.
+- [ ] `#chat-pinned-btn` abre `pinnedNotes` com prévia sanitizada (reaproveitar `render()`), data e ações “Ir para nota”/“Desafixar”.
+- [ ] Estado vazio explica como fixar; a folha continua utilizável com teclado fechado.
+- [ ] “Ir para nota” fecha a folha, volta ao chat com `{ messageId }`, carrega páginas até a nota e a centraliza com destaque temporário (~1,5 s).
+- [ ] `messagesView.goToMessage` aumenta `windowSize` o suficiente, preserva o estado de paginação por chat e não força o fim depois do resize.
+- [ ] Nota inexistente (corrida de sync): mostrar “Nota não encontrada” e oferecer desafixar; nunca quebrar a tela.
+- [ ] Excluir nota remove as fixações dela; excluir conversa remove todas as fixações do chat; ambas enfileiram `pinned_messages/delete`.
+- [ ] Editar a nota reflete automaticamente na prévia (a fixação referencia a mensagem, não copia o texto).
+- [ ] “Resumo rápido” acessível em menu secundário (folha de fixadas ou menu do chat), usando o resumo local atual; sem IA e sem botão principal.
+
+#### (c) Teclado, foco e rolagem
+
+- [ ] Remover `composer.focus()` do caminho de primeira entrada em `chatScreen.onEnter`; o chat abre com o teclado fechado.
+- [ ] Manter `messages.setScrollTop(scrollHeight)` na primeira entrada (agora sem resize de teclado).
+- [ ] Em reentrada normal, restaurar a rolagem; em reentrada com `messageId`, chamar `goToMessage` em vez de restaurar.
+- [ ] No envio pelo botão, capturar no `pointerdown` se o textarea estava focado e refocar com `focus({ preventScroll: true })` após limpar/autoResize; não abrir teclado se não estava focado.
+- [ ] Ctrl/Cmd+Enter continua mantendo o foco no textarea.
+- [ ] Adicionar `isNearBottom`/`scrollToBottom` ao `messagesView` e um handler de `visualViewport.resize`/`window.resize` que repina somente se o usuário estava no fim antes do resize.
+- [ ] Recalcular `autoResize` quando o viewport/teclado mudar (altura inline antiga não pode cortar o texto).
+- [ ] Fechar o teclado (`blur`) antes de abrir seleção, `shareSheet`, `pinnedNotes`, folha de ações e confirmações.
+- [ ] Modal de edição de nota continua focando o campo; ao fechar, aplicar o contrato definido (não deixar foco em `body` sem intenção).
+- [ ] `AndroidManifest.xml`: definir `android:windowSoftInputMode="adjustResize"`.
+- [ ] `index.html`: avaliar `interactive-widget=resizes-content` junto com `viewport-fit=cover`; validar no WebView real para não duplicar resize.
+- [ ] Remover listeners de resize no `onExit` e não repinar enquanto o usuário estiver lendo o meio da conversa.
+- [ ] Toast/folhas: como o teclado fecha antes, não dependem de inset de IME; validar mesmo assim com Gboard/Samsung Keyboard.
+- [ ] Aumentar alvos de toque do header e da barra de seleção para ≥ 44×44 dp.
+
+#### (d) Sync, migration e backup
+
+- [ ] Criar `supabase/migrations/0003_pinned_messages.sql` no padrão da `0001`/`0002`, com RLS, grants, trigger, índices e script de reversão.
+- [ ] `pinned_messages` em `SYNC_TABLES` e `TABLES`; revisões, conflitos e cursores passam a incluí-la.
+- [ ] `normalizeData` valida `pinned_messages` (objeto de arrays, `id`/`message_id` string), descarta registros inválidos em vez de rejeitar o backup inteiro quando possível.
+- [ ] `mergeData` e `mergeList` tratam a tabela; ordenação por `created_at` como em `messages`/`tags`.
+- [ ] `mergeChats` apaga `pinned_messages[chatId]` no tombstone do chat.
+- [ ] `pushService`: `indexLocal`, `remoteRow` (`chat_id`, `message_id`), `orderOperations` (upserts depois de tags; deletes antes de tags).
+- [ ] `pullService`: inicializar `revisions.pinned_messages` e não quebrar cursores antigos.
+- [ ] `findRow`/`rowPayload` em `sync.js` encontram a fixação pelo formato aninhado e enviam `chat_id`.
+- [ ] `enqueueAll` reenvia `pinned_messages` após importação.
+- [ ] `reconcileImportedRows` inclui a tabela nova (o laço usa `TABLES`).
+- [ ] `prepareImportedData`: remapear id, atualizar `message_id` remapeado, descartar órfãos e contar no relatório de importação.
+- [ ] Backup export/import contém `pinned_messages`; importar backup antigo funciona; importar backup novo com a build nova preserva as fixações.
+- [ ] Teste com dois clientes/mocks: fixar em A, pull em B; desafixar em B, pull em A; conflito de revisão; tombstone de nota/chat.
+- [ ] Nenhuma migration aplicada em produção sem backup + revisão + autorização explícita.
+
+#### (e) Testes, documentação e validação
+
+- [ ] Atualizar `tests/data.test.mjs`: chaves de `nomande.data` passam a incluir `pinned_messages`, versão continua 1, backup/importação preservam a chave.
+- [ ] Atualizar testes que esperam `#chat-edit-btn`/`#chat-summary-btn` ou ausência de `#chat-share-btn`.
+- [ ] Testes headless de teclado: entrada sem foco, envio pelo botão com foco preservado, envio sem foco, resize/re-pin, overlays fechando o teclado.
+- [ ] Testes headless de seleção/compartilhar/encaminhar: seleção, Voltar cancela, forward cria cópias com ids novos e não altera a origem, share recebe Markdown puro.
+- [ ] Testes headless de fixação: pin/unpin persiste após reload, cascata em delete, `goToMessage` carrega página antiga e destaca a nota, folha vazia.
+- [ ] Testes de sync: ordem de push, cascata no pull, tombstone, conflito de revisão, outbox após importação.
+- [ ] Rodar `npm test` (ou script equivalente) e `git diff --check`; se tocar imports, rodar o `check:imports`.
+- [ ] Atualizar `README.md` (comportamento visível), `TODO.md` (este checklist) e `docs/VARREDURA_CHAT_E_TECLADO.md` (decisões e riscos).
+- [ ] Validação física: Galaxy A05 (ou aparelho atual), conversa longa, teclado aberto/fechado, Gboard/Samsung Keyboard, rotação, seleção, share chooser, fixar/ir para nota, dois aparelhos.
+- [ ] Solicitar a **porta ADB atual** antes de qualquer build/instalação.
+- [ ] Nenhum commit/push sem autorização explícita; nenhum segredo/keystore/config.js commitado.
+
+### 5.10 Critérios de aceite
+
+1. Nenhum botão visível do header do chat é inerte; os dois botões fazem exatamente o que o rótulo promete.
+2. Compartilhar envia **Markdown puro** pelo chooser do Android e nunca o HTML renderizado.
+3. Encaminhar cria cópias independentes (`is_own: true`, ids novos) e não altera a origem.
+4. Fixar/desafixar persiste localmente, sobrevive a reload, sincroniza e não muda o `updated_at`/conteúdo da nota.
+5. “Ir para nota” encontra a nota mesmo fora das 50 renderizadas, carrega as páginas necessárias e destaca o alvo.
+6. Excluir nota/chat remove as fixações correspondentes, sem deixar lixo no storage nem na nuvem.
+7. Entrar no chat **não** abre o teclado; enviar pelo botão mantém o teclado se ele já estava aberto; overlays fecham o teclado.
+8. Com o teclado aberto, a última nota continua visível (ou a rolagem é repinada) em retrato e paisagem.
+9. `content` continua Markdown puro em todas as operações; nenhum HTML é persistido.
+10. Formato `nomande.data` continua v1; backup/importação preservam notas, tags e fixações; dados antigos continuam abrindo.
+11. Sync mantém a ordem de dependências, respeita RLS/LWW/tombstones e não perde intenções pendentes.
+12. Migration `0003` só é aplicada após backup/revisão/autorização; testes e validação física registrados.
+
+### 5.11 Riscos e cuidados
+
+- **Share nativo:** plugin mobile exige Rust + Kotlin + capability; validar o registro e o `FLAG_ACTIVITY_NEW_TASK` no WebView real. Texto muito grande pode ser truncado por alguns apps; avisar/limitar.
+- **Seleção e histórico:** o modo de seleção precisa cancelar no Voltar do Android sem sair do chat; o overlay sem DOM é o caminho escolhido, mas testar troca de overlay (`selectNotes` → `forwardNotes` → volta) e restauração da seleção.
+- **Paginação:** `goToMessage` não pode perder a janela, a rolagem preservada nem a memória por chat; conversas grandes exigem carregar várias páginas.
+- **Sync de fixações:** `id` determinístico + tombstone é o ponto delicado; re-pin após desafixação precisa de id novo quando já existe revisão remota. Testar conflito e re-pin offline.
+- **Cascata:** excluir mensagem/chat precisa remover pins antes/depois na ordem correta; um pin órfão não pode quebrar o pull.
+- **Backup:** build antiga perde pins ao salvar; documentar e evitar importar backup novo em build antiga.
+- **Teclado/OEM:** `interactive-widget`, `adjustResize`, edge-to-edge e `visualViewport` variam por WebView/fabricante; a validação física é obrigatória.
+- **Foco:** refocar após envio não pode roubar o foco de quem tocou em outro controle; usar o flag capturado no `pointerdown`.
+- **Acessibilidade:** checkboxes, rótulos, ordem de foco e alvos de toque; não depender só de cor para indicar seleção/fixação.
+- **Segurança:** nenhum HTML persistido; share só com Markdown; sanitização existente continua valendo para a prévia das fixadas.
+- **Escopo:** não transformar a feature em reescrita do chat; manter edição de conversa no toque longo e o resumo local como ação secundária.
+
+### 5.12 Ordem recomendada e portões
+
+1. F5.0 (linha de base) → F5.1 (teclado) → validar suíte.
+2. F5.2 (header/fluxo) → F5.3 (seleção/share) → validar no navegador headless.
+3. F5.4 (forward) → F5.5 (pins local/UI) → validar reload e paginação.
+4. F5.6 (sync/migration/backup) → validar com mocks e, se possível, dois clientes locais.
+5. F5.7 (fechamento) → pedir porta ADB, gerar build, instalar e validar no aparelho.
+6. Só então propor commit/push, com autorização explícita.
+
+---
+
 ## Pendências imediatas
 
 1. **Sync entre dois aparelhos:** validar fisicamente com duas instalações (backend/RLS já validados com dois usuários temporários).
@@ -1874,6 +2186,6 @@ _O checklist manual completo (preparação, fluxos Android, dois aparelhos, sess
 
 ## Próximas features
 
-_A frente ativa é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6). Nenhuma feature nova de produto foi definida até o momento._
+_A frente ativa é a **Feature 5 — Compartilhar/encaminhar notas, notas fixadas e teclado (mobile)**, planejada acima. A base é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6), concluído._
 
 _Concluída recentemente: **R6 — release e validação real** — migration `0002` aplicada, APK release assinado instalado por cima do debug (dados preservados) e validado no Galaxy A05 (login, sync, offline, cold start, rotação e Voltar), com a correção do restore offline e **75 testes** verdes. Desktop **fora do escopo por decisão** (app por ora somente celular); ficam como pendências exportar/importar e logout no aparelho, dois aparelhos e sessão revogada com outbox. Antes dela, **R5 — testes, documentação e qualidade** (suíte dividida por domínio com harness compartilhado, regressões de rotação, Voltar e exportação/importação Markdown+XSS), **R4 — estrutura de UI, telas e responsabilidades**, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados**._
