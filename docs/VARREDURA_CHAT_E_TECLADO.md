@@ -582,8 +582,11 @@ Aparelho (manual):
 
 ## 12. Decisões do plano — Feature 5 (2026-12-12)
 
-Esta seção consolida as decisões aprovadas para a próxima feature. O restante do documento descreve
-o estado atual em `928316d`; para o comportamento futuro, vale o que está aqui.
+Esta seção consolida as decisões aprovadas para a feature. O código da Feature 5 já foi implementado
+em `43fb9bf` + árvore de trabalho, com testes headless cobrindo teclado, seleção/share/forward, fixações,
+paginação/`goToMessage`, importação e ordem/cascata de sync. Continuam pendentes a validação física
+(seção 12.8), a aplicação da migration `0003` (com backup/revisão/autorização) e o commit/push
+(somente com autorização explícita). O restante do documento descreve o estado anterior em `928316d`.
 
 ### 12.1 Cabeçalho: os dois botões mudam de função
 

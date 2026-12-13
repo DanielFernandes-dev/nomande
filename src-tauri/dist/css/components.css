@@ -563,3 +563,119 @@
   color: var(--on-surface-variant);
   line-height: 1.5;
 }
+
+/* Folha de encaminhamento */
+.forward-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 260;
+}
+
+.forward-sheet {
+  width: 100%;
+  max-width: 480px;
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  border-radius: 12px;
+  animation: action-sheet-up 0.18s ease-out;
+}
+
+.forward-sheet h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+#forward-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 8px;
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 15px;
+}
+
+.forward-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.forward-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.forward-item.selected {
+  border-color: var(--primary);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.forward-item-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.forward-item-check {
+  color: transparent;
+  font-weight: 700;
+}
+
+.forward-item.selected .forward-item-check {
+  color: var(--primary);
+}
+
+.forward-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--on-surface-variant);
+}
+
+.forward-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.forward-actions button {
+  min-height: 44px;
+}
+
+.forward-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}

@@ -39,6 +39,7 @@ export function createChatActions(storage, changes = { record() {} }) {
     delete(chatId) {
       const messages = storage.getMessages(chatId);
       const tags = storage.getTags(chatId);
+      const pins = storage.getPinned(chatId);
       const now = new Date().toISOString();
 
       const data = storage.getAll();
@@ -46,9 +47,12 @@ export function createChatActions(storage, changes = { record() {} }) {
         chats: data.chats.filter(item => item.id !== chatId),
         messages: { ...data.messages, [chatId]: [] },
         tags: { ...data.tags, [chatId]: [] },
+        pinned_messages: { ...(data.pinned_messages || {}), [chatId]: [] },
       });
       if (!saved) return false;
 
+      // Fixações saem antes dos filhos para não deixar referência órfã.
+      pins.forEach(pin => changes.record("pinned_messages", "delete", pin.id, now));
       messages.forEach(message => changes.record("messages", "delete", message.id, now));
       tags.forEach(tag => changes.record("tags", "delete", tag.id, now));
       changes.record("chats", "delete", chatId, now);

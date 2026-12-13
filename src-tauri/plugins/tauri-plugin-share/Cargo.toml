@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-share"
+version = "0.1.0"
+edition = "2021"
+description = "Compartilhamento de texto puro via chooser do Android"
+license = "MIT"
+links = "tauri-plugin-share"
+
+[lib]
+name = "tauri_plugin_share"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

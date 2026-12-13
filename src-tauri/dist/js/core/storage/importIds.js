@@ -14,6 +14,7 @@ function collectIdsFromOtherAccounts(namespace) {
     chats: new Set(),
     messages: new Set(),
     tags: new Set(),
+    pinned_messages: new Set(),
   };
 
   Object.keys(localStorage).forEach(key => {
@@ -30,6 +31,9 @@ function collectIdsFromOtherAccounts(namespace) {
     });
     Object.values(parsed.tags).forEach(list => {
       list.forEach(tag => used.tags.add(tag.id));
+    });
+    Object.values(parsed.pinned_messages || {}).forEach(list => {
+      list.forEach(pin => used.pinned_messages.add(pin.id));
     });
   });
 
@@ -55,11 +59,15 @@ function uniqueId(prefix, used) {
 export function prepareImportedData(data, namespace) {
   const messageIds = Object.values(data.messages).flat().map(message => message.id);
   const tagIds = Object.values(data.tags).flat().map(tag => tag.id);
+  const pinIds = Object.values(data.pinned_messages || {})
+    .flat()
+    .map(pin => pin.id);
 
   if (
     hasDuplicateIds(data.chats.map(chat => chat.id)) ||
     hasDuplicateIds(messageIds) ||
-    hasDuplicateIds(tagIds)
+    hasDuplicateIds(tagIds) ||
+    hasDuplicateIds(pinIds)
   ) {
     return null;
   }
@@ -77,12 +85,16 @@ export function prepareImportedData(data, namespace) {
   });
 
   const messages = {};
+  const messageIdMap = new Map();
+
   Object.entries(data.messages).forEach(([chatId, list]) => {
     const targetChatId = chatIds.get(chatId) || chatId;
     messages[targetChatId] = list.map(message => {
       if (!used.messages.has(message.id)) return message;
+      const id = uniqueId("m", used.messages);
+      messageIdMap.set(message.id, id);
       remapped += 1;
-      return { ...message, id: uniqueId("m", used.messages) };
+      return { ...message, id };
     });
   });
 
@@ -96,8 +108,34 @@ export function prepareImportedData(data, namespace) {
     });
   });
 
+  // As fixações só guardam a referência da nota: o `message_id` acompanha o
+  // remapeamento e fixações órfãs (nota ausente do backup) são descartadas.
+  const pinnedMessages = {};
+  Object.entries(data.pinned_messages || {}).forEach(([chatId, list]) => {
+    const targetChatId = chatIds.get(chatId) || chatId;
+    const validMessageIds = new Set(
+      (messages[targetChatId] || []).map(message => message.id)
+    );
+
+    pinnedMessages[targetChatId] = list
+      .map(pin => {
+        const messageId = messageIdMap.get(pin.message_id) || pin.message_id;
+        if (!validMessageIds.has(messageId)) return null;
+        if (!used.pinned_messages.has(pin.id)) {
+          return { ...pin, message_id: messageId };
+        }
+        remapped += 1;
+        return {
+          ...pin,
+          id: uniqueId("pin", used.pinned_messages),
+          message_id: messageId,
+        };
+      })
+      .filter(Boolean);
+  });
+
   return {
-    data: { chats, messages, tags },
+    data: { chats, messages, tags, pinned_messages: pinnedMessages },
     remapped,
   };
 }

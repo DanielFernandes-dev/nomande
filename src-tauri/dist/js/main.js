@@ -8,9 +8,11 @@ import { appFlow } from "./flows/appFlow.js";
 import { applyChrome } from "./ui/chrome.js";
 import { createModal } from "./ui/modal.js";
 import { createActionSheet } from "./ui/actionSheet.js";
+import { createForwardSheet } from "./ui/forwardSheet.js";
 import { createSidebar } from "./ui/sidebar.js";
 import { createChatActions } from "./actions/chats.js";
 import { createMessageActions } from "./actions/messages.js";
+import { createPinActions } from "./actions/pins.js";
 import { createTagActions } from "./actions/tags.js";
 import { createBackupActions } from "./actions/backup.js";
 import { chatsScreen } from "./screens/chatsScreen.js";
@@ -46,6 +48,7 @@ const changes = {
 const actions = {
   chats: createChatActions(storage, changes),
   messages: createMessageActions(storage, changes),
+  pins: createPinActions(storage, changes),
   tags: createTagActions(storage, changes),
   backup: createBackupActions(storage),
 };
@@ -53,6 +56,7 @@ const actions = {
 const ui = {
   modal: createModal(),
   actionSheet: createActionSheet(),
+  forwardSheet: createForwardSheet(),
   sidebar: createSidebar(),
 };
 
@@ -235,7 +239,7 @@ Object.assign(screens, {
   }),
 });
 
-Object.assign(overlays, createOverlays({ storage, actions, ui, nav }));
+Object.assign(overlays, createOverlays({ storage, actions, screens, ui, nav }));
 
 ui.sidebar.bind({
   onProfile: () => nav.dispatch("openProfile"),

@@ -7,6 +7,7 @@
     "core:default",
     "deep-link:default",
     "opener:default",
-    "keyring-store:default"
+    "keyring-store:default",
+    "share:default"
   ]
 }

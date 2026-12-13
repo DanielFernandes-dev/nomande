@@ -559,3 +559,121 @@
   color: var(--error);
   border-color: rgba(255, 180, 171, 0.35);
 }
+
+/* Header actions: alvo de toque mínimo de 44×44 dp. */
+.chat-detail-header .chat-header-action {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+/* Modo de seleção: o composer e as tags dão lugar à barra de ações. */
+#chat-detail.is-selecting .chat-input-footer,
+#chat-detail.is-selecting .chat-tags {
+  display: none;
+}
+
+/* Os botões do header não têm transição a partir de `selectNotes`. */
+#chat-detail.is-selecting .chat-header-action {
+  display: none;
+}
+
+.chat-selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--outline-variant);
+  background: var(--surface-container-low);
+  flex-shrink: 0;
+}
+
+.selection-count {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.selection-action {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 999px;
+  background: var(--surface-container-high);
+  color: var(--on-surface-variant);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.selection-action.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.selection-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Seleção por bolha: teclado/foco não mudam; o toque alterna o checkbox. */
+.message-bubble.selectable {
+  cursor: pointer;
+  padding-left: 42px;
+}
+
+.message-bubble.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary) inset;
+}
+
+/* Editar/excluir não pertencem ao modo de seleção. */
+.message-bubble.selectable .message-actions {
+  display: none;
+}
+
+.message-select-mark {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid var(--outline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: transparent;
+}
+
+.message-bubble.selected .message-select-mark {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+/* Destaque temporário ao "Ir para nota". */
+@keyframes message-highlight {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  20%,
+  70% {
+    box-shadow: 0 0 0 3px var(--primary);
+  }
+}
+
+.message-bubble.highlight {
+  animation: message-highlight 1.5s ease-out;
+}

@@ -1,14 +1,14 @@
 // Modelo puro de dados do armazenamento: validação, normalização,
 // conciliação de snapshots e cursores. Não toca em `localStorage`.
 
-export const SYNC_TABLES = ["chats", "messages", "tags"];
+export const SYNC_TABLES = ["chats", "messages", "tags", "pinned_messages"];
 
 // Versão do formato gravado em `nomande.data*` e nos backups. Dados antigos não
 // têm o campo; são tratados como versão 0 e reescritos na versão atual.
 export const DATA_VERSION = 1;
 
 export function defaultData() {
-  return { chats: [], messages: {}, tags: {} };
+  return { chats: [], messages: {}, tags: {}, pinned_messages: {} };
 }
 
 export function versionedData(data) {
@@ -17,6 +17,7 @@ export function versionedData(data) {
     chats: data.chats,
     messages: data.messages,
     tags: data.tags,
+    pinned_messages: data.pinned_messages,
   };
 }
 
@@ -55,10 +56,15 @@ export function normalizeData(value) {
 
   const messages = isObject(value.messages) ? value.messages : {};
   const tags = isObject(value.tags) ? value.tags : {};
+  // Chave opcional: dados e backups antigos não a têm (ausente = vazio).
+  const pinnedMessages = isObject(value.pinned_messages)
+    ? value.pinned_messages
+    : {};
 
   const messagesAreValid = Object.values(messages).every(Array.isArray);
   const tagsAreValid = Object.values(tags).every(Array.isArray);
-  if (!messagesAreValid || !tagsAreValid) return null;
+  const pinsAreValid = Object.values(pinnedMessages).every(Array.isArray);
+  if (!messagesAreValid || !tagsAreValid || !pinsAreValid) return null;
 
   const validMessages = Object.values(messages).every(list =>
     list.every(message =>
@@ -102,7 +108,36 @@ export function normalizeData(value) {
     }));
   });
 
-  return { chats: normalizedChats, messages: normalizedMessages, tags: normalizedTags };
+  // Fixações inválidas são descartadas uma a uma em vez de recusar o arquivo
+  // inteiro: uma referência quebrada não pode custar as notas do usuário.
+  const normalizedPins = {};
+  Object.entries(pinnedMessages).forEach(([chatId, list]) => {
+    normalizedPins[chatId] = list
+      .filter(
+        pin =>
+          isObject(pin) &&
+          typeof pin.id === "string" &&
+          pin.id &&
+          typeof pin.message_id === "string" &&
+          pin.message_id
+      )
+      .map(pin => ({
+        id: pin.id,
+        message_id: pin.message_id,
+        created_at: timestamp(pin.created_at) || now,
+        updated_at:
+          timestamp(pin.updated_at) ||
+          timestamp(pin.created_at) ||
+          now,
+      }));
+  });
+
+  return {
+    chats: normalizedChats,
+    messages: normalizedMessages,
+    tags: normalizedTags,
+    pinned_messages: normalizedPins,
+  };
 }
 
 export function parseData(raw) {
@@ -283,8 +318,13 @@ export function mergeData(base, incoming) {
   const chats = mergeList(base.chats, incoming.chats);
   const messages = {};
   const tags = {};
+  const pinnedMessages = {};
 
-  [["messages", messages], ["tags", tags]].forEach(([table, target]) => {
+  [
+    ["messages", messages],
+    ["tags", tags],
+    ["pinned_messages", pinnedMessages],
+  ].forEach(([table, target]) => {
     const chatIds = new Set([
       ...Object.keys(base[table] || {}),
       ...Object.keys(incoming[table] || {}),
@@ -294,7 +334,7 @@ export function mergeData(base, incoming) {
     });
   });
 
-  return { chats, messages, tags };
+  return { chats, messages, tags, pinned_messages: pinnedMessages };
 }
 
 export function mergeOutbox(base, incoming) {
@@ -309,7 +349,13 @@ export function mergeOutbox(base, incoming) {
 export const REVISIONS_VERSION = 1;
 
 export function emptyRevisions() {
-  return { version: REVISIONS_VERSION, chats: {}, messages: {}, tags: {} };
+  return {
+    version: REVISIONS_VERSION,
+    chats: {},
+    messages: {},
+    tags: {},
+    pinned_messages: {},
+  };
 }
 
 export function normalizeRevisions(value) {

@@ -98,7 +98,7 @@ export function createPullService({
     const cursors = storage.getSyncCursors();
     const nextCursors = {};
     const changes = {};
-    const revisions = { chats: {}, messages: {}, tags: {} };
+    const revisions = Object.fromEntries(tables.map(table => [table, {}]));
     let more = false;
 
     for (const table of tables) {

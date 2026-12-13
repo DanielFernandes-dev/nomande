@@ -132,6 +132,15 @@ export function createDataStore(ctx, { reportWriteError }) {
       return save();
     },
 
+    getPinned(chatId) {
+      return load().pinned_messages[chatId] || [];
+    },
+
+    savePinned(chatId, pins) {
+      load().pinned_messages[chatId] = pins;
+      return save();
+    },
+
     getTotalMessages() {
       return summarizeData(load()).messages;
     },

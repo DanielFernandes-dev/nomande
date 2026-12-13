@@ -120,4 +120,52 @@ test("storage local e rascunhos", async t => {
     assert.equal(result.logged, true);
     await context.close();
   });
+
+  await t.test("ir para nota fixada expande a janela e destaca a nota antiga", async () => {
+    const { context, page, errors } = await openPage();
+    await page.evaluate(key => {
+      const at = "2026-01-01T00:00:00.000Z";
+      const messages = Array.from({ length: 60 }, (_, index) => ({
+        id: `m-${index + 1}`,
+        content: `nota ${index + 1}`,
+        is_own: true,
+        created_at: at,
+        updated_at: at,
+      }));
+      localStorage.setItem(key, JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Janela", created_at: at, updated_at: at }],
+        messages: { c1: messages },
+        tags: {},
+        pinned_messages: {
+          c1: [
+            {
+              id: "pin-m-1",
+              message_id: "m-1",
+              created_at: at,
+              updated_at: at,
+            },
+          ],
+        },
+      }));
+    }, DATA_KEY);
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector(".chat-list-item");
+
+    await page.locator(".chat-list-item", { hasText: "Janela" }).locator(".chat-main").click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+    assert.equal(await page.locator(".message-bubble").count(), 50);
+
+    await page.click("#chat-pinned-btn");
+    await page.getByRole("button", { name: /Ir para nota · nota 1$/ }).click();
+    await page.waitForSelector(".message-bubble.highlight");
+
+    // A nota mais antiga não estava na janela: o salto carrega o histórico.
+    assert.equal(await page.locator(".message-bubble").count(), 60);
+    assert.match(await page.locator(".message-bubble").first().innerText(), /nota 1/);
+    await page.waitForTimeout(1600);
+    assert.equal(await page.locator(".message-bubble.highlight").count(), 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
 });

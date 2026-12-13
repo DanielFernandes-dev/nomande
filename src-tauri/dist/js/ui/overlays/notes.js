@@ -17,6 +17,15 @@ export function noteOverlays({ storage, actions, nav, overlays }) {
           showCancel: false,
           actions: [
             {
+              label: actions.pins?.isPinned(chatId, messageId)
+                ? "Desafixar nota"
+                : "Fixar nota",
+              onClick: () => {
+                actions.pins?.toggle(chatId, messageId);
+                nav.dispatch("dismiss");
+              },
+            },
+            {
               label: "Editar nota",
               onClick: () => nav.dispatch("editNote", { chatId, messageId }),
             },

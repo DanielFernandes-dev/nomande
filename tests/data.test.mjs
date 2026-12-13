@@ -119,7 +119,13 @@ test("dados, migração e backup", async t => {
       };
     }, DATA_KEY);
 
-    assert.deepEqual(stored.keys, ["chats", "messages", "tags", "version"]);
+    assert.deepEqual(stored.keys, [
+      "chats",
+      "messages",
+      "pinned_messages",
+      "tags",
+      "version",
+    ]);
     assert.equal(stored.version, 1);
     assert.deepEqual(stored.chatKeys, ["created_at", "id", "name", "updated_at"]);
     assert.equal(stored.chatName, "Formato");
@@ -186,6 +192,44 @@ test("dados, migração e backup", async t => {
       importedLegacy: true,
       legacyVersion: 1,
     });
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("normaliza fixações inválidas sem perder as notas", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const at = "2026-01-01T00:00:00.000Z";
+
+      localStorage.setItem("nomande.data.u1", JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Conversa", created_at: at, updated_at: at }],
+        messages: {
+          c1: [{ id: "m1", content: "nota", is_own: true, created_at: at, updated_at: at }],
+        },
+        tags: {},
+        pinned_messages: {
+          c1: [
+            null,
+            { id: "pin-sem-nota" },
+            { id: "pin-ok", message_id: "m1", created_at: at, updated_at: at },
+            { id: 5, message_id: "m1" },
+          ],
+        },
+      }));
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      const data = storage.getAll();
+      return {
+        chats: data.chats.length,
+        messages: data.messages.c1.length,
+        pins: data.pinned_messages.c1.map(pin => pin.id),
+      };
+    });
+
+    assert.deepEqual(result, { chats: 1, messages: 1, pins: ["pin-ok"] });
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -372,6 +416,61 @@ test("dados, migração e backup", async t => {
     assert.notEqual(result.messageId, "m1");
     assert.notEqual(result.tagId, "t1");
     assert.equal(result.otherUntouched, true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("importação remapeia fixações e descarta órfãs", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const at = "2026-01-01T00:00:00.000Z";
+
+      localStorage.setItem("nomande.data.other", JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Outra", created_at: at, updated_at: at }],
+        messages: {
+          c1: [{ id: "m1", content: "outra", is_own: true, created_at: at, updated_at: at }],
+        },
+        tags: {},
+        pinned_messages: {
+          c1: [{ id: "pin-m1", message_id: "m1", created_at: at, updated_at: at }],
+        },
+      }));
+
+      const storage = createStorage();
+      storage.setNamespace("test-user");
+      const ok = storage.import(JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Importada", created_at: at, updated_at: at }],
+        messages: {
+          c1: [{ id: "m1", content: "minha", is_own: true, created_at: at, updated_at: at }],
+        },
+        tags: {},
+        pinned_messages: {
+          c1: [
+            { id: "pin-m1", message_id: "m1", created_at: at, updated_at: at },
+            { id: "pin-orfa", message_id: "sumiu", created_at: at, updated_at: at },
+          ],
+        },
+      }));
+
+      const data = storage.getAll();
+      const chatId = data.chats[0].id;
+      return {
+        ok,
+        chatId,
+        messageId: data.messages[chatId][0].id,
+        pins: data.pinned_messages[chatId] || [],
+      };
+    });
+
+    assert.equal(result.ok, true);
+    assert.notEqual(result.chatId, "c1");
+    assert.notEqual(result.messageId, "m1");
+    assert.equal(result.pins.length, 1);
+    assert.notEqual(result.pins[0].id, "pin-m1");
+    assert.equal(result.pins[0].message_id, result.messageId);
     assert.deepEqual(errors, []);
     await context.close();
   });

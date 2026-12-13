@@ -7,7 +7,7 @@ import { createRetryManager } from "./sync/retryManager.js";
 
 export { createSupabaseRemote };
 
-const TABLES = ["chats", "messages", "tags"];
+const TABLES = ["chats", "messages", "tags", "pinned_messages"];
 const DEBOUNCE_MS = 1200;
 
 function clone(value) {
@@ -420,6 +420,19 @@ export function createSync({
       });
     });
 
+    Object.entries(data.pinned_messages || {}).forEach(([chatId, list]) => {
+      list.forEach(pin => {
+        enqueueRecord(
+          outbox,
+          "pinned_messages",
+          pin.id,
+          clone({ ...pin, chat_id: chatId }),
+          pin.updated_at,
+          storage.getRevision("pinned_messages", pin.id)
+        );
+      });
+    });
+
     storage.saveOutbox(outbox);
     refreshPending();
     schedule();
@@ -442,6 +455,9 @@ export function createSync({
         Object.values(data.messages).flat().map(message => message.id)
       ),
       tags: new Set(Object.values(data.tags).flat().map(tag => tag.id)),
+      pinned_messages: new Set(
+        Object.values(data.pinned_messages || {}).flat().map(pin => pin.id)
+      ),
     };
 
     const outbox = storage.getOutbox();

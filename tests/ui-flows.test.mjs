@@ -198,19 +198,197 @@ test("fluxos de interface e navegação", async t => {
     await context.close();
   });
 
-  await t.test("resumo continua toast e botão de compartilhar foi removido", async () => {
+  await t.test("cabeçalho do chat concentra compartilhar e notas fixadas", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Resumo");
     await page.fill("#message-input", "conteúdo");
     await page.click("#send-btn");
 
-    await page.click("#chat-summary-btn");
+    assert.equal(await page.locator("#chat-summary-btn").count(), 0);
+    assert.equal(await page.locator("#chat-edit-btn").count(), 0);
+    assert.equal(await page.locator("#chat-share-btn").isVisible(), true);
+    assert.equal(await page.locator("#chat-pinned-btn").isVisible(), true);
+
+    // O resumo rápido agora vive no menu de notas fixadas.
+    await page.click("#chat-pinned-btn");
+    assert.match(await page.locator("#action-sheet").innerText(), /Resumo rápido/);
+    await page.getByRole("button", { name: "Resumo rápido" }).click();
     assert.match(await page.locator("#toast").innerText(), /O chat "Resumo" tem 1 nota/);
     assert.equal(await page.locator("#toast").isVisible(), true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
 
-    assert.equal(await page.locator("#chat-share-btn").count(), 0);
-    await page.click("#chat-edit-btn");
+  await t.test("teclado só abre no toque e permanece após enviar", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Foco");
+
+    // Entrar no chat não pode abrir o teclado sozinho.
+    assert.notEqual(
+      await page.evaluate(() => document.activeElement?.id),
+      "message-input"
+    );
+
+    await page.click("#message-input");
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.id),
+      "message-input"
+    );
+
+    await page.fill("#message-input", "nota com foco");
+    await page.click("#send-btn");
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.id),
+      "message-input"
+    );
+
+    // Abrir o menu da nota precisa fechar o teclado antes do overlay.
+    await longPress(page, page.locator(".message-bubble"));
+    assert.notEqual(
+      await page.evaluate(() => document.activeElement?.id),
+      "message-input"
+    );
+    assert.equal(await page.locator("#action-sheet-overlay").isVisible(), true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("fixa, abre notas fixadas, vai para a nota e desafixa", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Fixadas");
+    await page.fill("#message-input", "nota fixada");
+    await page.click("#send-btn");
+
+    await longPress(page, page.locator(".message-bubble"));
+    await page.getByRole("button", { name: "Fixar nota" }).click();
+    assert.match(await page.locator("#toast").innerText(), /Nota fixada/);
+
+    const storedPin = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.pinned_messages[data.chats[0].id] || [];
+    }, DATA_KEY);
+    assert.equal(storedPin.length, 1);
+    assert.equal(storedPin[0].message_id, await page.locator(".message-bubble").first().getAttribute("data-msg-id"));
+
+    await page.click("#chat-pinned-btn");
+    assert.match(await page.locator("#action-sheet").innerText(), /Notas fixadas/);
+    assert.match(await page.locator("#action-sheet").innerText(), /Ir para nota · nota fixada/);
+    assert.match(await page.locator("#action-sheet").innerText(), /Resumo rápido/);
+
+    await page.getByRole("button", { name: /Ir para nota · nota fixada/ }).click();
+    await page.waitForSelector(".message-bubble.highlight");
     assert.equal(await page.locator("#chat-detail").isVisible(), true);
+
+    await page.click("#chat-pinned-btn");
+    await page.getByRole("button", { name: /Desafixar · nota fixada/ }).click();
+    assert.match(await page.locator("#action-sheet").innerText(), /Notas fixadas \(nenhuma\)/);
+
+    const pinsAfter = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.pinned_messages[data.chats[0].id] || [];
+    }, DATA_KEY);
+    assert.deepEqual(pinsAfter, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("Voltar e Escape cancelam a seleção sem sair do chat", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Cancelar seleção");
+    await page.fill("#message-input", "nota");
+    await page.click("#send-btn");
+
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Selecionar notas" }).click();
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), true);
+
+    await page.click("#chat-back");
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), false);
+    assert.equal(await page.locator("#chat-detail").isVisible(), true);
+
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Selecionar notas" }).click();
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), true);
+
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), false);
+    assert.equal(await page.locator("#chat-detail").isVisible(), true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("seleciona notas e encaminha sem alterar a origem", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Origem");
+    await page.fill("#message-input", "nota um");
+    await page.click("#send-btn");
+    await page.fill("#message-input", "nota dois");
+    await page.click("#send-btn");
+    await goToList(page);
+
+    await createChat(page, "Destino");
+    await goToList(page);
+
+    await page
+      .locator(".chat-list-item", { hasText: "Origem" })
+      .locator(".chat-main")
+      .click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+
+    await page.click("#chat-share-btn");
+    assert.match(await page.locator("#action-sheet").innerText(), /Selecionar notas/);
+    await page.getByRole("button", { name: "Selecionar notas" }).click();
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), true);
+
+    // Em modo de seleção o composer some para não disputar o teclado.
+    assert.equal(await page.locator("#composer-editor").isVisible(), false);
+
+    await page.locator(".message-bubble").first().click();
+    assert.match(await page.locator("#selection-count").innerText(), /1 nota selecionada/);
+
+    await page.click("#selection-forward-btn");
+    await page.waitForSelector("#forward-overlay:not(.hidden)");
+    assert.equal(await page.locator(".forward-item").count(), 1);
+    assert.match(await page.locator(".forward-item").innerText(), /Destino/);
+
+    await page.locator(".forward-item").click();
+    assert.match(await page.locator("#forward-confirm").innerText(), /1 nota para 1 conversa/);
+    await page.click("#forward-confirm");
+    await page.waitForSelector("#forward-overlay", { state: "hidden" });
+    assert.match(await page.locator("#toast").innerText(), /1 nota encaminhada para 1 conversa/);
+
+    const result = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      const byName = Object.fromEntries(data.chats.map(chat => [chat.name, chat.id]));
+      return {
+        source: data.messages[byName.Origem] || [],
+        target: data.messages[byName.Destino] || [],
+        sourcePins: data.pinned_messages[byName.Origem] || [],
+      };
+    }, DATA_KEY);
+
+    assert.deepEqual(result.source.map(item => item.content), ["nota um", "nota dois"]);
+    assert.deepEqual(result.target.map(item => item.content), ["nota um"]);
+    assert.equal(result.target[0].is_own, true);
+    assert.notEqual(result.target[0].id, result.source[0].id);
+    assert.deepEqual(result.sourcePins, []);
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), false);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("compartilhar a conversa avisa quando não há app nativo", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Compartilhar");
+    await page.fill("#message-input", "texto **markdown**");
+    await page.click("#send-btn");
+
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Compartilhar a conversa" }).click();
+    assert.match(
+      await page.locator("#toast").innerText(),
+      /Compartilhamento não disponível neste aparelho/
+    );
     assert.deepEqual(errors, []);
     await context.close();
   });

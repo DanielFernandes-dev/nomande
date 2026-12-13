@@ -12,6 +12,7 @@ export function createComposer({
   const editor = createMarkdownEditor({ container, textarea });
   const draftsSaveDelay = 250;
   let draftTimer = null;
+  let focusOnSend = false;
 
   function autoResize() {
     const maxHeight = Math.max(56, Math.round(window.innerHeight * 0.32));
@@ -50,7 +51,7 @@ export function createComposer({
     autoResize();
   }
 
-  function sendMessage() {
+  function sendMessage(keepFocus = document.activeElement === textarea) {
     const chatId = getChatId();
     if (!chatId) return false;
     const text = textarea.value.trim();
@@ -62,6 +63,8 @@ export function createComposer({
     editor.reset();
     autoResize();
     onSent?.();
+    // Tocar no botão não deve abrir o teclado de quem nunca focou o campo.
+    if (keepFocus) textarea.focus({ preventScroll: true });
     return true;
   }
 
@@ -77,13 +80,27 @@ export function createComposer({
     sendMessage();
   });
 
-  sendBtn.addEventListener("click", sendMessage);
+  // Captura o foco antes de o navegador deslocá-lo para o botão no toque.
+  sendBtn.addEventListener("pointerdown", () => {
+    focusOnSend = document.activeElement === textarea;
+  });
+  sendBtn.addEventListener("click", () => sendMessage(focusOnSend));
+
+  window.addEventListener("resize", autoResize);
+  window.visualViewport?.addEventListener("resize", autoResize);
 
   return {
     restoreDraft,
     saveDraft,
+    autoResize,
     focus() {
       textarea.focus();
+    },
+    blur() {
+      textarea.blur();
+    },
+    isFocused() {
+      return document.activeElement === textarea;
     },
   };
 }

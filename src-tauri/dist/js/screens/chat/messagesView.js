@@ -22,13 +22,42 @@ function emptyMessages() {
     </div>`;
 }
 
-export function createMessagesView({ container, nav, getChatId, pageSize = 50 }) {
+const HIGHLIGHT_MS = 1500;
+
+export function createMessagesView({
+  container,
+  nav,
+  getChatId,
+  pageSize = 50,
+  onSelectionChange = () => {},
+  beforeOverlay = () => {},
+}) {
   const windows = new Map();
   let windowSize = pageSize;
+  let lastMessages = [];
+  let selecting = false;
+  const selected = new Set();
+  let highlightTimer = null;
+
+  function emitSelection() {
+    onSelectionChange([...selected]);
+  }
+
+  function isNearBottom(threshold = 48) {
+    return (
+      container.scrollHeight - container.scrollTop - container.clientHeight <=
+      threshold
+    );
+  }
+
+  function scrollToBottom() {
+    container.scrollTop = container.scrollHeight;
+  }
 
   function bindActions() {
     container.querySelectorAll(".msg-edit-btn").forEach(button => {
       button.addEventListener("click", () => {
+        beforeOverlay();
         nav.dispatch("editNote", {
           chatId: getChatId(),
           messageId: button.dataset.msgId,
@@ -38,6 +67,7 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
 
     container.querySelectorAll(".msg-delete-btn").forEach(button => {
       button.addEventListener("click", () => {
+        beforeOverlay();
         nav.dispatch("deleteNote", {
           chatId: getChatId(),
           messageId: button.dataset.msgId,
@@ -46,7 +76,20 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
     });
 
     container.querySelectorAll(".message-bubble").forEach(bubble => {
+      if (selecting) {
+        bubble.addEventListener("click", () => {
+          toggleSelection(bubble.dataset.msgId);
+        });
+        bubble.addEventListener("keydown", event => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          toggleSelection(bubble.dataset.msgId);
+        });
+        return;
+      }
+
       attachLongPress(bubble, () => {
+        beforeOverlay();
         nav.dispatch("openNoteMenu", {
           chatId: getChatId(),
           messageId: bubble.dataset.msgId,
@@ -55,7 +98,12 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
     });
   }
 
-  function renderMessages(messages, { scrollToBottom = false, preserveScroll = false } = {}) {
+  function renderMessages(
+    messages,
+    { scrollToBottom: toBottom = false, preserveScroll = false, scrollToMessage = null } = {}
+  ) {
+    lastMessages = messages;
+
     if (messages.length === 0) {
       container.innerHTML = emptyMessages();
       container.scrollTop = 0;
@@ -74,9 +122,25 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
     container.innerHTML =
       older +
       visible
-        .map(
-          message => `
-        <div class="message-bubble ${message.is_own ? "own" : "other"}" data-msg-id="${escapeAttr(message.id)}">
+        .map(message => {
+          const isSelected = selecting && selected.has(message.id);
+          return `
+        <div class="message-bubble ${message.is_own ? "own" : "other"}${
+          selecting ? " selectable" : ""
+        }${isSelected ? " selected" : ""}" data-msg-id="${escapeAttr(message.id)}"${
+          selecting
+            ? ` role="checkbox" aria-checked="${isSelected}" tabindex="0"`
+            : ""
+        }>
+          ${
+            selecting
+              ? `<span class="message-select-mark" aria-hidden="true">
+                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                     <polyline points="20 6 9 17 4 12"></polyline>
+                   </svg>
+                 </span>`
+              : ""
+          }
           <div class="message-text markdown-body">${render(message.content)}</div>
           <div class="message-meta">
             <span class="message-time">${formatTime(message.created_at)}</span>
@@ -86,8 +150,8 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
             </div>
           </div>
         </div>
-      `
-        )
+      `;
+        })
         .join("");
 
     const olderButton = container.querySelector(".load-older-btn");
@@ -102,9 +166,32 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
 
     if (preserveScroll) {
       container.scrollTop = previousTop + (container.scrollHeight - previousHeight);
-    } else if (scrollToBottom) {
-      container.scrollTop = container.scrollHeight;
+    } else if (toBottom) {
+      scrollToBottom();
     }
+
+    if (scrollToMessage) {
+      const target = [...container.querySelectorAll(".message-bubble")].find(
+        bubble => bubble.dataset.msgId === scrollToMessage
+      );
+      if (target) {
+        target.scrollIntoView({ block: "center", inline: "nearest" });
+        target.classList.add("highlight");
+        if (highlightTimer) clearTimeout(highlightTimer);
+        highlightTimer = setTimeout(() => {
+          target.classList.remove("highlight");
+          highlightTimer = null;
+        }, HIGHLIGHT_MS);
+      }
+    }
+  }
+
+  function toggleSelection(messageId) {
+    if (!selecting || !messageId) return;
+    if (selected.has(messageId)) selected.delete(messageId);
+    else selected.add(messageId);
+    emitSelection();
+    renderMessages(lastMessages, { preserveScroll: true });
   }
 
   return {
@@ -112,6 +199,10 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
 
     reset(chatId) {
       windowSize = windows.get(chatId) || pageSize;
+      lastMessages = [];
+      selecting = false;
+      selected.clear();
+      emitSelection();
     },
 
     save(chatId) {
@@ -124,6 +215,50 @@ export function createMessagesView({ container, nav, getChatId, pageSize = 50 })
 
     setScrollTop(value) {
       container.scrollTop = value;
+    },
+
+    isNearBottom,
+    scrollToBottom,
+
+    isSelecting() {
+      return selecting;
+    },
+
+    setSelectionMode(enabled) {
+      selecting = Boolean(enabled);
+      renderMessages(lastMessages, { preserveScroll: true });
+      emitSelection();
+    },
+
+    clearSelection() {
+      selected.clear();
+      emitSelection();
+      if (selecting) renderMessages(lastMessages, { preserveScroll: true });
+    },
+
+    selectAll() {
+      lastMessages.forEach(message => selected.add(message.id));
+      emitSelection();
+      if (selecting) renderMessages(lastMessages, { preserveScroll: true });
+    },
+
+    toggleSelection,
+    selectedIds() {
+      return [...selected];
+    },
+    selectionCount() {
+      return selected.size;
+    },
+
+    goToMessage(messageId) {
+      if (!messageId) return false;
+      const index = lastMessages.findIndex(message => message.id === messageId);
+      if (index < 0) return false;
+
+      const needed = lastMessages.length - index;
+      if (needed > windowSize) windowSize = needed;
+      renderMessages(lastMessages, { scrollToMessage: messageId });
+      return true;
     },
 
     render: renderMessages,

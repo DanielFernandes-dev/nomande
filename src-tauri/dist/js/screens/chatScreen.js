@@ -1,9 +1,17 @@
 import { $ } from "../core/dom.js";
 import { openExternal } from "../core/openExternal.js";
+import { shareText } from "../core/share.js";
 import { showToast } from "../core/toast.js";
 import { createComposer } from "./chat/composer.js";
 import { createMessagesView } from "./chat/messagesView.js";
 import { createTagsView } from "./chat/tagsView.js";
+
+function markdownFor(list) {
+  return list
+    .map(message => String(message.content ?? "").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 export function chatScreen({ storage, actions, nav }) {
   const content = $("#app-content");
@@ -14,15 +22,26 @@ export function chatScreen({ storage, actions, nav }) {
   const messageInput = $("#message-input");
   const sendBtn = $("#send-btn");
   const backBtn = $("#chat-back");
-  const summaryBtn = $("#chat-summary-btn");
+  const shareBtn = $("#chat-share-btn");
+  const pinnedBtn = $("#chat-pinned-btn");
+  const selectionBar = $("#chat-selection-bar");
+  const selectionCount = $("#selection-count");
+  const selectionShare = $("#selection-share-btn");
+  const selectionForward = $("#selection-forward-btn");
+  const selectionAll = $("#selection-all-btn");
 
   let chatId = null;
+  let chatName = "";
   let scrollTop = 0;
+  let stickToBottom = true;
+  let listenersAttached = false;
 
   const messages = createMessagesView({
     container: messagesContainer,
     nav,
     getChatId: () => chatId,
+    onSelectionChange: updateSelectionBar,
+    beforeOverlay: () => composer.blur(),
   });
 
   const tags = createTagsView({
@@ -47,12 +66,47 @@ export function chatScreen({ storage, actions, nav }) {
     messages.render(storage.getMessages(chatId), options);
   }
 
-  function generateSummary() {
-    if (!chatId) return;
+  function updateSelectionBar(ids = messages.selectedIds()) {
+    const count = ids.length;
+    if (selectionCount) {
+      selectionCount.textContent = count
+        ? `${count} ${count === 1 ? "nota selecionada" : "notas selecionadas"}`
+        : "Selecione notas";
+    }
+    if (selectionShare) selectionShare.disabled = count === 0;
+    if (selectionForward) selectionForward.disabled = count === 0;
+  }
+
+  function setSelectionMode(enabled) {
+    detail.classList.toggle("is-selecting", enabled);
+    selectionBar.classList.toggle("hidden", !enabled);
+    title.textContent = enabled ? "Selecionar notas" : chatName;
+    if (enabled) composer.blur();
+    messages.setSelectionMode(enabled);
+    updateSelectionBar();
+
+    // Overlay sem DOM: Escape e o botão do header precisam cancelar a seleção.
+    if (enabled) document.addEventListener("keydown", handleSelectionKey);
+    else document.removeEventListener("keydown", handleSelectionKey);
+  }
+
+  function handleSelectionKey(event) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    nav.dispatch("dismiss");
+  }
+
+  function clearSelection() {
+    messages.clearSelection();
+    updateSelectionBar();
+  }
+
+  function quickSummary(targetChatId = chatId) {
+    if (!targetChatId) return;
     showToast("Gerando resumo...");
 
-    const chat = storage.getChats().find(item => item.id === chatId);
-    const list = storage.getMessages(chatId);
+    const chat = storage.getChats().find(item => item.id === targetChatId);
+    const list = storage.getMessages(targetChatId);
     const name = chat ? chat.name : "Conversa";
 
     let summary;
@@ -66,19 +120,116 @@ export function chatScreen({ storage, actions, nav }) {
     showToast(summary);
   }
 
+  function sortedMessages(targetChatId, ids = null) {
+    const list = storage.getMessages(targetChatId);
+    const filtered = ids ? list.filter(message => ids.includes(message.id)) : list;
+    return [...filtered].sort(
+      (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
+    );
+  }
+
+  async function shareConversation(targetChatId = chatId) {
+    if (!targetChatId) return false;
+    const chat = storage.getChats().find(item => item.id === targetChatId);
+    const text = markdownFor(sortedMessages(targetChatId));
+    if (!text) {
+      showToast("Nenhuma nota para compartilhar.");
+      return false;
+    }
+    return shareText({ title: chat ? chat.name : "", text });
+  }
+
+  async function shareSelected() {
+    if (!chatId) return;
+    const ids = messages.selectedIds();
+    if (ids.length === 0) {
+      showToast("Selecione ao menos uma nota.");
+      return;
+    }
+
+    const text = markdownFor(sortedMessages(chatId, ids));
+    const shared = await shareText({ title: chatName, text });
+    // Cancelou o chooser ou não há app: preserva a seleção para encaminhar.
+    if (!shared) return;
+    setSelectionMode(false);
+    clearSelection();
+    nav.dispatch("dismiss");
+  }
+
+  function forwardSelected() {
+    if (!chatId) return;
+    const ids = messages.selectedIds();
+    if (ids.length === 0) {
+      showToast("Selecione ao menos uma nota.");
+      return;
+    }
+    nav.dispatch("forward", { chatId, messageIds: ids });
+  }
+
+  function captureStick() {
+    if (chatId) stickToBottom = messages.isNearBottom();
+  }
+
+  function handleViewportResize() {
+    if (!chatId) return;
+    if (stickToBottom) messages.scrollToBottom();
+  }
+
+  function attachViewportListeners() {
+    if (listenersAttached) return;
+    listenersAttached = true;
+    messagesContainer.addEventListener("scroll", captureStick, { passive: true });
+    messageInput.addEventListener("focusin", captureStick);
+    window.addEventListener("resize", handleViewportResize);
+    window.visualViewport?.addEventListener("resize", handleViewportResize);
+  }
+
+  function detachViewportListeners() {
+    if (!listenersAttached) return;
+    listenersAttached = false;
+    messagesContainer.removeEventListener("scroll", captureStick);
+    messageInput.removeEventListener("focusin", captureStick);
+    window.removeEventListener("resize", handleViewportResize);
+    window.visualViewport?.removeEventListener("resize", handleViewportResize);
+  }
+
   messagesContainer.addEventListener("click", event => {
     const link = event.target.closest("a[href]");
     if (!link) return;
     event.preventDefault();
+    if (messages.isSelecting()) return;
     openExternal(link.getAttribute("href"));
   });
 
-  backBtn.addEventListener("click", () => nav.dispatch("back"));
-  summaryBtn.addEventListener("click", generateSummary);
+  backBtn.addEventListener("click", () => {
+    if (messages.isSelecting()) {
+      nav.dispatch("dismiss");
+      return;
+    }
+    nav.dispatch("back");
+  });
+  shareBtn.addEventListener("click", () => {
+    if (messages.isSelecting()) return;
+    composer.blur();
+    nav.dispatch("openShare", { chatId });
+  });
+  pinnedBtn.addEventListener("click", () => {
+    if (messages.isSelecting()) return;
+    composer.blur();
+    nav.dispatch("openPinned", { chatId });
+  });
+  selectionShare.addEventListener("click", shareSelected);
+  selectionForward.addEventListener("click", forwardSelected);
+  selectionAll.addEventListener("click", () => {
+    if (!messages.isSelecting()) return;
+    messages.selectAll();
+  });
+
+  attachViewportListeners();
 
   return {
     onEnter(params = {}, meta = {}) {
-      const nextChatId = params.chatId;
+      const nextChatId = params.chatId || chatId;
       const chat = storage.getChats().find(item => item.id === nextChatId);
       if (!chat) {
         nav.dispatch("back");
@@ -86,32 +237,76 @@ export function chatScreen({ storage, actions, nav }) {
       }
 
       const reentering = meta.reenter === true;
+      const sameChat = chatId === nextChatId;
+      const previousTop = messages.scrollTop();
+
+      if (!sameChat) {
+        messages.reset(nextChatId);
+      }
+
       chatId = nextChatId;
-      messages.reset(chatId);
+      chatName = chat.name;
+      if (!detail.classList.contains("is-selecting")) title.textContent = chat.name;
 
       content.style.display = "none";
       detail.classList.remove("hidden");
+      detail.classList.remove("is-selecting");
+      selectionBar.classList.add("hidden");
+
+      // Ao voltar de uma seleção/encaminhamento o estado não pode vazar.
+      if (messages.isSelecting()) messages.setSelectionMode(false);
+      messages.clearSelection();
+      updateSelectionBar();
       title.textContent = chat.name;
 
       renderMessages();
       tags.render();
       composer.restoreDraft();
+      attachViewportListeners();
 
-      if (reentering) {
+      if (params.messageId) {
+        const found = messages.goToMessage(params.messageId);
+        if (!found) showToast("Nota não encontrada");
+      } else if (sameChat) {
+        // Reentrada por overlay (editar/encaminhar): preserva a rolagem atual.
+        messages.setScrollTop(previousTop);
+        stickToBottom = messages.isNearBottom();
+      } else if (reentering) {
         messages.setScrollTop(scrollTop);
+        stickToBottom = messages.isNearBottom();
       } else {
-        messages.setScrollTop(messagesContainer.scrollHeight);
-        composer.focus();
+        messages.scrollToBottom();
+        stickToBottom = true;
       }
+
+      // Sem autofoco: o teclado só abre no toque explícito no composer.
     },
 
     onExit() {
       composer.saveDraft();
       if (chatId) messages.save(chatId);
       scrollTop = messages.scrollTop();
+      stickToBottom = true;
+      messages.setSelectionMode(false);
+      messages.clearSelection();
+      detachViewportListeners();
+      detail.classList.remove("is-selecting");
       chatId = null;
+      chatName = "";
       detail.classList.add("hidden");
       content.style.display = "";
     },
+
+    // Usado pelos overlays de compartilhamento/fixadas.
+    hideKeyboard() {
+      composer.blur();
+    },
+    setSelectionMode,
+    clearSelection,
+    selectedIds() {
+      return messages.selectedIds();
+    },
+    shareConversation,
+    quickSummary,
   };
 }

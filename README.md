@@ -19,10 +19,13 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 - Lista de conversas com busca por nome.
 - Criar conversa pelo botão **+**; ao criar, o app abre a conversa nova.
 - Abrir uma conversa e registrar notas em ordem cronológica.
+- Compartilhar a conversa ou notas selecionadas como **Markdown puro** pelo chooser do sistema.
+- Encaminhar notas para outras conversas como cópias independentes.
+- Fixar notas e voltar a elas depois, inclusive fora da janela renderizada.
 - Voltar para a lista preservando busca e rolagem.
 - Perfil com contagem de conversas e notas.
 
-A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `localStorage`; a UI nunca espera o Supabase, e a outbox é preenchida depois. Nota vazia ou só com espaços não é criada. Enviar uma nota atualiza `chat.updated_at` e sobe a conversa na lista; editar ou excluir uma nota **não** muda a posição da conversa. Excluir uma nota é imediato na tela e lógico na nuvem (tombstone); excluir uma conversa também enfileira os tombstones das notas e tags dela.
+A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `localStorage`; a UI nunca espera o Supabase, e a outbox é preenchida depois. Nota vazia ou só com espaços não é criada. Enviar uma nota atualiza `chat.updated_at` e sobe a conversa na lista; editar ou excluir uma nota **não** muda a posição da conversa. Excluir uma nota é imediato na tela e lógico na nuvem (tombstone); excluir uma conversa também enfileira os tombstones das notas, tags e fixações dela.
 
 ### Markdown nas notas
 
@@ -49,9 +52,33 @@ A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `local
 - Excluir uma tag remove sem confirmação.
 - A tag é um rótulo da conversa; as notas não são associadas a tags nesta versão.
 
-### Resumo
+### Compartilhar e encaminhar
 
-- O botão de resumo gera uma prévia do conteúdo da conversa e mostra em um **toast**, sem abrir outra tela.
+- O header do chat tem dois botões: **Compartilhar notas** e **Notas fixadas**.
+- Compartilhar abre uma folha com **Compartilhar a conversa** e **Selecionar notas**.
+- Na seleção, tocar nas bolhas alterna a escolha; **Todas** seleciona o histórico inteiro; **Voltar** (Android/header) e **Escape** cancelam sem sair do chat. O composer e as tags somem enquanto a barra de seleção está ativa.
+- O compartilhamento externo envia **Markdown puro** (`ACTION_SEND` + `text/plain` + `EXTRA_TEXT` + `createChooser`) por um plugin nativo Android. No navegador, cai para `navigator.share`; se não houver, mostra um toast. O HTML renderizado nunca é enviado.
+- Encaminhar cria cópias independentes nas conversas escolhidas: ids novos, `is_own: true` e `created_at/updated_at` do momento. A origem não muda; a gravação local acontece antes da outbox. Funciona offline.
+- A folha de destinos tem busca por nome, seleção múltipla e confirmação com a quantidade (“1 nota para 1 conversa”).
+
+### Notas fixadas
+
+- O botão **Notas fixadas** abre a folha com as notas marcadas; o toque longo de uma nota oferece **Fixar nota**/**Desafixar nota**.
+- A fixação guarda apenas a referência `message_id` numa entidade separada (`pinned_messages`), sem copiar texto nem HTML. Fixar/desafixar não altera a nota nem o `updated_at` dela.
+- Editar a nota atualiza a prévia; excluir a nota remove a fixação; excluir a conversa remove todas as fixações dela.
+- **Ir para nota** fecha a folha, carrega as páginas necessárias (mesmo fora das 50 renderizadas), centraliza a nota e a destaca por ~1,5 s. Nota inexistente mostra aviso e permite desafixar.
+- A chave `pinned_messages` é opcional no formato v1: dados e backups antigos continuam abrindo. Exportação/importação preserva as fixações, remapeia ids e descarta órfãs.
+
+### Teclado, foco e rolagem (mobile)
+
+- Entrar no chat **não abre o teclado**; ele só aparece no toque explícito no composer.
+- Enviar pelo botão mantém o teclado **se ele já estava aberto**; se o campo nunca foi focado, o envio não abre o teclado.
+- Seleção, folhas de compartilhar/fixadas e menus fecham o teclado antes de aparecer; o modal de edição continua focando o campo.
+- Se o usuário estava no fim da conversa, a rolagem é repinada quando o viewport encolhe (teclado) ou gira; se estava lendo o meio, a posição é preservada.
+
+### Resumo rápido
+
+- O antigo resumo virou **Resumo rápido** na folha de notas fixadas: gera uma prévia local do conteúdo e mostra em um **toast**, sem abrir outra tela e sem IA.
 
 ### Conta e sincronização
 
@@ -194,10 +221,14 @@ flowchart TD
     menuNote[Menu da nota]
     editNote[Editar nota]
     confirmNote[Confirmar exclusão da nota]
+    shareSheet[Compartilhar / selecionar]
+    selectNotes[Modo de seleção]
+    forwardNotes[Escolher destinos]
+    pinnedNotes[Notas fixadas]
   end
 
   subgraph efeitos [Sem troca de tela]
-    summary[Resumo → toast]
+    summary[Resumo rápido → toast]
     tags[Tags → diálogo nativo]
     backup[Exportar/importar]
     sync[Sincronização automática/manual]
@@ -226,6 +257,8 @@ flowchart TD
 
   chat -- voltar --> chats
   chat -- toque longo --> menuNote
+  chat -- compartilhar --> shareSheet
+  chat -- notas fixadas --> pinnedNotes
   chat -. editar inline (hover) .-> editNote
   chat -. excluir inline (hover) .-> confirmNote
   menuNote -- editar --> editNote
@@ -235,7 +268,17 @@ flowchart TD
   confirmNote -- confirmar --> chat
   confirmNote -- cancelar --> chat
 
-  chat -. resumo .-> summary
+  shareSheet -- selecionar notas --> selectNotes
+  shareSheet -- fechar --> chat
+  selectNotes -- encaminhar --> forwardNotes
+  selectNotes -- cancelar --> chat
+  forwardNotes -- confirmar --> chat
+  forwardNotes -- cancelar --> selectNotes
+  pinnedNotes -- ir para nota --> chat
+  pinnedNotes -- desafixar (atualiza a folha) --> pinnedNotes
+  pinnedNotes -- fechar --> chat
+
+  pinnedNotes -. resumo rápido .-> summary
   chat -. tags .-> tags
   profile -. exportar/importar .-> backup
   chats -. escrita/login/online .-> sync

@@ -1433,4 +1433,189 @@ test("sincronização e outbox", async t => {
     assert.deepEqual(errors, []);
     await context.close();
   });
+
+  await t.test("fixações entram depois das notas e saem antes do chat", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      const at = "2026-02-01T00:00:00.000Z";
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Conversa", created_at: at, updated_at: at }],
+        messages: {
+          c1: [
+            {
+              id: "m1",
+              content: "nota",
+              is_own: true,
+              created_at: at,
+              updated_at: at,
+            },
+          ],
+        },
+        tags: {},
+        pinned_messages: {
+          c1: [
+            {
+              id: "pin-m1",
+              message_id: "m1",
+              created_at: at,
+              updated_at: at,
+            },
+          ],
+        },
+      });
+
+      const order = [];
+      const remote = {
+        async pushOperation(operation) {
+          order.push(`${operation.table}:${operation.type}:${operation.recordId}`);
+          return {
+            status: "applied",
+            row: operation.row ? { ...operation.row, revision: 1 } : null,
+          };
+        },
+        async pull() {
+          return [];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      sync.record("chats", "upsert", "c1", at);
+      sync.record("messages", "upsert", "m1", at);
+      sync.record("pinned_messages", "upsert", "pin-m1", at);
+      await sync.flush();
+      const upsertOrder = [...order];
+
+      order.length = 0;
+      sync.record("pinned_messages", "delete", "pin-m1", at);
+      sync.record("chats", "delete", "c1", at);
+      await sync.flush();
+
+      return {
+        upsertOrder,
+        deleteOrder: [...order],
+        pending: sync.getStatus().pending,
+      };
+    });
+
+    assert.deepEqual(result.upsertOrder, [
+      "chats:upsert:c1",
+      "messages:upsert:m1",
+      "pinned_messages:upsert:pin-m1",
+    ]);
+    assert.deepEqual(result.deleteOrder, [
+      "pinned_messages:delete:pin-m1",
+      "chats:delete:c1",
+    ]);
+    assert.equal(result.pending, 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("pull aplica fixações e tombstone de conversa limpa os filhos", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      const at = "2026-03-01T00:00:00.000Z";
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Conversa", created_at: at, updated_at: at }],
+        messages: {
+          c1: [
+            {
+              id: "m1",
+              content: "nota",
+              is_own: true,
+              created_at: at,
+              updated_at: at,
+            },
+          ],
+        },
+        tags: {
+          c1: [{ id: "t1", name: "tag", created_at: at, updated_at: at }],
+        },
+        pinned_messages: {},
+      });
+
+      const pins = [
+        {
+          id: "p1",
+          chat_id: "c1",
+          message_id: "m1",
+          created_at: at,
+          updated_at: at,
+          deleted_at: null,
+          revision: 1,
+        },
+      ];
+      const chats = [];
+      const remote = {
+        async pull(table) {
+          if (table === "pinned_messages") return pins;
+          if (table === "chats") return chats;
+          return [];
+        },
+      };
+
+      const sync = createSync({ remote, storage, getUserId: () => "u1" });
+      await sync.pullNow();
+      const afterPin = storage.getPinned("c1").map(pin => pin.id);
+
+      // Tombstone remoto da fixação.
+      pins[0] = {
+        ...pins[0],
+        updated_at: "2026-03-02T00:00:00.000Z",
+        deleted_at: "2026-03-02T00:00:00.000Z",
+        revision: 2,
+      };
+      await sync.pullNow();
+      const afterPinDelete = storage.getPinned("c1").length;
+
+      // Tombstone remoto da conversa: some com mensagens, tags e fixações.
+      pins[0] = {
+        id: "p2",
+        chat_id: "c1",
+        message_id: "m1",
+        created_at: at,
+        updated_at: "2026-03-03T00:00:00.000Z",
+        deleted_at: null,
+        revision: 3,
+      };
+      chats.push({
+        id: "c1",
+        name: "Conversa",
+        created_at: at,
+        updated_at: "2026-03-04T00:00:00.000Z",
+        deleted_at: "2026-03-04T00:00:00.000Z",
+        revision: 4,
+      });
+      await sync.pullNow();
+
+      const data = storage.getAll();
+      return {
+        afterPin,
+        afterPinDelete,
+        chats: data.chats.length,
+        messages: data.messages.c1 || [],
+        tags: data.tags.c1 || [],
+        pins: data.pinned_messages.c1 || [],
+      };
+    });
+
+    assert.deepEqual(result.afterPin, ["p1"]);
+    assert.equal(result.afterPinDelete, 0);
+    assert.equal(result.chats, 0);
+    assert.deepEqual(result.messages, []);
+    assert.deepEqual(result.tags, []);
+    assert.deepEqual(result.pins, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
 });

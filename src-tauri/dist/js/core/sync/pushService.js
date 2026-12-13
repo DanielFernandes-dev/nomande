@@ -14,7 +14,14 @@ export function createPushService({ remote, tables }) {
   function indexLocal(data) {
     const messages = new Map();
     const tags = new Map();
-    const source = data || { chats: [], messages: {}, tags: {} };
+    const pins = new Map();
+    const source = {
+      chats: [],
+      messages: {},
+      tags: {},
+      pinned_messages: {},
+      ...(data || {}),
+    };
 
     Object.entries(source.messages || {}).forEach(([chatId, list]) => {
       list.forEach(row => messages.set(row.id, { row, chatId }));
@@ -24,10 +31,15 @@ export function createPushService({ remote, tables }) {
       list.forEach(row => tags.set(row.id, { row, chatId }));
     });
 
+    Object.entries(source.pinned_messages || {}).forEach(([chatId, list]) => {
+      list.forEach(row => pins.set(row.id, { row, chatId }));
+    });
+
     return {
       chats: new Map((source.chats || []).map(row => [row.id, { row }])),
       messages,
       tags,
+      pinned_messages: pins,
     };
   }
 
@@ -51,6 +63,17 @@ export function createPushService({ remote, tables }) {
         chat_id: payload.chat_id,
         content: payload.content,
         is_own: payload.is_own !== false,
+        created_at: payload.created_at,
+        updated_at: payload.updated_at,
+      };
+    }
+
+    if (table === "pinned_messages") {
+      return {
+        id: payload.id,
+        user_id: userId,
+        chat_id: payload.chat_id,
+        message_id: payload.message_id,
         created_at: payload.created_at,
         updated_at: payload.updated_at,
       };
@@ -97,6 +120,8 @@ export function createPushService({ remote, tables }) {
       ...upserts.filter(op => op.table === "chats"),
       ...upserts.filter(op => op.table === "messages"),
       ...upserts.filter(op => op.table === "tags"),
+      ...upserts.filter(op => op.table === "pinned_messages"),
+      ...deletes.filter(op => op.table === "pinned_messages"),
       ...deletes.filter(op => op.table === "messages"),
       ...deletes.filter(op => op.table === "tags"),
       ...deletes.filter(op => op.table === "chats"),

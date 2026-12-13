@@ -38,8 +38,9 @@ export const appFlow = {
         openNoteMenu: "menuNote",
         editNote: "editNote",
         deleteNote: "confirmNote",
+        openShare: "shareSheet",
+        openPinned: "pinnedNotes",
       },
-      actions: { summary: "toast", tags: "dialog" },
     },
     profile: {
       type: "screen",
@@ -87,6 +88,30 @@ export const appFlow = {
       type: "overlay",
       parent: "chat",
       on: { confirmed: "chat", dismiss: "chat" },
+    },
+    shareSheet: {
+      type: "overlay",
+      parent: "chat",
+      on: { selectNotes: "selectNotes", dismiss: "chat" },
+    },
+    selectNotes: {
+      type: "overlay",
+      parent: "chat",
+      on: { forward: "forwardNotes", dismiss: "chat" },
+    },
+    forwardNotes: {
+      type: "overlay",
+      parent: "chat",
+      on: { confirmed: "chat", dismiss: "selectNotes" },
+    },
+    pinnedNotes: {
+      type: "overlay",
+      parent: "chat",
+      on: {
+        refresh: "pinnedNotes",
+        goToMessage: "chat",
+        dismiss: "chat",
+      },
     },
   },
 };
