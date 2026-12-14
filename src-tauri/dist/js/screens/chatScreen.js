@@ -4,7 +4,7 @@ import { shareText } from "../core/share.js";
 import { showToast } from "../core/toast.js";
 import { createComposer } from "./chat/composer.js";
 import { createMessagesView } from "./chat/messagesView.js";
-import { createTagsView } from "./chat/tagsView.js";
+import { createPinnedBar } from "./chat/pinnedBar.js";
 
 function markdownFor(list) {
   return list
@@ -18,7 +18,7 @@ export function chatScreen({ storage, actions, nav }) {
   const detail = $("#chat-detail");
   const title = $("#chat-detail-title");
   const messagesContainer = $("#chat-messages");
-  const tagsContainer = $("#chat-tags");
+  const pinnedBarContainer = $("#chat-pinned-bar");
   const messageInput = $("#message-input");
   const sendBtn = $("#send-btn");
   const backBtn = $("#chat-back");
@@ -28,6 +28,7 @@ export function chatScreen({ storage, actions, nav }) {
   const selectionCount = $("#selection-count");
   const selectionShare = $("#selection-share-btn");
   const selectionForward = $("#selection-forward-btn");
+  const selectionPin = $("#selection-pin-btn");
   const selectionAll = $("#selection-all-btn");
 
   let chatId = null;
@@ -35,6 +36,7 @@ export function chatScreen({ storage, actions, nav }) {
   let scrollTop = 0;
   let stickToBottom = true;
   let listenersAttached = false;
+  let selectionMode = "share";
 
   const messages = createMessagesView({
     container: messagesContainer,
@@ -42,13 +44,21 @@ export function chatScreen({ storage, actions, nav }) {
     getChatId: () => chatId,
     onSelectionChange: updateSelectionBar,
     beforeOverlay: () => composer.blur(),
+    getPinnedIds: () =>
+      new Set(actions.pins.list(chatId).map(pin => pin.message_id)),
   });
 
-  const tags = createTagsView({
-    container: tagsContainer,
+  const pinnedBar = createPinnedBar({
+    container: pinnedBarContainer,
     storage,
     actions,
     getChatId: () => chatId,
+    messages,
+    onOpenList: () => {
+      if (!chatId || messages.isSelecting()) return;
+      composer.blur();
+      nav.dispatch("openPinned", { chatId });
+    },
   });
 
   const composer = createComposer({
@@ -68,21 +78,40 @@ export function chatScreen({ storage, actions, nav }) {
 
   function updateSelectionBar(ids = messages.selectedIds()) {
     const count = ids.length;
+    const pinning = selectionMode === "pin";
     if (selectionCount) {
       selectionCount.textContent = count
         ? `${count} ${count === 1 ? "nota selecionada" : "notas selecionadas"}`
         : "Selecione notas";
     }
-    if (selectionShare) selectionShare.disabled = count === 0;
-    if (selectionForward) selectionForward.disabled = count === 0;
+    if (selectionShare) {
+      selectionShare.classList.toggle("hidden", pinning);
+      selectionShare.disabled = count === 0;
+    }
+    if (selectionForward) {
+      selectionForward.classList.toggle("hidden", pinning);
+      selectionForward.disabled = count === 0;
+    }
+    if (selectionPin) {
+      selectionPin.classList.toggle("hidden", !pinning);
+      selectionPin.disabled = count === 0;
+      selectionPin.textContent = `Fixar ${count} ${
+        count === 1 ? "nota" : "notas"
+      }`;
+    }
   }
 
-  function setSelectionMode(enabled) {
+  function setSelectionMode(enabled, mode = "share") {
+    if (enabled) selectionMode = mode;
     detail.classList.toggle("is-selecting", enabled);
     selectionBar.classList.toggle("hidden", !enabled);
-    title.textContent = enabled ? "Selecionar notas" : chatName;
+    title.textContent = enabled
+      ? selectionMode === "pin"
+        ? "Fixar notas"
+        : "Selecionar notas"
+      : chatName;
     if (enabled) composer.blur();
-    messages.setSelectionMode(enabled);
+    messages.setSelectionMode(enabled, selectionMode);
     updateSelectionBar();
 
     // Overlay sem DOM: Escape e o botão do header precisam cancelar a seleção.
@@ -166,6 +195,28 @@ export function chatScreen({ storage, actions, nav }) {
     nav.dispatch("forward", { chatId, messageIds: ids });
   }
 
+  function pinSelected() {
+    if (!chatId) return;
+    const ids = messages.selectedIds();
+    if (ids.length === 0) {
+      showToast("Selecione ao menos uma nota.");
+      return;
+    }
+
+    const count = actions.pins.pinMany(chatId, ids);
+    if (count === null) return; // A falha de gravação já mostra o toast.
+    if (count === 0) {
+      showToast("Nenhuma nota nova para fixar");
+      return;
+    }
+
+    showToast(`${count} ${count === 1 ? "nota fixada" : "notas fixadas"}`);
+    setSelectionMode(false);
+    clearSelection();
+    pinnedBar.render();
+    nav.dispatch("dismiss");
+  }
+
   function captureStick() {
     if (chatId) stickToBottom = messages.isNearBottom();
   }
@@ -216,10 +267,12 @@ export function chatScreen({ storage, actions, nav }) {
   pinnedBtn.addEventListener("click", () => {
     if (messages.isSelecting()) return;
     composer.blur();
-    nav.dispatch("openPinned", { chatId });
+    clearSelection();
+    nav.dispatch("openPinNotes", { chatId });
   });
   selectionShare.addEventListener("click", shareSelected);
   selectionForward.addEventListener("click", forwardSelected);
+  selectionPin.addEventListener("click", pinSelected);
   selectionAll.addEventListener("click", () => {
     if (!messages.isSelecting()) return;
     messages.selectAll();
@@ -256,11 +309,12 @@ export function chatScreen({ storage, actions, nav }) {
       // Ao voltar de uma seleção/encaminhamento o estado não pode vazar.
       if (messages.isSelecting()) messages.setSelectionMode(false);
       messages.clearSelection();
+      selectionMode = "share";
       updateSelectionBar();
       title.textContent = chat.name;
 
       renderMessages();
-      tags.render();
+      pinnedBar.render();
       composer.restoreDraft();
       attachViewportListeners();
 
@@ -300,6 +354,9 @@ export function chatScreen({ storage, actions, nav }) {
     // Usado pelos overlays de compartilhamento/fixadas.
     hideKeyboard() {
       composer.blur();
+    },
+    refreshPinnedBar() {
+      if (chatId) pinnedBar.render();
     },
     setSelectionMode,
     clearSelection,

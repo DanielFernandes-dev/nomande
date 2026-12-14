@@ -761,3 +761,71 @@ Ajustes de plataforma:
 - Fixar, sair, voltar pela folha e conferir o destaque da nota carregada.
 - Cascata de exclusão de nota/chat e sync entre dois aparelhos.
 - Rotação, fonte grande, tela pequena e teclado flutuante.
+
+## 13. Decisões do plano — Feature 6 (2026-12-13)
+
+Esta seção registra apenas o que muda em relação à Feature 5. O modelo de fixações, a migration
+`0003`, o sync, o backup e o contrato de teclado continuam iguais.
+
+### 13.1 Entrada de fixar por seleção
+
+- `#chat-pinned-btn` deixa de abrir a folha diretamente e passa a disparar `openPinNotes`, um overlay
+  **sem DOM próprio** (parent `chat`) que chama `screens.chat.setSelectionMode(true, "pin")`.
+- A seleção é a mesma do compartilhar, agora parametrizada por modo (`"share"` x `"pin"`). No modo
+  fixar: título **“Fixar notas”**, botão **Fixar N nota(s)** e **Todas**; compartilhar/encaminhar
+  ficam ocultos.
+- Notas já fixadas aparecem com selo **Fixada** e checkbox desabilitado (`aria-disabled="true"`);
+  não entram na contagem, não são alternáveis e **Todas** as ignora.
+- Confirmar chama `actions.pins.pinMany(chatId, ids)`: deduplica por `message_id`, ignora órfãs,
+  grava o lote numa única `savePinned` e só enfileira a outbox depois do sucesso. Falha de gravação
+  mantém a seleção e não cria fixação parcial.
+- Cancelar por Voltar do Android, botão do header ou Escape não fixa nada e não sai do chat.
+
+### 13.2 Barra de notas fixadas no lugar das tags
+
+- `#chat-tags` sai do HTML e `screens/chat/tagsView.js` deixa de existir. No mesmo lugar entra
+  `#chat-pinned-bar`, oculta quando não há fixações e durante `#chat-detail.is-selecting`.
+- A barra tem um contador (“N fixadas”) que abre a folha `pinnedNotes` existente e chips horizontais
+  com prévia em **texto puro** (Markdown cru escapado, sem HTML renderizado).
+- Tocar em um chip chama `messages.goToMessage(messageId)` (expande a janela, centraliza e destaca por
+  ~1,5 s). Nota ausente mostra **“Nota não encontrada”** e não altera fixações.
+- Fixações órfãs não aparecem na barra, mas continuam na folha como **“Desafixar nota indisponível”**.
+- A barra é atualizada ao entrar/reentrar no chat, depois de fixar/desafixar, editar ou excluir nota.
+  Como `dismiss` de overlay não reentra no chat, fixar/desafixar pelo toque longo usa o evento
+  `pinChanged` (reentra e redesenha a barra) e a folha de fixadas atualiza a barra no `onExit`.
+
+### 13.3 O que **não** muda
+
+- **Desafixar** continua no toque longo (**Desafixar nota**) e na folha de fixadas (**Desafixar**),
+  com o mesmo toast e a mesma outbox `pinned_messages/delete`.
+- **Ir para nota**, **Resumo rápido**, estado vazio e tratamento de órfãs da folha continuam iguais.
+- Fixar/desafixar não altera `content`, `updated_at`, a ordem da conversa nem a LWW de `messages`.
+- `actions/tags.js`, a chave `tags` em `nomande.data` v1, backup, importação e sync de tags continuam
+  intactos — sai apenas a UI de tags do chat nesta versão.
+- Nenhuma migration nova; `0003_pinned_messages.sql` segue pendente de revisão/backup/autorização.
+
+### 13.4 Validação física da F6 (Galaxy A05, 2026-12-14)
+
+APK release assinado instalado por cima do anterior com `adb install -r`; conversas e notas foram
+preservadas. Validado no aparelho:
+
+- Seleção pelo botão do topo com título **“Fixar notas”**, contagem/plural e **Fixar** desabilitado
+  sem seleção.
+- Fixação de uma nota e de lotes (2 e 3) com a barra aparecendo já com as prévias corretas.
+- Selo **Fixada**, checkbox desabilitado e **Todas** selecionando só as notas ainda não fixadas.
+- Barra: contador abrindo a folha, chips em rolagem horizontal, salto com destaque (confirmado por
+  diferença de pixels só na nota alvo), **Ir para nota** e **Resumo rápido**.
+- Edição e exclusão de nota atualizando a prévia/remoção do chip e o contador.
+- Desafixar pela folha (**Desafixar · …**) e pelo toque longo (**Desafixar nota**); ao esvaziar, a
+  barra some. Cancelar a seleção por **Voltar** não fixa nada e não sai do chat.
+- Fonte do sistema em 1,3×: barra e chips continuam acima do composer, sem sobreposição, e os
+  controles da seleção permanecem visíveis.
+- Sem erros de console no `logcat` durante os fluxos.
+
+Observação de teclado (comportamento herdado da F5): com o teclado aberto, o viewport visual é
+deslocado e o header sai da área visível; o botão de fixar volta a ser alcançável depois de fechar o
+teclado (um toque no header apenas fecha o teclado). Entrar na seleção sempre termina com o teclado
+fechado, e cancelar/confirmar não o reabre sozinho.
+
+Pendências fora da F6: aplicar a migration `0003` na nuvem (revisão/backup/autorização) e o
+commit/push (autorização explícita).

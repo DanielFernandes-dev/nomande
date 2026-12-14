@@ -121,6 +121,79 @@ test("storage local e rascunhos", async t => {
     await context.close();
   });
 
+  await t.test("pinMany grava o lote uma vez e não altera a nota", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createPinActions } = await import("/js/actions/pins.js");
+
+      const at = "2026-01-01T00:00:00.000Z";
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Lote", created_at: at, updated_at: at }],
+        messages: {
+          c1: ["m1", "m2", "m3"].map(id => ({
+            id,
+            content: `nota ${id}`,
+            is_own: true,
+            created_at: at,
+            updated_at: at,
+          })),
+        },
+        tags: {},
+        pinned_messages: {},
+      });
+
+      const recorded = [];
+      const pins = createPinActions(storage, {
+        record: (...args) => recorded.push(args),
+      });
+      pins.pin("c1", "m1");
+      const before = storage.getMessages("c1").map(message => message.updated_at);
+      const count = pins.pinMany("c1", ["m1", "m2", "m2", "sumiu"]);
+      const after = storage.getMessages("c1").map(message => message.updated_at);
+      const saved = storage.getPinned("c1").map(pin => pin.message_id);
+      const recordedAfter = recorded.length;
+
+      const rawBefore = localStorage.getItem("nomande.data.u1");
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => {
+        throw new Error("quota");
+      };
+      let failed;
+      try {
+        failed = pins.pinMany("c1", ["m3"]);
+      } finally {
+        Storage.prototype.setItem = original;
+      }
+      const rawAfter = localStorage.getItem("nomande.data.u1");
+
+      return {
+        count,
+        before,
+        after,
+        saved,
+        recordedAfter,
+        failed,
+        kept: rawBefore === rawAfter,
+        savedAfterFailure: storage.getPinned("c1").map(pin => pin.message_id),
+      };
+    });
+
+    assert.equal(result.count, 1);
+    assert.deepEqual(result.after, result.before);
+    assert.deepEqual(result.saved, ["m1", "m2"]);
+    assert.equal(result.recordedAfter, 2);
+    assert.equal(result.failed, null);
+    assert.equal(result.kept, true);
+    assert.deepEqual(result.savedAfterFailure, ["m1", "m2"]);
+    // A falha de cota é esperada neste teste; o app avisa e mantém o estado.
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /Não foi possível salvar os dados/);
+    await context.close();
+  });
+
   await t.test("ir para nota fixada expande a janela e destaca a nota antiga", async () => {
     const { context, page, errors } = await openPage();
     await page.evaluate(key => {
@@ -156,7 +229,7 @@ test("storage local e rascunhos", async t => {
     await page.waitForSelector("#chat-detail:not(.hidden)");
     assert.equal(await page.locator(".message-bubble").count(), 50);
 
-    await page.click("#chat-pinned-btn");
+    await page.locator(".pinned-bar-count").click();
     await page.getByRole("button", { name: /Ir para nota · nota 1$/ }).click();
     await page.waitForSelector(".message-bubble.highlight");
 

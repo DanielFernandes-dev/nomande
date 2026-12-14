@@ -22,7 +22,8 @@ export function noteOverlays({ storage, actions, nav, overlays }) {
                 : "Fixar nota",
               onClick: () => {
                 actions.pins?.toggle(chatId, messageId);
-                nav.dispatch("dismiss");
+                // Reentra no chat para a barra de fixadas refletir a mudança.
+                nav.dispatch("pinChanged", { chatId });
               },
             },
             {

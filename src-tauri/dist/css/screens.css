@@ -568,9 +568,9 @@
   flex-shrink: 0;
 }
 
-/* Modo de seleção: o composer e as tags dão lugar à barra de ações. */
+/* Modo de seleção: o composer e a barra de fixadas dão lugar às ações. */
 #chat-detail.is-selecting .chat-input-footer,
-#chat-detail.is-selecting .chat-tags {
+#chat-detail.is-selecting .chat-pinned-bar {
   display: none;
 }
 
@@ -660,6 +660,29 @@
   background: var(--primary);
   border-color: var(--primary);
   color: var(--on-primary);
+}
+
+/* Nota já fixada no modo de fixar: marcada, mas não selecionável. */
+.message-bubble.pin-locked {
+  cursor: default;
+}
+
+.message-bubble.pin-locked .message-select-mark {
+  background: var(--surface-container-highest);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.message-pin-badge {
+  margin-right: auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 /* Destaque temporário ao "Ir para nota". */

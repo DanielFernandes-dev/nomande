@@ -51,7 +51,8 @@ test("dados, migração e backup", async t => {
 
     await page.locator(".chat-main").click();
     assert.equal(await page.locator(".message-text").innerText(), "nota legada");
-    assert.match(await page.locator("#chat-tags").innerText(), /antiga/);
+    // As tags continuam nos dados, mas não têm mais UI no chat.
+    assert.equal(await page.locator("#chat-tags").count(), 0);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -313,7 +314,12 @@ test("dados, migração e backup", async t => {
     assert.equal(await page.locator(".chat-name").innerText(), "Importada");
     await page.locator(".chat-main").click();
     assert.equal(await page.locator(".message-text").innerText(), "veio do arquivo");
-    assert.match(await page.locator("#chat-tags").innerText(), /tag/);
+    const importedTags = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      const chat = data.chats.find(item => item.name === "Importada");
+      return (data.tags[chat.id] || []).map(tag => tag.name);
+    }, DATA_KEY);
+    assert.deepEqual(importedTags, ["tag"]);
     assert.deepEqual(errors, []);
     await context.close();
   });

@@ -31,6 +31,16 @@ export function createPinActions(storage, changes = { record() {} }) {
     return Boolean(find(chatId, messageId));
   }
 
+  function nextId(messageId) {
+    const canonical = canonicalId(messageId);
+    // Se o id canônico já tem revisão remota, ele pertence a uma fixação
+    // anterior (talvez com tombstone). Um re-pin usa um id novo para não
+    // ressuscitar a exclusão por engano.
+    return storage.getRevision("pinned_messages", canonical) === null
+      ? canonical
+      : `pin-${uid()}`;
+  }
+
   function pin(chatId, messageId) {
     if (!chatId || !messageId) return null;
 
@@ -41,25 +51,51 @@ export function createPinActions(storage, changes = { record() {} }) {
     if (existing) return existing;
 
     const now = new Date().toISOString();
-    const canonical = canonicalId(messageId);
-    // Se o id canônico já tem revisão remota, ele pertence a uma fixação
-    // anterior (talvez com tombstone). Um re-pin usa um id novo para não
-    // ressuscitar a exclusão por engano.
-    const id =
-      storage.getRevision("pinned_messages", canonical) === null
-        ? canonical
-        : `pin-${uid()}`;
-
     const entry = {
-      id,
+      id: nextId(messageId),
       message_id: messageId,
       created_at: now,
       updated_at: now,
     };
     const next = [...list(chatId), entry];
     if (!storage.savePinned(chatId, next)) return null;
-    changes.record("pinned_messages", "upsert", id, now);
+    changes.record("pinned_messages", "upsert", entry.id, now);
     return entry;
+  }
+
+  // Fixa várias notas numa única gravação para não deixar lote parcial. Só
+  // enfileira a outbox depois que o estado local foi confirmado.
+  function pinMany(chatId, messageIds) {
+    if (!chatId) return null;
+
+    const ids = Array.isArray(messageIds) ? [...new Set(messageIds)] : [];
+    if (ids.length === 0) return 0;
+
+    const byId = new Map(
+      storage.getMessages(chatId).map(message => [message.id, message])
+    );
+    const current = list(chatId);
+    const pinned = new Set(current.map(pin => pin.message_id));
+    const now = new Date().toISOString();
+    const added = [];
+
+    ids.forEach(messageId => {
+      if (!byId.has(messageId) || pinned.has(messageId)) return;
+      pinned.add(messageId);
+      added.push({
+        id: nextId(messageId),
+        message_id: messageId,
+        created_at: now,
+        updated_at: now,
+      });
+    });
+
+    if (added.length === 0) return 0;
+    if (!storage.savePinned(chatId, [...current, ...added])) return null;
+    added.forEach(entry => {
+      changes.record("pinned_messages", "upsert", entry.id, entry.updated_at);
+    });
+    return added.length;
   }
 
   function unpin(chatId, messageId) {
@@ -99,6 +135,7 @@ export function createPinActions(storage, changes = { record() {} }) {
     find,
     isPinned,
     pin,
+    pinMany,
     unpin,
     removeByMessage,
     removeByChat,

@@ -39,6 +39,7 @@ export const appFlow = {
         editNote: "editNote",
         deleteNote: "confirmNote",
         openShare: "shareSheet",
+        openPinNotes: "pinNotes",
         openPinned: "pinnedNotes",
       },
     },
@@ -77,7 +78,12 @@ export const appFlow = {
     menuNote: {
       type: "overlay",
       parent: "chat",
-      on: { editNote: "editNote", deleteNote: "confirmNote", dismiss: "chat" },
+      on: {
+        editNote: "editNote",
+        deleteNote: "confirmNote",
+        pinChanged: "chat",
+        dismiss: "chat",
+      },
     },
     editNote: {
       type: "overlay",
@@ -103,6 +109,11 @@ export const appFlow = {
       type: "overlay",
       parent: "chat",
       on: { confirmed: "chat", dismiss: "selectNotes" },
+    },
+    pinNotes: {
+      type: "overlay",
+      parent: "chat",
+      on: { dismiss: "chat" },
     },
     pinnedNotes: {
       type: "overlay",

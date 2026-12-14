@@ -22,6 +22,19 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
   }
 
   return {
+    // Overlay sem DOM próprio: o botão do header entra na seleção de notas
+    // para fixar. A confirmação é resolvida pela própria tela do chat.
+    pinNotes: {
+      onEnter() {
+        screens.chat?.hideKeyboard();
+        screens.chat?.clearSelection();
+        screens.chat?.setSelectionMode(true, "pin");
+      },
+      onExit() {
+        screens.chat?.setSelectionMode(false);
+      },
+    },
+
     pinnedNotes: {
       onEnter({ chatId }) {
         screens.chat?.hideKeyboard();
@@ -100,6 +113,9 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
       },
       onExit() {
         overlays.close();
+        // Fechar a folha depois de desafixar não reentra no chat; a barra
+        // precisa ser atualizada aqui para não ficar com um chip fantasma.
+        screens.chat?.refreshPinnedBar();
       },
     },
   };

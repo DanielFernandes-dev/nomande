@@ -183,24 +183,19 @@ test("fluxos de interface e navegação", async t => {
     await context.close();
   });
 
-  await t.test("tags usam prompt e removem sem confirmação", async () => {
+  await t.test("chat não mostra mais tags e a barra de fixadas começa oculta", async () => {
     const { context, page, errors } = await openPage();
-    await createChat(page, "Tags");
+    await createChat(page, "Sem tags");
 
-    page.once("dialog", dialog => dialog.accept("importante"));
-    await page.locator("#chat-tags .tag-chip").last().click();
-    assert.equal(await page.locator("#chat-tags .tag-chip").first().innerText(), "importante\n×");
-
-    await page.locator("#chat-tags .tag-chip button").first().click();
-    assert.equal(await page.locator("#chat-tags .tag-chip").count(), 1);
-    assert.equal(await page.locator("#chat-tags .tag-chip").innerText(), "+");
+    assert.equal(await page.locator("#chat-tags").count(), 0);
+    assert.equal(await page.locator("#chat-pinned-bar").isVisible(), false);
     assert.deepEqual(errors, []);
     await context.close();
   });
 
-  await t.test("cabeçalho do chat concentra compartilhar e notas fixadas", async () => {
+  await t.test("cabeçalho do chat abre a seleção para fixar notas", async () => {
     const { context, page, errors } = await openPage();
-    await createChat(page, "Resumo");
+    await createChat(page, "Fixar");
     await page.fill("#message-input", "conteúdo");
     await page.click("#send-btn");
 
@@ -209,12 +204,32 @@ test("fluxos de interface e navegação", async t => {
     assert.equal(await page.locator("#chat-share-btn").isVisible(), true);
     assert.equal(await page.locator("#chat-pinned-btn").isVisible(), true);
 
-    // O resumo rápido agora vive no menu de notas fixadas.
+    await page.click("#message-input");
+    assert.equal(
+      await page.evaluate(() => document.activeElement?.id),
+      "message-input"
+    );
+
     await page.click("#chat-pinned-btn");
-    assert.match(await page.locator("#action-sheet").innerText(), /Resumo rápido/);
-    await page.getByRole("button", { name: "Resumo rápido" }).click();
-    assert.match(await page.locator("#toast").innerText(), /O chat "Resumo" tem 1 nota/);
-    assert.equal(await page.locator("#toast").isVisible(), true);
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), true);
+    assert.equal(await page.locator("#chat-detail-title").innerText(), "Fixar notas");
+    assert.equal(await page.locator("#selection-pin-btn").isVisible(), true);
+    assert.equal(await page.locator("#selection-pin-btn").isDisabled(), true);
+    assert.equal(await page.locator("#selection-share-btn").isVisible(), false);
+    assert.equal(await page.locator("#selection-forward-btn").isVisible(), false);
+    // Entrar na seleção fecha o teclado sem reabri-lo ao cancelar.
+    assert.notEqual(
+      await page.evaluate(() => document.activeElement?.id),
+      "message-input"
+    );
+
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), false);
+    assert.equal(await page.locator("#chat-detail").isVisible(), true);
+    assert.notEqual(
+      await page.evaluate(() => document.activeElement?.id),
+      "message-input"
+    );
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -253,41 +268,151 @@ test("fluxos de interface e navegação", async t => {
     await context.close();
   });
 
-  await t.test("fixa, abre notas fixadas, vai para a nota e desafixa", async () => {
+  await t.test("fixa por seleção, mostra a barra, vai para a nota e desafixa", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Fixadas");
     await page.fill("#message-input", "nota fixada");
     await page.click("#send-btn");
 
-    await longPress(page, page.locator(".message-bubble"));
-    await page.getByRole("button", { name: "Fixar nota" }).click();
-    assert.match(await page.locator("#toast").innerText(), /Nota fixada/);
-
-    const storedPin = await page.evaluate(key => {
+    const updatedBefore = await page.evaluate(key => {
       const data = JSON.parse(localStorage.getItem(key));
-      return data.pinned_messages[data.chats[0].id] || [];
+      return data.messages[data.chats[0].id][0].updated_at;
     }, DATA_KEY);
-    assert.equal(storedPin.length, 1);
-    assert.equal(storedPin[0].message_id, await page.locator(".message-bubble").first().getAttribute("data-msg-id"));
 
     await page.click("#chat-pinned-btn");
+    assert.equal(await page.locator("#chat-detail-title").innerText(), "Fixar notas");
+    await page.locator(".message-bubble").first().click();
+    assert.match(await page.locator("#selection-count").innerText(), /1 nota selecionada/);
+    assert.match(await page.locator("#selection-pin-btn").innerText(), /Fixar 1 nota/);
+
+    await page.click("#selection-pin-btn");
+    assert.match(await page.locator("#toast").innerText(), /1 nota fixada/);
+    await page.waitForSelector("#chat-selection-bar", { state: "hidden" });
+
+    const stored = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      const chatId = data.chats[0].id;
+      return {
+        pins: data.pinned_messages[chatId] || [],
+        updatedAt: data.messages[chatId][0].updated_at,
+      };
+    }, DATA_KEY);
+    assert.equal(stored.pins.length, 1);
+    assert.equal(stored.updatedAt, updatedBefore);
+    assert.equal(
+      stored.pins[0].message_id,
+      await page.locator(".message-bubble").first().getAttribute("data-msg-id")
+    );
+
+    assert.equal(await page.locator("#chat-pinned-bar").isVisible(), true);
+    assert.match(await page.locator(".pinned-bar-count").innerText(), /1 fixada/);
+    assert.match(await page.locator(".pinned-note-chip").innerText(), /nota fixada/);
+
+    // O chip da barra leva à nota, como as mensagens fixadas do WhatsApp.
+    await page.locator(".pinned-note-chip").click();
+    await page.waitForSelector(".message-bubble.highlight");
+    assert.equal(await page.locator("#chat-detail").isVisible(), true);
+
+    await page.click(".pinned-bar-count");
     assert.match(await page.locator("#action-sheet").innerText(), /Notas fixadas/);
     assert.match(await page.locator("#action-sheet").innerText(), /Ir para nota · nota fixada/);
     assert.match(await page.locator("#action-sheet").innerText(), /Resumo rápido/);
 
-    await page.getByRole("button", { name: /Ir para nota · nota fixada/ }).click();
-    await page.waitForSelector(".message-bubble.highlight");
-    assert.equal(await page.locator("#chat-detail").isVisible(), true);
+    // O resumo rápido continua acessível pela lista de fixadas.
+    await page.getByRole("button", { name: "Resumo rápido" }).click();
+    assert.match(await page.locator("#toast").innerText(), /O chat "Fixadas" tem 1 nota/);
+    assert.equal(await page.locator("#toast").isVisible(), true);
 
-    await page.click("#chat-pinned-btn");
+    await page.click(".pinned-bar-count");
     await page.getByRole("button", { name: /Desafixar · nota fixada/ }).click();
     assert.match(await page.locator("#action-sheet").innerText(), /Notas fixadas \(nenhuma\)/);
+    await page.getByRole("button", { name: "Cancelar" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
 
     const pinsAfter = await page.evaluate(key => {
       const data = JSON.parse(localStorage.getItem(key));
       return data.pinned_messages[data.chats[0].id] || [];
     }, DATA_KEY);
     assert.deepEqual(pinsAfter, []);
+    assert.equal(await page.locator("#chat-pinned-bar").isVisible(), false);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("não duplica fixada, todas ignora fixadas e toque longo desafixa", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Já fixada");
+    await page.fill("#message-input", "primeira");
+    await page.click("#send-btn");
+    await page.fill("#message-input", "segunda");
+    await page.click("#send-btn");
+
+    await longPress(page, page.locator(".message-bubble").first());
+    await page.getByRole("button", { name: "Fixar nota", exact: true }).click();
+    assert.match(await page.locator(".pinned-bar-count").innerText(), /1 fixada/);
+
+    await page.click("#chat-pinned-btn");
+    assert.equal(await page.locator(".message-bubble.pin-locked").count(), 1);
+    assert.equal(
+      await page.locator(".message-bubble.pin-locked").getAttribute("aria-disabled"),
+      "true"
+    );
+    assert.equal(await page.locator("#selection-pin-btn").isDisabled(), true);
+
+    // Tocar na fixada não seleciona (aria-disabled impede o clique normal).
+    await page.locator(".message-bubble.pin-locked").dispatchEvent("click");
+    assert.match(await page.locator("#selection-count").innerText(), /Selecione notas/);
+    assert.equal(await page.locator("#selection-pin-btn").isDisabled(), true);
+
+    // “Todas” seleciona só a nota ainda não fixada.
+    await page.click("#selection-all-btn");
+    assert.match(await page.locator("#selection-count").innerText(), /1 nota selecionada/);
+    await page.click("#selection-pin-btn");
+    assert.match(await page.locator("#toast").innerText(), /1 nota fixada/);
+    assert.match(await page.locator(".pinned-bar-count").innerText(), /2 fixadas/);
+
+    const pins = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.pinned_messages[data.chats[0].id] || [];
+    }, DATA_KEY);
+    assert.equal(pins.length, 2);
+    assert.equal(new Set(pins.map(pin => pin.message_id)).size, 2);
+
+    await longPress(page, page.locator(".message-bubble").first());
+    await page.getByRole("button", { name: "Desafixar nota" }).click();
+    assert.match(await page.locator(".pinned-bar-count").innerText(), /1 fixada/);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("editar e excluir a nota atualizam a barra de fixadas", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Barra viva");
+    await page.fill("#message-input", "versão um");
+    await page.click("#send-btn");
+
+    await page.click("#chat-pinned-btn");
+    await page.locator(".message-bubble").first().click();
+    await page.click("#selection-pin-btn");
+    assert.match(await page.locator(".pinned-note-chip").innerText(), /versão um/);
+
+    await longPress(page, page.locator(".message-bubble").first());
+    await page.getByRole("button", { name: "Editar nota" }).click();
+    await page.waitForSelector("#modal-overlay:not(.hidden)");
+    await page.fill("#modal-input", "versão dois");
+    await page.click("#modal-confirm");
+    assert.match(await page.locator(".pinned-note-chip").innerText(), /versão dois/);
+
+    await longPress(page, page.locator(".message-bubble").first());
+    await page.getByRole("button", { name: "Excluir nota" }).click();
+    await page.getByRole("button", { name: "Excluir nota" }).click();
+    await page.waitForSelector("#chat-pinned-bar", { state: "hidden" });
+
+    const pins = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.pinned_messages[data.chats[0].id] || [];
+    }, DATA_KEY);
+    assert.deepEqual(pins, []);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -313,6 +438,24 @@ test("fluxos de interface e navegação", async t => {
     await page.keyboard.press("Escape");
     assert.equal(await page.locator("#chat-selection-bar").isVisible(), false);
     assert.equal(await page.locator("#chat-detail").isVisible(), true);
+
+    // O mesmo cancelamento vale para a seleção de fixar.
+    await page.click("#chat-pinned-btn");
+    await page.locator(".message-bubble").first().click();
+    await page.click("#chat-back");
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), false);
+
+    await page.click("#chat-pinned-btn");
+    await page.locator(".message-bubble").first().click();
+    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), false);
+    assert.equal(await page.locator("#chat-pinned-bar").isVisible(), false);
+
+    const pins = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.pinned_messages[data.chats[0].id] || [];
+    }, DATA_KEY);
+    assert.deepEqual(pins, []);
     assert.deepEqual(errors, []);
     await context.close();
   });

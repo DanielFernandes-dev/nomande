@@ -1703,7 +1703,7 @@ HTML seguro → .message-text / prévia
 
 ## Feature 5 — Compartilhar/encaminhar notas, notas fixadas e teclado (mobile)
 
-**Status:** 🛠️ código implementado e testado em headless; falta validação física, aplicação da migration e commit (tudo depende de autorização)
+**Status:** 🛠️ código implementado, testado em headless e commitado (`99f5187`); faltam a validação física no aparelho e a aplicação da migration `0003` (com backup/revisão/autorização)
 **Prioridade:** 6 (próxima feature de produto depois de R0–R6)
 **Dependências:** F4 (Markdown), R1 (sync/outbox), R3 (storage), R4 (navegação)
 **Alvo:** celular (WebView Android). Desktop continua **fora do escopo**.
@@ -2013,6 +2013,228 @@ pinnedNotes:  { type: "overlay", parent: "chat", on: { goToMessage: "chat", dism
 
 ---
 
+## Feature 6 — Fixar notas por seleção e barra de notas fixadas (estilo WhatsApp)
+
+**Status:** 🛠️ código implementado, testado em headless (88/88) e validado fisicamente no Galaxy A05 (2026-12-14); faltam a aplicação da migration `0003` (revisão/backup/autorização) e o commit (autorização)
+**Prioridade:** 7 (próxima feature de produto; depende da F5)
+**Dependências:** F5.2/F5.3 (seleção e header), F5.5/F5.6 (pins locais/sync), F5.1 (teclado/foco)
+**Alvo:** celular (WebView Android). Desktop continua **fora do escopo**.
+**Regras de ouro:** `content` continua Markdown puro; HTML renderizado nunca é persistido; nenhuma migration nova é necessária (`pinned_messages` já existe); nenhum commit/push sem pedido explícito.
+
+### 6.1 Objetivo
+
+Mudar a forma de **fixar** e dar visibilidade às notas fixadas:
+
+1. **Botão do topo direito:** tocar em `#chat-pinned-btn` passa a abrir o **modo de seleção de notas** (como o compartilhar). O usuário marca uma ou várias notas e confirma; só então elas são fixadas.
+2. **Barra de fixadas:** a linha onde hoje ficam as **tags** (`.chat-tags`, logo acima do composer) passa a mostrar as **notas já fixadas**, em estilo próximo ao das mensagens fixadas do WhatsApp. Tocar em uma fixada leva à nota; tocar no contador/ícone abre a lista completa.
+3. **Desafixar:** continua com as funções existentes — **Desafixar nota** no toque longo e **Desafixar** na folha de notas fixadas. Nada disso é removido.
+4. **Tags:** a UI de tags sai dessa linha; o modelo, os dados, o backup e o sync de tags continuam intactos. Esta feature não apaga tags existentes nem muda `nomande.data`.
+
+### 6.2 Decisões de produto
+
+| Tema | Decisão |
+| --- | --- |
+| Entrada de fixar | `#chat-pinned-btn` abre **seleção direta** (sem folha intermediária), no mesmo padrão visual do compartilhar. |
+| Seleção | Checkboxes nas bolhas, barra inferior com contagem, **Todas** e **Fixar N nota(s)**; Voltar do Android, botão do header e Escape cancelam sem fixar. |
+| Já fixadas | Aparecem marcadas com selo/ícone de fixada, não entram na contagem e não são selecionáveis; **Todas** marca apenas as ainda não fixadas. |
+| Confirmação | Fixa em lote, mostra toast (“N notas fixadas”), sai da seleção e atualiza a barra. Se nada novo foi escolhido, não cria fixações duplicadas. |
+| Barra de fixadas | Substitui a linha de tags no chat; aparece só quando há pelo menos uma fixação; rola na horizontal; fica oculta no modo de seleção. |
+| Item da barra | Mostra ícone de fixar + prévia **em texto puro** (Markdown cru, sem renderizar HTML). Tocar leva à nota com o destaque de ~1,5 s já existente. |
+| Contador/lista | O botão inicial da barra (“N fixadas”) abre a folha atual (`pinnedNotes`), preservando **Ir para nota**, **Desafixar** e **Resumo rápido**. |
+| Desafixar | Continua no toque longo (`menuNote`) e na folha; a barra **não** ganha “×” por item nesta feature, para evitar toque acidental. |
+| Fixar pelo toque longo | Continua existindo como atalho (“Fixar nota”/“Desafixar nota”); a nova seleção é o caminho principal do header. |
+| Conteúdo e LWW | Fixar/desafixar não altera `content`, `updated_at`, a ordem da conversa nem a LWW de `messages`. A fixação continua sendo referência por `message_id`. |
+| Tags | O container/UI de tags sai do chat; dados e sincronização permanecem. Uma futura entrada para tags (menu da conversa) fica fora desta feature. |
+| Desktop | Fora do escopo. |
+
+### 6.3 UX detalhada
+
+#### Fixar por seleção
+
+1. Tocar em `#chat-pinned-btn` → `nav.dispatch("openPinNotes", { chatId })`.
+2. A tela entra em modo de seleção com título **“Fixar notas”** e barra inferior:
+   - contagem (`0 notas selecionadas` → `N notas selecionadas`);
+   - **Todas** (apenas não fixadas);
+   - **Fixar N nota(s)** (desabilitado com 0).
+3. Notas já fixadas recebem um selo **“Fixada”** e checkbox preenchido/desabilitado (`aria-disabled="true"`); não podem ser alternadas.
+4. Confirmar → `actions.pins.pinMany(chatId, ids)` → toast → `setSelectionMode(false)` → barra de fixadas atualizada, mesma rolagem.
+5. Cancelar (Voltar do Android, botão do header, Escape) → nenhuma fixação criada, seleção limpa, chat no estado anterior.
+
+#### Barra de notas fixadas
+
+- Ocupa o lugar de `#chat-tags`, entre `#chat-messages` e `#chat-selection-bar`.
+- Estrutura visual:
+  - botão inicial com ícone de fixar + `N fixadas` (abre a folha);
+  - chips horizontais com prévia da nota (máx. ~40–60 caracteres), um por fixação deduplicada por `message_id`;
+  - rolagem horizontal sem quebrar linha; alvos de toque ≥ 44×44 dp.
+- Sem fixações: a barra fica com `hidden` (não ocupa espaço).
+- Fixação órfã (nota apagada por sync/outra corrida): não aparece na barra, mas continua listada na folha como **“Desafixar nota indisponível”**.
+- Toque em um chip → `messages.goToMessage(messageId)` + destaque; se a nota não existir, toast **“Nota não encontrada”** e nenhuma fixação é alterada.
+- A barra é atualizada ao entrar no chat, após fixar/desafixar, após editar/excluir nota e em reentradas (volta de overlay). Pull remoto em chat aberto continua seguindo o comportamento atual (atualiza na próxima reentrada).
+
+### 6.4 Modelo e ações
+
+Nenhuma mudança de schema, migration ou `DATA_VERSION`. Reutilizar `pinned_messages` e a regra atual de id canônico/re-pin.
+
+Adicionar em `src-tauri/dist/js/actions/pins.js`:
+
+- `pinMany(chatId, messageIds)`:
+  - valida chat e notas existentes;
+  - deduplica ids e ignora os que já estão fixados;
+  - calcula ids canônicos/re-pin com a mesma regra de `pin`;
+  - grava **uma vez** com `storage.savePinned` (evita lote parcial);
+  - só depois da gravação bem-sucedida enfileira `changes.record("pinned_messages", "upsert", ...)` por fixação;
+  - retorna a quantidade efetivamente fixada (0 se nada novo/falha);
+  - mostra toast apenas no chamador (evitar toast duplicado).
+
+Manter `pin`, `unpin`, `toggle`, `list`, `removeByMessage` e `removeByChat` como estão. `list` continua deduplicando por `message_id` e ordenando por `created_at`.
+
+### 6.5 Fluxo de navegação
+
+| Origem | Evento | Destino |
+| --- | --- | --- |
+| `chat` | `openPinNotes` (novo, botão do header) | `pinNotes` |
+| `chat` | `openPinned` (barra de fixadas) | `pinnedNotes` (folha atual) |
+| `pinNotes` | `dismiss` | `chat` |
+| `pinnedNotes` | `refresh` / `goToMessage` / `dismiss` | como hoje |
+
+- `pinNotes` é um overlay **sem DOM próprio**, parent `chat`, que só liga/desliga `setSelectionMode(true, "pin")`; a confirmação é local ao chat, como o compartilhar.
+- `selectNotes` (compartilhar/encaminhar) continua existindo com `setSelectionMode(true, "share")`.
+- `pinnedNotes` não muda: a barra apenas passa a ser a nova entrada para ele.
+
+### 6.6 Arquivos afetados
+
+| Arquivo | Mudança |
+| --- | --- |
+| `src-tauri/dist/index.html` | Trocar `#chat-tags` por `#chat-pinned-bar`; adicionar `#selection-pin-btn`; manter ids da seleção atual. |
+| `src-tauri/dist/js/screens/chatScreen.js` | `setSelectionMode(enabled, mode)`, `pinSelected`, render da barra, botão do header → `openPinNotes`, entrada da barra → `openPinned`. |
+| `src-tauri/dist/js/screens/chat/messagesView.js` | Suportar marcação de já fixadas e bloquear alternância delas no modo `pin`; expor ids fixados ao render. |
+| `src-tauri/dist/js/screens/chat/tagsView.js` | Remover o uso no chat; decidir entre apagar o arquivo ou mantê-lo sem importação (preferir apagar se não houver outro uso). |
+| `src-tauri/dist/js/screens/chat/pinnedBar.js` | Novo: renderizar contador + chips, escapar prévia, emitir salto/abrir folha. |
+| `src-tauri/dist/js/actions/pins.js` | Novo `pinMany`; manter desafixar como está. |
+| `src-tauri/dist/js/flows/appFlow.js` | Nó `pinNotes` e arestas `openPinNotes`/`dismiss`; `openPinned` continua indo para `pinnedNotes`. |
+| `src-tauri/dist/js/ui/overlays.js` (ou `overlays/pins.js`) | Registrar o overlay `pinNotes` sem DOM. |
+| `src-tauri/dist/css/components.css` | Remover/bloquear estilos `.chat-tags`/`.tag-chip`; criar `.chat-pinned-bar`, `.pinned-note-chip`, contador e rolagem horizontal. |
+| `src-tauri/dist/css/screens.css` | `is-selecting` esconde a barra de fixadas; estado “Fixada”/checkbox desabilitado; selo visual. |
+| `tests/ui-flows.test.mjs` | Novos testes de seleção/fixação/barra; substituir o teste da UI de tags. |
+| `tests/data.test.mjs` | Importação/migração deixam de verificar tags por `#chat-tags`; verificar no storage/backup. |
+| `tests/storage.test.mjs` | `pinMany` grava uma vez, falha sem perda e mantém `updated_at` da nota. |
+| `tests/sync.test.mjs` | Fixação em lote gera outbox na ordem/depois da gravação local; pull continua aplicando. |
+| `README.md` | Atualizar funcionalidades, fluxo, diagrama, seção de tags e textos de notas fixadas. |
+| `TODO.md` | Marcar esta feature e registrar decisões/validações. |
+
+### 6.7 Fases de implementação
+
+1. **F6.1 — Generalizar a seleção**: `setSelectionMode(enabled, mode)`, barra com botões por modo, `pinNotes` no fluxo e no header.
+2. **F6.2 — Fixar em lote**: `actions.pins.pinMany`, estado “Fixada”, confirmação, toasts, testes de storage/sync.
+3. **F6.3 — Barra de fixadas**: substituir a linha de tags, renderizar chips/contador, salto com destaque, estados vazio/órfão e CSS.
+4. **F6.4 — Remover a UI de tags**: apagar `tagsView.js` e referências, ajustar testes e documentação, mantendo dados/sync de tags.
+5. **F6.5 — Fechamento**: suíte completa, `check:imports`, build/instalação e validação física; commit/push somente com autorização.
+
+### 6.8 Checklist detalhado
+
+#### (a) Seleção para fixar
+
+- [x] `chatScreen.setSelectionMode(enabled, mode = "share")` com `mode` propagado para a barra e para `messagesView`.
+- [x] `#chat-pinned-btn` dispara `openPinNotes`; nenhuma folha intermediária.
+- [x] Nó `pinNotes` no fluxo (parent `chat`, `dismiss: "chat"`) e overlay sem DOM registrado.
+- [x] Título **“Fixar notas”** e barra inferior com **Todas** + **Fixar N nota(s)**; **Compartilhar**/**Encaminhar** ocultos nesse modo.
+- [x] Botão de fixar começa desabilitado com 0 selecionadas e atualiza com a contagem.
+- [x] Marcar/desmarcar bolhas por toque continua funcionando; composer e barra de fixadas somem durante a seleção.
+- [x] Notas já fixadas exibem selo **“Fixada”**, checkbox preenchido/desabilitado e `aria-disabled="true"`; toque não alterna.
+- [x] **Todas** seleciona apenas notas não fixadas.
+- [x] Confirmar chama `actions.pins.pinMany` com os ids selecionados; nada é fixado se a lista estiver vazia.
+- [x] `pinMany` grava uma única vez, ignora duplicadas, respeita id canônico/re-pin e enfileira a outbox somente após sucesso.
+- [x] Confirmar sai da seleção, limpa os checkboxes, mantém a rolagem e atualiza a barra.
+- [x] Toast de sucesso com plural correto; falha de gravação mantém a seleção e não cria fixação parcial.
+- [x] Voltar do Android, `#chat-back` e Escape cancelam a seleção sem fixar e sem sair do chat.
+- [x] Fixar/desafixar pelo toque longo continua funcionando (`menuNote`).
+- [x] Fixar não altera `message.updated_at`, `chat.updated_at`, a ordem das notas nem `content`.
+
+#### (b) Barra de notas fixadas no lugar das tags
+
+- [x] Trocar `<div id="chat-tags" class="chat-tags">` por `<div id="chat-pinned-bar" class="chat-pinned-bar hidden">`.
+- [x] Criar `screens/chat/pinnedBar.js` (ou equivalente) com `render()` e callbacks `onGoTo(messageId)` / `onOpenList()`.
+- [x] Renderizar contador + chips na ordem atual de `actions.pins.list(chatId)`.
+- [x] Prévia em **texto puro**, escapada, com reticências; nunca injetar HTML renderizado.
+- [x] Deduplicar por `message_id`; ignorar órfãs na barra.
+- [x] Chip toca → `messages.goToMessage` + destaque; nota ausente → toast **“Nota não encontrada”**.
+- [x] Contador/ícone toca → `nav.dispatch("openPinned", { chatId })`, abrindo a folha atual.
+- [x] Barra oculta quando não há fixações e durante `#chat-detail.is-selecting`.
+- [x] Rolagem horizontal, sem quebra de linha, com alvos de toque ≥ 44×44 dp e `aria-label` por chip.
+- [x] Atualizar a barra ao entrar no chat, depois de fixar/desafixar, editar/excluir nota e em reentradas.
+- [x] Manter **Ir para nota**, **Desafixar**, **Resumo rápido** e o estado vazio na folha `pinnedNotes`.
+- [x] Manter o caso de fixação órfã na folha (“Desafixar nota indisponível”).
+
+#### (c) Remover a UI de tags do chat
+
+- [x] Remover `createTagsView`, `tagsContainer` e a chamada `tags.render()` de `chatScreen.js`.
+- [x] Remover o import e apagar `screens/chat/tagsView.js` se não houver outro uso (`grep` + `check:imports`).
+- [x] Remover os estilos `.chat-tags`/`.tag-chip` ou deixá-los apenas se ainda usados fora do chat (preferir remover).
+- [x] **Não** alterar `actions/tags.js`, `tags` em `nomande.data`, `SYNC_TABLES`, backup, importação ou migration.
+- [x] Ajustar `tests/ui-flows.test.mjs` que usam `#chat-tags`/`.tag-chip`.
+- [x] Ajustar `tests/data.test.mjs` para validar tags importadas/migradas no storage, não na UI.
+- [x] Atualizar o README: tags continuam nos dados/sync, mas sem entrada no chat nesta versão.
+
+#### (d) Testes headless
+
+- [x] Header: `#chat-pinned-btn` entra em seleção (não abre folha), título **“Fixar notas”**, botão **Fixar** desabilitado.
+- [x] Fixar uma nota: confirmar cria exatamente uma fixação, mostra toast e faz a barra aparecer com a prévia.
+- [x] Fixar várias: contagem/plural, lote, ids únicos e nenhuma duplicata ao repetir.
+- [x] Já fixada: selo, checkbox desabilitado, **Todas** não a inclui, `pinMany` não duplica.
+- [x] Cancelar por `#chat-back` e Escape não cria fixação e mantém o chat.
+- [x] Barra: chip leva à nota e destaca; contador abre a folha; **Desafixar** na folha remove o chip; toque longo **Desafixar** também remove.
+- [x] Nota editada atualiza a prévia da barra; nota excluída remove o chip e mantém a folha coerente.
+- [x] Sem fixações: barra oculta; com fixações: barra visível; durante seleção: barra oculta.
+- [x] `pinMany` não altera `updated_at` da nota nem a posição da conversa.
+- [x] Falha de `savePinned` não cria parte do lote e mantém a seleção para nova tentativa.
+- [x] Outbox: cada fixação nova gera um `pinned_messages/upsert`; a ordem `chats → messages → pinned_messages` continua.
+- [x] Teclado: entrar na seleção de fixar fecha o teclado; confirmar/cancelar não abre o teclado sozinho.
+- [x] Rodar `npm test` e `npm run check:imports`; zero falhas e zero violações.
+
+#### (e) Documentação e fechamento
+
+- [x] Atualizar `README.md`: funcionalidades, seleção para fixar, barra no lugar das tags, fluxo/diagrama e nota de que tags permanecem nos dados.
+- [x] Atualizar `TODO.md`: marcar itens desta feature e registrar decisões de validação.
+- [x] Atualizar `docs/VARREDURA_CHAT_E_TECLADO.md` com uma seção curta da F6 (entrada de fixar, barra e tags).
+- [x] Pedir a **porta ADB atual** antes de build/instalação. (porta `37303`)
+- [x] Gerar release assinado, instalar por cima (preservar dados) e validar no Galaxy A05. (APK `app-universal-release.apk` instalado com `adb install -r`; conversas e notas preservadas)
+- [x] Validar: fixar em lote, barra/chips, salto/destaque, desafixar pelas duas entradas, edição/exclusão refletindo na barra e teclado. (fixar 1 e lote de 2/3, **Todas** ignorando fixadas, contador/chips/rolagem horizontal, salto com destaque confirmado por diff de pixels, **Ir para nota**/**Resumo rápido**, edição e exclusão refletidas na barra, desafixar pela folha e pelo toque longo, barra oculta ao esvaziar; fonte 1,3× sem sobrepor o composer)
+- [x] Nenhuma migration nova adicionada; `pinned_messages` continua em `0003`, que segue **não aplicada** na nuvem (pendente de revisão/backup/autorização).
+- [ ] Commit/push somente após autorização explícita.
+
+### 6.9 Critérios de aceite
+
+1. Tocar no botão do topo direito abre a seleção de notas; confirmar fixa as escolhidas e só então a barra as mostra.
+2. Notas já fixadas não são duplicadas e ficam claramente marcadas na seleção.
+3. A linha de tags foi substituída pela barra de fixadas; a barra mostra as notas fixadas e permite saltar para elas.
+4. O contador da barra abre a folha atual, mantendo **Ir para nota**, **Desafixar** e **Resumo rápido**.
+5. Desafixar continua funcionando pelo toque longo e pela folha, com a barra atualizando em seguida.
+6. Fixar/desafixar não altera conteúdo, `updated_at`, ordem da conversa ou LWW; nada de HTML é persistido.
+7. Tags continuam preservadas nos dados, backup e sync, mesmo sem UI no chat.
+8. Teclado/foco/rolagem da F5 continuam válidos; a seleção de fixar fecha o teclado e não o reabre sozinha.
+9. Testes headless, `check:imports` e validação física no aparelho passam; nenhum commit/push sem autorização.
+
+### 6.10 Riscos e pontos a confirmar
+
+- **Remoção da UI de tags:** é uma mudança visível. Confirmar que as tags podem ficar sem entrada no chat nesta versão; os dados continuam intactos.
+- **Espaço vertical:** a barra de fixadas não pode roubar espaço do composer quando vazia; usar `hidden` e testar com fonte grande/teclado aberto.
+- **Seleção ambígua:** deixar claro o que é “selecionar para fixar” x “selecionar para compartilhar”; títulos, botões e toasts precisam ser distintos.
+- **Duplicidade:** `pinMany` precisa ser idempotente por `message_id`, inclusive com pin órfão/re-pin após tombstone.
+- **Barra e sync:** pull remoto em chat aberto pode não refletir na hora; documentar que a barra atualiza na reentrada, como as notas hoje.
+- **Acessibilidade:** chips, contador e selo “Fixada” precisam de rótulos e estados que não dependam só de cor.
+- **Regressão da F5:** não quebrar compartilhar/encaminhar, o modo de seleção existente, o destaque de `goToMessage` nem a cascata de exclusão.
+
+### 6.11 Ordem recomendada e portões
+
+1. F6.1 (seleção generalizada + fluxo) → suíte verde.
+2. F6.2 (`pinMany` + confirmação + testes de storage/sync) → suíte verde.
+3. F6.3 (barra no lugar das tags + salto/folha) → testes de UI.
+4. F6.4 (remoção da UI de tags + testes/documentação) → `check:imports`.
+5. F6.5 (build/instalação/validação física) → só então propor commit/push.
+
+---
+
 ## Pendências imediatas
 
 1. **Sync entre dois aparelhos:** validar fisicamente com duas instalações (backend/RLS já validados com dois usuários temporários).
@@ -2186,6 +2408,6 @@ _O checklist manual completo (preparação, fluxos Android, dois aparelhos, sess
 
 ## Próximas features
 
-_A frente ativa é a **Feature 5 — Compartilhar/encaminhar notas, notas fixadas e teclado (mobile)**, com o código implementado e coberto por testes headless. Faltam a validação física no aparelho, a aplicação da migration `0003` (com backup/revisão/autorização) e o commit/push (somente com autorização explícita). A base é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6), concluído._
+_A frente ativa é a **Feature 6 — Fixar notas por seleção e barra de notas fixadas (estilo WhatsApp)**, implementada acima e com a suíte headless verde; faltam validação física, build/instalação e commit (somente com autorização). A **Feature 5** está implementada, testada em headless e commitada (`99f5187`); restam a validação física no aparelho e a aplicação da migration `0003` (com backup/revisão/autorização). A base é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6), concluído._
 
 _Concluída recentemente: **R6 — release e validação real** — migration `0002` aplicada, APK release assinado instalado por cima do debug (dados preservados) e validado no Galaxy A05 (login, sync, offline, cold start, rotação e Voltar), com a correção do restore offline e **75 testes** verdes. Desktop **fora do escopo por decisão** (app por ora somente celular); ficam como pendências exportar/importar e logout no aparelho, dois aparelhos e sessão revogada com outbox. Antes dela, **R5 — testes, documentação e qualidade** (suíte dividida por domínio com harness compartilhado, regressões de rotação, Voltar e exportação/importação Markdown+XSS), **R4 — estrutura de UI, telas e responsabilidades**, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados**._

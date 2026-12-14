@@ -41,7 +41,7 @@ export function shareOverlays({ storage, actions, screens, ui, nav, overlays }) 
     selectNotes: {
       onEnter() {
         screens.chat?.hideKeyboard();
-        screens.chat?.setSelectionMode(true);
+        screens.chat?.setSelectionMode(true, "share");
       },
       onExit() {
         screens.chat?.setSelectionMode(false);

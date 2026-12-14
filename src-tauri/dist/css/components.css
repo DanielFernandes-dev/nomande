@@ -107,44 +107,62 @@
   color: var(--on-surface-variant);
 }
 
-/* Tags */
-.chat-tags {
-  padding: 8px 16px;
+/* Barra de notas fixadas (ocupa o lugar das antigas tags). */
+.chat-pinned-bar {
+  padding: 6px 12px;
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   border-top: 1px solid var(--outline-variant);
   flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
 
-.tag-chip {
+.chat-pinned-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.pinned-bar-count,
+.pinned-note-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 10px;
+  min-height: 44px;
+  padding: 0 12px;
   background: var(--tertiary-container);
-  border-radius: 9999px;
-  font-size: 11px;
+  border: none;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 600;
   color: var(--on-tertiary-container);
-  border: none;
   cursor: pointer;
-  font-family: inherit;
+  flex-shrink: 0;
 }
 
-.tag-chip:hover {
+.pinned-bar-count {
+  gap: 6px;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.pinned-bar-count:hover,
+.pinned-note-chip:hover {
   opacity: 0.9;
 }
 
-.tag-chip button {
-  background: none;
-  border: none;
-  color: var(--on-tertiary-container);
-  cursor: pointer;
-  padding: 0;
-  font-size: 14px;
-  line-height: 1;
-  margin-left: 2px;
+.pinned-note-chip {
+  max-width: 210px;
+  padding: 0 14px;
+}
+
+.pinned-note-chip span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Modal */

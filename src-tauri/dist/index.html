@@ -81,7 +81,7 @@
             <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
           </svg>
         </button>
-        <button id="chat-pinned-btn" class="chat-header-action" type="button" aria-label="Notas fixadas" title="Notas fixadas">
+        <button id="chat-pinned-btn" class="chat-header-action" type="button" aria-label="Fixar notas" title="Fixar notas">
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 17v5"></path>
             <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
@@ -89,12 +89,13 @@
         </button>
       </header>
     <div id="chat-messages" class="chat-messages"></div>
-    <div id="chat-tags" class="chat-tags"></div>
+    <div id="chat-pinned-bar" class="chat-pinned-bar hidden" aria-label="Notas fixadas"></div>
     <div id="chat-selection-bar" class="chat-selection-bar hidden">
       <span id="selection-count" class="selection-count">Selecione notas</span>
       <button id="selection-all-btn" class="selection-action" type="button">Todas</button>
       <button id="selection-share-btn" class="selection-action" type="button" disabled>Compartilhar</button>
       <button id="selection-forward-btn" class="selection-action primary" type="button" disabled>Encaminhar</button>
+      <button id="selection-pin-btn" class="selection-action primary hidden" type="button" disabled>Fixar</button>
     </div>
     <footer class="chat-input-footer">
       <div class="note-editor" id="composer-editor">

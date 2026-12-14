@@ -31,11 +31,13 @@ export function createMessagesView({
   pageSize = 50,
   onSelectionChange = () => {},
   beforeOverlay = () => {},
+  getPinnedIds = () => new Set(),
 }) {
   const windows = new Map();
   let windowSize = pageSize;
   let lastMessages = [];
   let selecting = false;
+  let selectionMode = "share";
   const selected = new Set();
   let highlightTimer = null;
 
@@ -118,31 +120,47 @@ export function createMessagesView({
       start > 0
         ? `<button class="load-older-btn" type="button">Carregar ${Math.min(pageSize, start)} nota(s) anterior(es)</button>`
         : "";
+    const pinnedIds =
+      selecting && selectionMode === "pin" ? getPinnedIds() : new Set();
 
     container.innerHTML =
       older +
       visible
         .map(message => {
-          const isSelected = selecting && selected.has(message.id);
+          const isPinned = pinnedIds.has(message.id);
+          const isSelected =
+            selecting && !isPinned && selected.has(message.id);
           return `
         <div class="message-bubble ${message.is_own ? "own" : "other"}${
           selecting ? " selectable" : ""
-        }${isSelected ? " selected" : ""}" data-msg-id="${escapeAttr(message.id)}"${
+        }${isPinned ? " pin-locked" : ""}${
+          isSelected ? " selected" : ""
+        }" data-msg-id="${escapeAttr(message.id)}"${
           selecting
-            ? ` role="checkbox" aria-checked="${isSelected}" tabindex="0"`
+            ? ` role="checkbox" aria-checked="${
+                isPinned || isSelected
+              }" aria-disabled="${isPinned}" tabindex="${isPinned ? -1 : 0}"`
             : ""
         }>
           ${
             selecting
               ? `<span class="message-select-mark" aria-hidden="true">
-                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
-                     <polyline points="20 6 9 17 4 12"></polyline>
-                   </svg>
+                   ${
+                     isPinned
+                       ? `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 17v5"></path>
+                            <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
+                          </svg>`
+                       : `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                            <polyline points="20 6 9 17 4 12"></polyline>
+                          </svg>`
+                   }
                  </span>`
               : ""
           }
           <div class="message-text markdown-body">${render(message.content)}</div>
           <div class="message-meta">
+            ${isPinned ? `<span class="message-pin-badge">Fixada</span>` : ""}
             <span class="message-time">${formatTime(message.created_at)}</span>
             <div class="message-actions">
               <button class="msg-edit-btn" type="button" data-msg-id="${escapeAttr(message.id)}">Editar</button>
@@ -188,6 +206,8 @@ export function createMessagesView({
 
   function toggleSelection(messageId) {
     if (!selecting || !messageId) return;
+    // No modo de fixar, uma nota já fixada aparece travada e não alterna.
+    if (selectionMode === "pin" && getPinnedIds().has(messageId)) return;
     if (selected.has(messageId)) selected.delete(messageId);
     else selected.add(messageId);
     emitSelection();
@@ -224,8 +244,9 @@ export function createMessagesView({
       return selecting;
     },
 
-    setSelectionMode(enabled) {
+    setSelectionMode(enabled, mode = "share") {
       selecting = Boolean(enabled);
+      selectionMode = mode;
       renderMessages(lastMessages, { preserveScroll: true });
       emitSelection();
     },
@@ -237,7 +258,11 @@ export function createMessagesView({
     },
 
     selectAll() {
-      lastMessages.forEach(message => selected.add(message.id));
+      const pinnedIds =
+        selecting && selectionMode === "pin" ? getPinnedIds() : new Set();
+      lastMessages.forEach(message => {
+        if (!pinnedIds.has(message.id)) selected.add(message.id);
+      });
       emitSelection();
       if (selecting) renderMessages(lastMessages, { preserveScroll: true });
     },

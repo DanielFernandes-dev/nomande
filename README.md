@@ -21,7 +21,7 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 - Abrir uma conversa e registrar notas em ordem cronológica.
 - Compartilhar a conversa ou notas selecionadas como **Markdown puro** pelo chooser do sistema.
 - Encaminhar notas para outras conversas como cópias independentes.
-- Fixar notas e voltar a elas depois, inclusive fora da janela renderizada.
+- Fixar notas por seleção e voltar a elas pela barra de fixadas, inclusive fora da janela renderizada.
 - Voltar para a lista preservando busca e rolagem.
 - Perfil com contagem de conversas e notas.
 
@@ -47,25 +47,28 @@ A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `local
 
 ### Tags
 
-- Cada conversa possui suas próprias tags.
-- Tags são criadas pelo chip **+** ao lado das existentes, usando o `prompt()` nativo do navegador.
-- Excluir uma tag remove sem confirmação.
-- A tag é um rótulo da conversa; as notas não são associadas a tags nesta versão.
+- Cada conversa possui suas próprias tags nos dados, no backup e na sincronização.
+- Nesta versão o chat **não exibe** a linha de tags: o espaço acima do composer passou a ser a barra de notas fixadas.
+- Tags continuam sendo importadas/exportadas e sincronizadas normalmente; a tag é um rótulo da conversa e as notas não são associadas a tags.
+- Uma futura entrada de UI para tags (por exemplo, no menu da conversa) fica fora desta versão.
 
 ### Compartilhar e encaminhar
 
-- O header do chat tem dois botões: **Compartilhar notas** e **Notas fixadas**.
+- O header do chat tem dois botões: **Compartilhar notas** e **Fixar notas**.
 - Compartilhar abre uma folha com **Compartilhar a conversa** e **Selecionar notas**.
-- Na seleção, tocar nas bolhas alterna a escolha; **Todas** seleciona o histórico inteiro; **Voltar** (Android/header) e **Escape** cancelam sem sair do chat. O composer e as tags somem enquanto a barra de seleção está ativa.
+- Na seleção, tocar nas bolhas alterna a escolha; **Todas** seleciona o histórico inteiro; **Voltar** (Android/header) e **Escape** cancelam sem sair do chat. O composer e a barra de fixadas somem enquanto a barra de seleção está ativa.
 - O compartilhamento externo envia **Markdown puro** (`ACTION_SEND` + `text/plain` + `EXTRA_TEXT` + `createChooser`) por um plugin nativo Android. No navegador, cai para `navigator.share`; se não houver, mostra um toast. O HTML renderizado nunca é enviado.
 - Encaminhar cria cópias independentes nas conversas escolhidas: ids novos, `is_own: true` e `created_at/updated_at` do momento. A origem não muda; a gravação local acontece antes da outbox. Funciona offline.
 - A folha de destinos tem busca por nome, seleção múltipla e confirmação com a quantidade (“1 nota para 1 conversa”).
 
 ### Notas fixadas
 
-- O botão **Notas fixadas** abre a folha com as notas marcadas; o toque longo de uma nota oferece **Fixar nota**/**Desafixar nota**.
-- A fixação guarda apenas a referência `message_id` numa entidade separada (`pinned_messages`), sem copiar texto nem HTML. Fixar/desafixar não altera a nota nem o `updated_at` dela.
-- Editar a nota atualiza a prévia; excluir a nota remove a fixação; excluir a conversa remove todas as fixações dela.
+- O botão **Fixar notas** no header abre a **seleção de notas** (título “Fixar notas”), no mesmo padrão do compartilhar: marque uma ou várias e toque em **Fixar N nota(s)**.
+- Notas já fixadas aparecem com o selo **Fixada** e não podem ser selecionadas de novo; **Todas** marca apenas as que ainda não estão fixadas. Fixar em lote grava uma única vez e só então enfileira a outbox.
+- A linha acima do composer é a **barra de notas fixadas**: mostra o contador (“N fixadas”) e chips com uma prévia em texto puro. Tocar em um chip leva à nota e a destaca; tocar no contador abre a folha completa.
+- O toque longo de uma nota continua oferecendo **Fixar nota**/**Desafixar nota**, e a folha mantém **Ir para nota**, **Desafixar** e **Resumo rápido**.
+- A fixação guarda apenas a referência `message_id` numa entidade separada (`pinned_messages`), sem copiar texto nem HTML. Fixar/desafixar não altera a nota, o `updated_at` dela, a ordem da conversa nem o `content`.
+- Editar a nota atualiza a prévia na barra e na folha; excluir a nota remove a fixação; excluir a conversa remove todas as fixações dela. Fixações órfãs não aparecem na barra, mas continuam na folha como **Desafixar nota indisponível**.
 - **Ir para nota** fecha a folha, carrega as páginas necessárias (mesmo fora das 50 renderizadas), centraliza a nota e a destaca por ~1,5 s. Nota inexistente mostra aviso e permite desafixar.
 - A chave `pinned_messages` é opcional no formato v1: dados e backups antigos continuam abrindo. Exportação/importação preserva as fixações, remapeia ids e descarta órfãs.
 
@@ -706,7 +709,7 @@ npm run check:imports
 npm run measure:chat
 ```
 
-A suíte serve `src-tauri/dist/` localmente e é dividida por domínio em `tests/ui-flows`, `markdown`, `data`, `auth`, `sync` e `storage`, com o harness em `tests/helpers/harness.mjs`. Cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, paginação de notas, rascunhos por conta, falha de gravação com toast, importação remapeada/reconciliada, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos), corridas de troca de conta, navegação por teclado nas abas/folha de ações, rotação para paisagem, Voltar com modal/prévia, exportação/importação Markdown+XSS e cold start offline com sessão expirada/refresh pendurado. Estado atual: **75/75 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
+A suíte serve `src-tauri/dist/` localmente e é dividida por domínio em `tests/ui-flows`, `markdown`, `data`, `auth`, `sync` e `storage`, com o harness em `tests/helpers/harness.mjs`. Cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, paginação de notas, rascunhos por conta, falha de gravação com toast, importação remapeada/reconciliada, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos), corridas de troca de conta, navegação por teclado nas abas/folha de ações, rotação para paisagem, Voltar com modal/prévia, exportação/importação Markdown+XSS, cold start offline com sessão expirada/refresh pendurado e fixação por seleção/barra de fixadas. Estado atual: **88/88 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
 
 ### Build Android
 
