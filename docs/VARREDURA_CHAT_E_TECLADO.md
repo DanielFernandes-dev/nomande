@@ -13,6 +13,10 @@ e armadilhas.
 > **Atualização (2026-12-12):** as decisões de produto e técnica para a próxima feature estão
 > consolidadas na **seção 12**. O restante do documento continua descrevendo o **estado atual** do
 > código em `928316d`; onde houver conflito, prevalece a seção 12 para o comportamento futuro.
+>
+> **Atualização (2026-12-14):** a varredura de código da Feature 6 (fixar notas por seleção e barra de
+> notas fixadas) está na **seção 13.5**, sobre o HEAD `b8da9af`. É leitura somente; nenhum código de
+> produção foi alterado.
 
 ---
 
@@ -829,3 +833,87 @@ fechado, e cancelar/confirmar não o reabre sozinho.
 
 Pendências fora da F6: aplicar a migration `0003` na nuvem (revisão/backup/autorização) e o
 commit/push (autorização explícita).
+
+### 13.5 Varredura de código da F6 (2026-12-14)
+
+**Escopo e método.** Leitura estática dos arquivos da fixação (`actions/pins.js`,
+`screens/chat/pinnedBar.js`, `screens/chatScreen.js`, `screens/chat/messagesView.js`,
+`ui/overlays/pins.js`, `ui/overlays/notes.js`, `flows/appFlow.js`), do armazenamento/sync
+(`core/storage/*`, `core/sync*`, `mergeResolver`, `pushService`, `pullService`, `importIds`) e dos
+testes. HEAD `b8da9af`; suíte registrada em 88/88 e `check:imports` limpo. O relatório descreve
+**apenas o que está implementado no código atual**; a coluna de encaminhamento registra observações
+que **não** foram implementadas. Nenhum arquivo de produção foi alterado nesta varredura.
+
+#### 13.5.1 Comportamento confirmado na leitura
+
+- **Modelo e escrita.** A fixação guarda apenas a referência (`message_id`), nunca `content`/HTML
+  (`actions/pins.js:4-5`). `pin`/`pinMany` validam a nota, deduplicam por `message_id`, usam
+  `pin-<messageId>` como id canônico e só enfileiram a outbox depois de `savePinned` confirmar
+  (`actions/pins.js:44-99`). `nextId` evita ressuscitar tombstone quando já há revisão remota
+  (`actions/pins.js:34-42`).
+- **Invariantes da F5 preservados.** Fixar/desafixar não toca `content`, `updated_at` da nota nem
+  `updated_at` do chat (`actions/pins.js:53-62`); a nota continua sendo renderizada a partir do
+  Markdown cru. Excluir nota/chat remove **todas** as fixações da referência e enfileira os deletes
+  (`actions/messages.js:61-94`, `actions/chats.js:39-62`).
+- **Seleção para fixar.** Modo parametrizado (`share`/`pin`), título **“Fixar notas”**, botão
+  **Fixar N nota(s)**, compartilhar/encaminhar ocultos, notas já fixadas com selo **Fixada**,
+  `aria-disabled="true"` e bloqueio de alternância; **Todas** ignora as já fixadas
+  (`screens/chatScreen.js:79-120`, `screens/chat/messagesView.js:123-144,207-215,260-268`).
+  Confirmar limpa a seleção, atualiza a barra e fecha a seleção; falha mantém a seleção
+  (`chatScreen.js:198-218`). Cancelar por Voltar/Escape não fixa nada (`chatScreen.js:122-131,255-261`;
+  `ui/overlays/pins.js:27-36`).
+- **Barra.** Ignora órfãs, oculta-se sem itens e durante `is-selecting`; contador abre a folha;
+  chips usam prévia em texto escapado e chamam `goToMessage`, que expande a janela e destaca
+  (`screens/chat/pinnedBar.js:40-88`, `messagesView.js:278-287`, `css/screens.css:571-580`,
+  `css/components.css:110-166`).
+- **Folha.** Mantém **Ir para nota**, **Desafixar**, **Resumo rápido** e o caso órfão; o `onExit`
+  atualiza a barra porque `dismiss` não reentra no chat (`ui/overlays/pins.js:38-120`). Fixar/desafixar
+  pelo toque longo reentra via `pinChanged` (`ui/overlays/notes.js:20-27`, `flows/appFlow.js:78-87`).
+- **Sync/importação.** `pinned_messages` acompanha revisões, conflitos, cursores e ordem de push
+  (`chats → messages → tags → pinned_messages`; deletes na ordem inversa)
+  (`core/sync/pushService.js:113-129`). O tombstone do chat limpa as fixações
+  (`core/sync/mergeResolver.js:16-42`). A importação remapeia `message_id` e descarta órfãs
+  (`core/storage/importIds.js:111-135`); `enqueueAll` inclui fixações (`core/sync.js:424-436`).
+- **Cobertura existente.** Fixação unitária/lote, falha de gravação, barra, chip/destaque, folha,
+  edição/exclusão, cancelamento, duplicidade e `goToMessage` fora da janela estão cobertos
+  (`tests/ui-flows.test.mjs:272-470`, `tests/storage.test.mjs:124-250`, `tests/data.test.mjs:429-480`,
+  `tests/sync.test.mjs:1460-1511`).
+
+#### 13.5.2 Achados
+
+| ID | Gravidade | Achado (estado atual) | Evidência | Encaminhamento (não implementado) |
+|---|---|---|---|---|
+| **F6-1** | Média | A folha `pinnedNotes` só é alcançável pelo contador da barra, que fica oculta quando não há fixação visível. Com zero fixações, o estado vazio e o **Resumo rápido** ficam inacessíveis; com apenas órfãs, não há como desafixá-las. | `pinnedBar.js:43-53` filtra órfãs e chama `clear()`; único `openPinned` em `chatScreen.js:57-61`; o botão do header agora abre a seleção (`chatScreen.js:267-272`; `appFlow.js:42-43`). | Criar uma segunda entrada para a folha (toque longo no botão de fixar, item no menu do chat/share, ou contador visível quando existir qualquer fixação, inclusive órfã). Testar zero fixações e somente órfãs. |
+| **F6-2** | Média | O **Resumo rápido** continua em toast com `white-space: nowrap`, então título longo + prévia de 200 caracteres ainda estoura a largura da tela (K4 não corrigido). | `ui/overlays/pins.js:9-22`; `css/components.css:518-533` (`nowrap`, `max-width: 90%`, sem `overflow-wrap`). | Quebrar linha/limitar altura no toast ou mostrar o resumo em folha/tela; teste com título e nota longos. |
+| **F6-3** | Média (sync) | A deduplicação por `message_id` existe só na leitura (`list`), mas as mutações gravam a lista já deduplicada. Se houver duas linhas para a mesma nota (ids diferentes, cenário que o próprio comentário prevê), `unpin` remove/tombstone apenas a primeira, descarta a segunda da gravação **sem tombstone** e pode deixar a outra na outbox/remota. Depois do pull, a nota pode reaparecer fixada. | `actions/pins.js:14-24` (dedupe), `:60-61` e `:94` (gravam `list`), `:104-109` (unpin sobre `list`), `:114-131`; `importIds.js:62-73` só recusa id de fixação repetido, não `message_id` repetido. Em contraste, excluir nota usa a lista crua e remove todas (`actions/messages.js:70-91`). | Mutar sobre a lista crua de `storage.getPinned` e tombstonar **todos** os ids da nota; ou reconciliar duplicatas com deletes ao fixar/pull. Adicionar teste com dois ids para a mesma nota e desafixar. |
+| **F6-4** | Baixa | Se `actions.pins.toggle` falhar (gravação), o overlay ainda dispara `pinChanged` e reentra no chat; o rótulo do menu pode ficar defasado e o usuário só percebe pelo toast de erro. | `ui/overlays/notes.js:23-27` ignora o retorno; `actions/pins.js:142-152` devolve `null` na falha. | Só navegar quando o toggle retornar booleano; na falha, manter o menu/toast. |
+| **F6-5** | Baixa | O evento `refresh` recria a folha inteira (`replaceOverlay`), fecha e reabre a action sheet. O foco volta ao primeiro botão e a rolagem reinicia; com muitas fixações, desafixar uma joga o usuário para o topo. | `ui/overlays/pins.js:79-89,114-119`; `appFlow.js:121-125`; `core/navigate.js:106-124`; `ui/actionSheet.js:79-80`. | Atualizar o conteúdo da folha aberta preservando rolagem/foco, ou restaurar ambos após o refresh. |
+| **F6-6** | Baixa | Várias fixações órfãs geram botões idênticos **“Desafixar nota indisponível”**, sem data/prévia para distinguir. O contador da barra conta só fixações visíveis, enquanto o título da folha usa `pins.length` (inclui órfãs), então os números podem divergir. | `ui/overlays/pins.js:51-68,109`; `pinnedBar.js:45-55`. | Incluir identificador/data no rótulo ou agrupar órfãs; alinhar contagem/título. |
+| **F6-7** | Baixa | Código morto/duplicado: `removeByMessage`/`removeByChat` não são chamados; `chatScreen.quickSummary` é uma cópia não usada do resumo da folha; `messagesView.selectionCount` não é usado. | `actions/pins.js:114-141`; `chatScreen.js:133-150,367` versus `ui/overlays/pins.js:9-22`; `messagesView.js:274-276`. | Remover ou reutilizar, para não manter duas implementações que podem divergir. |
+
+Comportamentos herdados, não introduzidos pela F6 e mantidos como estão: o pull não redesenha um
+chat/barra já aberto, então fixações vindas de outro aparelho aparecem ao reentrar
+(`main.js:85-90`; `chatScreen.js:317,358-360`); a barra é re-renderizada por inteiro a cada
+atualização, então a rolagem horizontal volta ao início (`pinnedBar.js:57-88`); e um lote fixado no
+mesmo instante compartilha `created_at`, mantendo a ordem de seleção no desempate
+(`actions/pins.js:79-90`). O selo **Fixada** e o cadeado existem apenas no modo de fixar
+(`messagesView.js:123-144`); fora dele a fixação é representada pela barra/chips, conforme 13.1/13.2.
+
+#### 13.5.3 Lacunas de teste (não implementadas)
+
+Os cenários abaixo não são cobertos pela suíte atual e não foram adicionados nesta varredura:
+
+- Zero fixações: acesso à folha/“Resumo rápido”.
+- Somente fixações órfãs: desafixar pela UI.
+- Duas fixações com ids diferentes para a mesma nota: desafixar as duas e não ressuscitar após o pull.
+- `toggle` com falha de gravação: não reentrar no chat como se tivesse sucesso.
+- Resumo rápido com título/nota longos: texto contido na caixa (`scrollWidth <= clientWidth`).
+
+#### 13.5.4 Conclusão
+
+Os caminhos felizes da F6 estão consistentes com as decisões de 13.1–13.4 e com os invariantes da
+seção 9. Não foi encontrado bloqueador para o uso local das fixações. O código foi mantido exatamente
+como está implementado em `b8da9af`: nenhuma correção, teste ou refatoração foi aplicada e nada foi
+commitado. Fica registrado que **F6-3** é o único achado capaz de divergir estado entre aparelhos e,
+por isso, o mais relevante antes de habilitar a nuvem (migration `0003`); **F6-1** e **F6-2** seguem
+como decisões de produto/UX pendentes.
