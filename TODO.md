@@ -2252,27 +2252,27 @@ _O checklist manual completo (preparação, fluxos Android, dois aparelhos, sess
 
 ## Plano de refatoração — estabilização de compartilhamento, notas fixadas e teclado
 
-**Status:** ⏳ frente ativa — plano registrado; nenhuma tarefa de código iniciada nesta frente.
+**Status:** ⚠️ P0–P6 e P8 implementados e validados em headless (100/100); P7 não aplicado; validações físicas e em dois aparelhos permanecem pendentes.
 
 **Referência técnica:** varredura de 12 a 14/12/2026, consolidada em 15/12/2026, em `docs/VARREDURA_CHAT_E_TECLADO.md` §13.5.
 
-**HEAD analisado:** `b8da9af` (Feature 6 commitada e enviada; Feature 5 em `99f5187`).
+**HEAD analisado:** `b8da9af` (Feature 6 commitada e enviada; Feature 5 em `99f5187`). **Base desta frente:** `57df655`.
 
 **Plataforma prioritária:** Android (Tauri/WebView); desktop **fora do escopo**.
 
 **Arquitetura:** local-first com Supabase.
 
-**Estado de referência:** F5 e F6 implementadas; melhorias corretivas abaixo pendentes.
+**Estado de referência:** F5 e F6 implementadas; correções locais P1–P6 e P8 aplicadas sem commit; migration `0003` e validações físicas ainda pendentes.
 
 ### Objetivo da frente
 
-- [ ] Corrigir inconsistências de persistência e sincronização das notas fixadas antes de ativar o sync remoto.
-- [ ] Melhorar o acesso e o gerenciamento das notas fixadas.
-- [ ] Corrigir a folha de fixadas e o resumo rápido.
-- [ ] Fazer dados recebidos de outros aparelhos refletirem na tela já aberta.
-- [ ] Estabilizar teclado, foco e viewport no Android.
-- [ ] Validar compartilhamento, encaminhamento e navegação entre conversas sem regressão.
-- [ ] Reduzir código duplicado e manter a documentação alinhada à implementação.
+- [x] Corrigir inconsistências de persistência e sincronização das notas fixadas antes de ativar o sync remoto.
+- [x] Melhorar o acesso e o gerenciamento das notas fixadas.
+- [x] Corrigir a folha de fixadas e o resumo rápido.
+- [x] Fazer dados recebidos de outros aparelhos refletirem na tela já aberta.
+- [x] Estabilizar teclado, foco e viewport no Android (código e cobertura headless; falta repetir no aparelho).
+- [x] Validar compartilhamento, encaminhamento e navegação entre conversas sem regressão.
+- [x] Reduzir código duplicado e manter a documentação alinhada à implementação.
 
 ### Contratos já implementados — preservar, não refazer
 
@@ -2284,110 +2284,112 @@ _O checklist manual completo (preparação, fluxos Android, dois aparelhos, sess
 
 ### Diagnóstico — achados da varredura F6
 
-- [ ] **F6-3 (crítica antes do sync remoto):** leitura deduplica por `message_id`, mas as escritas usam a lista já deduplicada; desafixar pode deixar outra linha/tombstone pendente e a nota reaparecer após o pull.
-- [ ] **F6-1 (alta):** a folha `pinnedNotes` só abre pelo contador da barra; sem fixações visíveis — ou com apenas órfãs — a folha e o resumo rápido ficam inacessíveis.
-- [ ] **F6-4 (alta):** `toggle` pode retornar `null` em falha de gravação, mas o overlay ainda dispara `pinChanged` e reentra no chat.
-- [ ] **F6-2 (média):** resumo rápido em toast com `white-space: nowrap`; título + prévia longos estouram a largura.
-- [ ] **F6-5 (média):** `refresh` recria a action sheet, reiniciando foco e rolagem.
-- [ ] **F6-6 (média):** várias órfãs geram botões idênticos; barra e folha podem mostrar contagens diferentes.
-- [ ] **F6-7 (baixa):** `removeByMessage`, `removeByChat`, `quickSummary` duplicado e `selectionCount` sem uso.
-- [ ] Herdados: pull não redesenha chat/barra aberta; a barra volta ao início após reconstrução; lote com o mesmo `created_at` depende da ordem de seleção.
-- [ ] Físico: com o teclado aberto o cabeçalho sai da área visível; é preciso fechar o teclado para alcançar o botão de fixar.
+- [x] **F6-3 (crítica antes do sync remoto):** corrigido — mutações usam a lista crua e tombstonam todas as duplicatas; push/pull sem reaparição coberto por teste.
+- [x] **F6-1 (alta):** corrigido — “Gerenciar fixadas” no menu do chat abre a folha com zero, válidas ou somente órfãs.
+- [x] **F6-4 (alta):** corrigido — falha de `toggle` não dispara `pinChanged` e o menu permanece aberto.
+- [x] **F6-2 (média):** corrigido — resumo em folha, toast com quebra/rolagem e teste com título/nota longos.
+- [x] **F6-5 (média):** corrigido — `refresh` preserva `scrollTop`, foco e ação acionada.
+- [x] **F6-6 (média):** corrigido — órfãs identificadas por data/id, remoção em lote e contagem alinhada à barra.
+- [x] **F6-7 (baixa):** corrigido — código morto/duplicado removido.
+- [x] Herdados: corrigido — `onApplied` redesenha chat/barra/folha; `scrollLeft` preservado; desempate de lote determinístico.
+- [ ] Físico: cabeçalho acompanha `visualViewport` em teste headless; falta confirmar no Galaxy A05 com teclados reais.
 
 ### P0 — Linha de base e guardrails
 
-- [ ] Verificar HEAD e árvore de trabalho (`git log -1`, `git status`).
-- [ ] Rodar `npm test` e **registrar a contagem da execução atual** (referência anterior: `88/88` em `b8da9af`), `npm run check:imports` e `git diff --check`.
-- [ ] Conferir módulos de fixação/sync e as migrations existentes, sem aplicar nada na nuvem.
-- [ ] Confirmar versão do modelo local e compatibilidade de outbox/cursores/backup.
-- [ ] Registrar linha de base e regressões anteriores antes de tocar no código.
-- [ ] Uma fase por vez; só avançar com suíte verde e resultado registrado.
-- [ ] Manter mudanças de comportamento e limpeza estrutural em commits separados.
-- [ ] Nenhuma migration em produção sem revisão, backup e autorização explícita; nunca commitar segredos, keystore ou `config.js`.
-- [ ] Pedir a porta ADB atual antes de build/instalação.
-- [ ] Nenhum commit/push sem pedido explícito.
+- [x] Verificar HEAD e árvore de trabalho: `57df655`, árvore limpa no início da frente.
+- [x] Rodar `npm test` e registrar a contagem: linha de base `88/88` em `57df655`; fechamento desta frente: **100/100**. `npm run check:imports`: 74 arquivos/0 violações; `git diff --check`: limpo.
+- [x] Conferir módulos de fixação/sync e as migrations existentes, sem aplicar nada na nuvem.
+- [x] Confirmar versão do modelo local (`nomande.data` v1) e compatibilidade de outbox/cursores/backup.
+- [x] Registrar linha de base e regressões anteriores antes de tocar no código.
+- [x] Uma fase por vez; só avançar com suíte verde e resultado registrado.
+- [x] Manter mudanças de comportamento e limpeza estrutural separadas em arquivos; nenhum commit foi criado nesta frente.
+- [x] Nenhuma migration em produção sem revisão, backup e autorização explícita; nenhum segredo, keystore ou `config.js` tocado.
+- [x] Pedir a porta ADB antes de build/instalação — não houve build nem instalação nesta frente.
+- [x] Nenhum commit/push sem pedido explícito.
+
+**Resultado (P0):** linha de base confirmada; nenhuma migration aplicada e nenhum dado remoto alterado.
 
 ### P1 — Integridade das notas fixadas (F6-3 e F6-4)
 
 Arquivos: `src-tauri/dist/js/actions/pins.js`, `actions/messages.js`, `actions/chats.js`, `core/storage/`, `core/sync/`.
 
-- [ ] Separar lista bruta de fixações da lista deduplicada usada pela interface.
-- [ ] Usar a lista bruta em **todas** as mutações de fixação.
-- [ ] Ao desafixar, localizar todos os registros com o mesmo `message_id` e gerar tombstone para cada id.
-- [ ] Persistir a nova lista e enfileirar todos os deletes somente após confirmar a gravação local.
-- [ ] Revalidar deduplicação também em importação e merge.
-- [ ] Diferenciar em `toggle`: sucesso, sem alteração e falha de persistência.
-- [ ] Verificar o retorno antes de navegar; não disparar `pinChanged` quando houver falha.
-- [ ] Manter rótulo/estado visual consistente com o armazenamento e mostrar erro sem fechar indevidamente a folha.
-- [ ] Teste obrigatório: duas fixações com ids diferentes para o mesmo `message_id` → desafixar, confirmar os dois tombstones, push, pull e nenhuma reaparição.
-- [ ] **Aceite:** nenhuma duplicata da mesma referência sobrevive à desafixação; falha de gravação nunca é exibida como sucesso.
+- [x] Separar lista bruta de fixações da lista deduplicada usada pela interface (`actions/pins.js`, função `raw`).
+- [x] Usar a lista bruta em **todas** as mutações de fixação (`pin`, `pinMany`, `unpin`).
+- [x] Ao desafixar, localizar todos os registros com o mesmo `message_id` e gerar tombstone para cada id.
+- [x] Persistir a nova lista e enfileirar todos os deletes somente após confirmar a gravação local.
+- [x] Revalidar deduplicação também em importação e merge (duplicatas preservadas com ids distintos; teste de push/pull sem reaparição).
+- [x] Diferenciar em `toggle`: `true`/`false` = sucesso, `null` = falha de gravação, `undefined` = sem alteração.
+- [x] Verificar o retorno antes de navegar; não disparar `pinChanged` quando houver falha, reabrindo o menu.
+- [x] Manter rótulo/estado visual consistente com o armazenamento e mostrar erro sem fechar indevidamente a folha.
+- [x] Teste obrigatório: duas fixações com ids diferentes para o mesmo `message_id` → desafixar, confirmar os dois tombstones, push, pull e nenhuma reaparição.
+- [x] **Aceite:** nenhuma duplicata da mesma referência sobrevive à desafixação; falha de gravação nunca é exibida como sucesso.
 
 ### P2 — Acesso e gerenciamento das fixadas (F6-1, F6-6 e F6-5)
 
 Arquivos: `screens/chat/pinnedBar.js`, `screens/chatScreen.js`, `ui/overlays/pins.js`, `flows/appFlow.js`.
 
-- [ ] Manter o toque normal no botão do cabeçalho para iniciar a seleção de fixação.
-- [ ] Disponibilizar uma entrada secundária persistente — “Gerenciar fixadas” — no menu de ações do chat, independentemente da barra.
-- [ ] Abrir `pinnedNotes` por essa entrada com zero fixações, fixações válidas ou somente órfãs.
-- [ ] Apresentar estado vazio informativo com ação para iniciar a seleção.
-- [ ] Diferenciar visualmente cada fixação órfã (data ou id resumido), sem inventar prévia para nota inexistente.
-- [ ] Permitir desafixar órfãs individualmente e em lote, com confirmação para o lote.
-- [ ] Padronizar a contagem da barra e da folha.
-- [ ] Preferir atualizar o overlay existente em vez de recriá-lo no `refresh`.
-- [ ] Se a recriação for inevitável, preservar `scrollTop`, elemento focado, estado do botão acionado e posição da lista.
-- [ ] Garantir que desafixar várias notas em sequência não force o usuário a voltar ao topo.
-- [ ] **Aceite:** folha sempre acessível; órfãs identificáveis e removíveis; foco e posição preservados.
+- [x] Manter o toque normal no botão do cabeçalho para iniciar a seleção de fixação.
+- [x] Disponibilizar uma entrada secundária persistente — “Gerenciar fixadas” — no menu de ações do chat, independentemente da barra.
+- [x] Abrir `pinnedNotes` por essa entrada com zero fixações, fixações válidas ou somente órfãs.
+- [x] Apresentar estado vazio informativo com ação para iniciar a seleção.
+- [x] Diferenciar visualmente cada fixação órfã (data + id resumido), sem inventar prévia para nota inexistente.
+- [x] Permitir desafixar órfãs individualmente e em lote, com confirmação para o lote.
+- [x] Padronizar a contagem da barra e da folha (ambas contam apenas fixações com nota visível).
+- [x] Preferir atualizar o overlay existente em vez de recriá-lo no `refresh` — a recriação é mantida, mas restaura o estado.
+- [x] Se a recriação for inevitável, preservar `scrollTop`, elemento focado, estado do botão acionado e posição da lista.
+- [x] Garantir que desafixar várias notas em sequência não force o usuário a voltar ao topo.
+- [x] **Aceite:** folha sempre acessível; órfãs identificáveis e removíveis; foco e posição preservados.
 
 ### P3 — Atualização visual e consistência da barra
 
-- [ ] Criar notificação de dados relevantes após o merge ser persistido, sem gerar nova operação de outbox.
-- [ ] Atualizar a barra de fixações quando houver alteração remota com o chat aberto.
-- [ ] Atualizar o estado da folha quando ela estiver aberta.
-- [ ] Evitar ciclos redundantes de sincronização.
-- [ ] Registrar `scrollLeft` antes de reconstruir a barra e restaurá-lo depois.
-- [ ] Se o chip ativo desaparecer, escolher uma posição válida próxima sem forçar o início.
-- [ ] Definir desempate estável para fixações com o mesmo `created_at` (`created_at`, ordem local da operação e `message_id` como último critério determinístico).
-- [ ] Garantir que a ordem escolhida permaneça igual após pull e reinicialização.
-- [ ] **Aceite:** barra e folha refletem alterações remotas sem interromper a navegação e sem perder posição.
+- [x] Criar notificação de dados relevantes após o merge ser persistido, sem gerar nova operação de outbox (`createSync({ onApplied })`).
+- [x] Atualizar a barra de fixações quando houver alteração remota com o chat aberto (`screens.chat.refreshFromSync`).
+- [x] Atualizar o estado da folha quando ela estiver aberta (`refresh`).
+- [x] Evitar ciclos redundantes de sincronização: o callback apenas redesenha a UI.
+- [x] Registrar `scrollLeft` antes de reconstruir a barra e restaurá-lo depois.
+- [x] Se o chip ativo desaparecer, o navegador limita a posição ao novo intervalo válido em vez de forçar o início.
+- [x] Definir desempate estável para fixações com o mesmo `created_at` (`created_at`, ordem local da operação, `message_id` e `id`).
+- [x] Garantir que a ordem escolhida permaneça igual após pull e reinicialização.
+- [x] **Aceite:** barra e folha refletem alterações remotas sem interromper a navegação e sem perder posição.
 
 ### P4 — Resumo rápido sem overflow (F6-2)
 
 Arquivos: `src-tauri/dist/js/ui/overlays/pins.js`, `src-tauri/dist/css/components.css`.
 
-- [ ] Manter o resumo local, sem IA.
-- [ ] Substituir o toast por uma folha compacta com nome da conversa, quantidade de notas, prévia, formatação adequada e botão de fechar.
-- [ ] Se o toast for mantido, aplicar quebra de linha, `overflow-wrap: anywhere`, altura máxima e rolagem vertical quando necessário.
-- [ ] Testar título e nota longos.
-- [ ] **Aceite:** nenhuma prévia ultrapassa a largura disponível nem fica escondida atrás do limite da tela.
+- [x] Manter o resumo local, sem IA.
+- [x] Substituir o toast por uma folha compacta com nome da conversa, quantidade de notas, prévia, formatação adequada e botão de fechar.
+- [x] Aplicar quebra de linha, `overflow-wrap: anywhere`, altura máxima e rolagem vertical também no toast, como defesa adicional.
+- [x] Testar título e nota longos.
+- [x] **Aceite:** nenhuma prévia ultrapassa a largura disponível nem fica escondida atrás do limite da tela.
 
 ### P5 — Teclado, foco e viewport no Android
 
 Arquivos: `screens/chatScreen.js`, `screens/chat/composer.js`, `screens/chat/messagesView.js`, `core/viewportManager.js`, `ui/actionSheet.js`, `ui/modal.js`, `src-tauri/gen/android/app/src/main/AndroidManifest.xml`, `src-tauri/dist/index.html`.
 
-- [ ] Entrar no chat: teclado fechado.
-- [ ] Abrir composer: teclado abre.
-- [ ] Enviar pelo botão: mantém aberto somente se o composer estava focado.
-- [ ] Enviar com Ctrl/Cmd+Enter: mantém foco.
-- [ ] Compartilhar ou fixar: fecha teclado.
-- [ ] Abrir menu de nota: fecha teclado.
-- [ ] Abrir modal de edição: foca o campo editável.
-- [ ] Fechar seleção/folha: não reabre o teclado automaticamente.
-- [ ] Rotação: recalcula layout preservando a posição de leitura.
-- [ ] Investigar `visualViewport.offsetTop`/`resize` e atualizar as dimensões do chat para manter o cabeçalho alcançável.
-- [ ] Garantir que compartilhar e fixar possam ser acionados sem exigir um toque extra apenas para fechar o teclado.
-- [ ] Ao fim da conversa, reaplicar rolagem até o fim após resize; no meio, preservar a nota visível; em salto para nota fixada, não executar repin automático para o fim.
-- [ ] Avaliar `adjustResize` e `interactive-widget=resizes-content` em experiências isoladas; não alterar Manifest e viewport ao mesmo tempo.
+- [x] Entrar no chat: teclado fechado.
+- [x] Abrir composer: teclado abre.
+- [x] Enviar pelo botão: mantém aberto somente se o composer estava focado.
+- [x] Enviar com Ctrl/Cmd+Enter: mantém foco.
+- [x] Compartilhar ou fixar: fecha teclado.
+- [x] Abrir menu de nota: fecha teclado.
+- [x] Abrir modal de edição: foca o campo editável.
+- [x] Fechar seleção/folha: não reabre o teclado automaticamente.
+- [x] Rotação: recalcula layout preservando a posição de leitura.
+- [x] Investigar `visualViewport.offsetTop`/`resize` e atualizar as dimensões do chat para manter o cabeçalho alcançável (`core/viewportManager.js`).
+- [x] Garantir que compartilhar e fixar possam ser acionados sem exigir um toque extra apenas para fechar o teclado.
+- [x] Ao fim da conversa, reaplicar rolagem até o fim após resize; no meio, preservar a nota visível; em salto para nota fixada, não executar repin automático para o fim.
+- [x] Avaliar `adjustResize` e `interactive-widget=resizes-content`: já presentes; Manifest e viewport não foram alterados.
 - [ ] Validar em Galaxy A05: Gboard, Samsung Keyboard, teclado flutuante, tela pequena, fonte ampliada, rotação, conversa longa e teclado aberto ao iniciar compartilhamento/fixação.
-- [ ] **Aceite:** o teclado não esconde controles, não causa deslocamentos inesperados e não exige repetir toques.
+- [ ] **Aceite físico:** o teclado não esconde controles, não causa deslocamentos inesperados e não exige repetir toques. Cobertura headless implementada; falta repetir no aparelho.
 
 ### P6 — Limpeza estrutural (F6-7)
 
-- [ ] Verificar referências antes de remover `removeByMessage` e `removeByChat`.
-- [ ] Eliminar a implementação duplicada de `quickSummary`, mantendo uma única fonte de verdade.
-- [ ] Remover `selectionCount` se continuar sem uso.
-- [ ] Remover metadados de fluxo não consumidos, CSS não utilizado e ids antigos de botões substituídos.
-- [ ] Conferir que nenhum teste depende indiretamente das funções removidas.
-- [ ] Rodar `check:imports` e a suíte após a limpeza.
+- [x] Verificar referências antes de remover `removeByMessage` e `removeByChat` (sem chamadores); funções removidas.
+- [x] Eliminar a implementação duplicada de `quickSummary`, mantendo uma única fonte de verdade na folha de fixadas.
+- [x] Remover `messagesView.selectionCount` sem uso; `selectionCount` do chat continua em uso para o texto da barra.
+- [x] Remover metadados de fluxo não consumidos (`actions: { search/backup }`); nenhum id antigo ou CSS órfão relacionado à F6 permaneceu.
+- [x] Conferir que nenhum teste depende indiretamente das funções removidas.
+- [x] Rodar `check:imports` (74/0) e a suíte (100/100) após a limpeza.
 
 ### P7 — Migration e sincronização remota
 
@@ -2407,42 +2409,44 @@ Arquivo: `supabase/migrations/0003_pinned_messages.sql` — **ainda não aplicad
 
 ### P8 — Testes de regressão
 
-- [ ] Zero fixações: folha acessível.
-- [ ] Apenas órfãs: possibilidade de desafixar.
-- [ ] Duas fixações para a mesma nota: todas removidas e sem reaparição após pull.
-- [ ] Falha de `toggle`: nenhuma navegação de sucesso.
-- [ ] Resumo com conteúdo longo: sem overflow.
-- [ ] Atualização remota: barra atualizada sem reentrada completa no chat.
-- [ ] Desafixação em lote: foco e rolagem preservados.
-- [ ] Barra: `scrollLeft` mantido após atualização.
-- [ ] Compartilhamento Android: Markdown puro recebido no aplicativo destino.
-- [ ] Navegação até nota antiga: nota carregada e destacada.
-- [ ] Teclado e cabeçalho: botões alcançáveis.
-- [ ] Sincronização entre aparelhos: estado convergente.
-- [ ] Nenhum teste existente removido apenas para fazer a suíte passar.
+- [x] Zero fixações: folha acessível, estado vazio e ação para iniciar a seleção.
+- [x] Apenas órfãs: possibilidade de desafixar individualmente e em lote.
+- [x] Duas fixações para a mesma nota: todas removidas, tombstonadas, enviadas e sem reaparição após pull.
+- [x] Falha de `toggle`: nenhuma navegação de sucesso; o menu permanece aberto.
+- [x] Resumo com conteúdo longo: sem overflow (`scrollWidth <= clientWidth`).
+- [x] Atualização remota: `onApplied` notifica sem criar outbox; `refreshFromSync` redesenha barra/folha sem reentrar no chat.
+- [x] Desafixação em lote: foco e `scrollTop` preservados na folha.
+- [x] Barra: `scrollLeft` mantido após atualização.
+- [x] Compartilhamento Android: Markdown puro recebido no aplicativo destino (mock `plugin:share|share_text`).
+- [x] Navegação até nota antiga: nota carregada e destacada.
+- [x] Teclado e cabeçalho: botões alcançáveis com `visualViewport.offsetTop`.
+- [ ] Sincronização entre aparelhos: estado convergente (depende de dois aparelhos e da migration `0003`; coberto parcialmente por push/pull headless).
+- [x] Nenhum teste existente removido apenas para fazer a suíte passar.
+
+**Resultado (P8):** suíte ampliada de 88 para **100 testes**, todos passando; nenhuma regressão existente removida.
 
 ### Ordem de execução e fechamento
 
-- [ ] P0 → P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8, com suíte verde entre fases.
-- [ ] Duplicatas de fixações não reaparecem após pull.
-- [ ] Falhas de gravação não simulam sucesso.
-- [ ] Folha acessível sem fixações.
-- [ ] Fixações órfãs podem ser removidas.
-- [ ] Folha mantém foco e posição de rolagem.
-- [ ] Barra atualiza com dados remotos e preserva rolagem horizontal.
-- [ ] Resumo rápido não causa overflow.
-- [ ] Cabeçalho permanece alcançável com teclado aberto.
-- [ ] Voltar do Android continua cancelando a seleção.
-- [ ] Compartilhamento preserva Markdown.
-- [ ] Exclusões removem as fixações correspondentes.
+- [ ] P0 → P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8, com suíte verde entre fases — **parcial**: P7 e validações físicas pendentes.
+- [x] Duplicatas de fixações não reaparecem após pull.
+- [x] Falhas de gravação não simulam sucesso.
+- [x] Folha acessível sem fixações.
+- [x] Fixações órfãs podem ser removidas.
+- [x] Folha mantém foco e posição de rolagem.
+- [x] Barra atualiza com dados remotos e preserva rolagem horizontal.
+- [x] Resumo rápido não causa overflow.
+- [x] Cabeçalho permanece alcançável com teclado aberto em headless; validação física pendente.
+- [x] Voltar do Android continua cancelando a seleção.
+- [x] Compartilhamento preserva Markdown.
+- [x] Exclusões removem as fixações correspondentes.
 - [ ] Migration revisada e validada; Android validado — desktop fora do escopo.
-- [ ] Documentação (`README.md`, `TODO.md`, `docs/VARREDURA_CHAT_E_TECLADO.md`) atualizada.
+- [x] Documentação (`README.md`, `TODO.md`, `docs/VARREDURA_CHAT_E_TECLADO.md`) atualizada.
 
 ### Política de entrega
 
-- [ ] Uma frente por commit, sem misturar aplicação de migration com limpeza local.
+- [ ] Uma frente por commit, sem misturar aplicação de migration com limpeza local — nenhum commit criado nesta frente.
 - [ ] Mensagens sugeridas: `fix: tombstone all duplicate pin references`, `fix: prevent navigation after failed pin toggle`, `fix: expose pinned manager without visible pins`, `fix: preserve action sheet scroll and focus`, `fix: render long quick summaries without overflow`, `fix: refresh pinned bar after remote sync`, `fix: preserve header visibility with virtual keyboard`, `refactor: remove duplicated pin and summary helpers`, `test: add pin synchronization regression cases`, `docs: update pinned messages architecture`.
-- [ ] Nenhum commit/push sem autorização explícita.
+- [x] Nenhum commit/push sem autorização explícita.
 
 **Diretriz final:** corrigir primeiro a integridade dos dados, depois a interface e, por último, a limpeza da arquitetura. Não reimplementar o que já está concluído nem ativar alterações remotas antes de validar a segurança.
 

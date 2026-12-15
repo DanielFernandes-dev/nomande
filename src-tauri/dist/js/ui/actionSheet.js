@@ -8,12 +8,27 @@ export function createActionSheet() {
   let onDismiss = null;
   let openedAt = 0;
   let previousFocus = null;
+  let lastView = null;
 
   function buttons() {
     return Array.from(sheet.querySelectorAll("button"));
   }
 
-  function close({ silent = true } = {}) {
+  function close({ silent = true, focusLabel = null } = {}) {
+    if (!overlay.classList.contains("hidden")) {
+      const list = buttons();
+      const index = list.indexOf(document.activeElement);
+      const active = list[index];
+      lastView = {
+        key: sheet.dataset.viewKey || sheet.getAttribute("aria-label") || "",
+        title: sheet.getAttribute("aria-label") || "",
+        scrollTop: sheet.scrollTop,
+        index: index >= 0 ? index : 0,
+        label: String(
+          focusLabel ?? active?.textContent ?? ""
+        ).replace(/\s+/g, " ").trim(),
+      };
+    }
     const dismiss = onDismiss;
     onDismiss = null;
     actions = [];
@@ -58,7 +73,16 @@ export function createActionSheet() {
   });
 
   return {
-    open({ title, actions: list, showCancel = true, onDismiss: dismiss }) {
+    open({
+      title,
+      actions: list,
+      showCancel = true,
+      onDismiss: dismiss,
+      viewKey = null,
+    }) {
+      const key = viewKey || title;
+      const restore = lastView && lastView.key === key ? lastView : null;
+      lastView = null;
       actions = list;
       onDismiss = dismiss || null;
       openedAt = Date.now();
@@ -76,13 +100,33 @@ export function createActionSheet() {
 
       overlay.classList.remove("hidden");
       sheet.setAttribute("aria-label", title);
-      const firstButton = sheet.querySelector("button");
-      firstButton?.focus();
+      sheet.dataset.viewKey = key;
+      const buttonsNow = buttons();
+      sheet.scrollTop = restore ? restore.scrollTop : 0;
+      const byLabel = restore
+        ? buttonsNow.find(
+            button =>
+              button.textContent.replace(/\s+/g, " ").trim() === restore.label
+          )
+        : null;
+      const focusTarget =
+        byLabel ||
+        (restore && buttonsNow[restore.index]
+          ? buttonsNow[restore.index]
+          : buttonsNow[0]);
+      focusTarget?.focus();
 
       sheet.querySelectorAll("[data-action-index]").forEach(button => {
         button.addEventListener("click", () => {
           const action = actions[Number(button.dataset.actionIndex)];
-          close({ silent: true });
+          // Cliques reais movem o foco para o botão acionado; cliques
+          // sintéticos preservam o foco atual e devem ser respeitados.
+          const clickedFocused = document.activeElement === button;
+          close({
+            silent: true,
+            focusLabel:
+              clickedFocused && action?.label ? String(action.label) : null,
+          });
           if (action && action.onClick) action.onClick();
         });
       });

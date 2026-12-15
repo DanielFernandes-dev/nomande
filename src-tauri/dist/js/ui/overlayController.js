@@ -11,12 +11,13 @@ export function createOverlayController({ ui, nav }) {
       ui.actionSheet.close();
     },
 
-    menu({ title, actions, showCancel = false }) {
+    menu({ title, actions, showCancel = false, viewKey = null }) {
       ui.actionSheet.open({
         title,
         showCancel,
         actions,
         onDismiss: dismiss,
+        viewKey,
       });
     },
 

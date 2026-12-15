@@ -12,31 +12,41 @@ export function noteOverlays({ storage, actions, nav, overlays }) {
           return;
         }
 
-        overlays.menu({
-          title: notePreview(message.content),
-          showCancel: false,
-          actions: [
-            {
-              label: actions.pins?.isPinned(chatId, messageId)
-                ? "Desafixar nota"
-                : "Fixar nota",
-              onClick: () => {
-                actions.pins?.toggle(chatId, messageId);
-                // Reentra no chat para a barra de fixadas refletir a mudança.
-                nav.dispatch("pinChanged", { chatId });
+        function showMenu() {
+          overlays.menu({
+            title: notePreview(message.content),
+            showCancel: false,
+            actions: [
+              {
+                label: actions.pins?.isPinned(chatId, messageId)
+                  ? "Desafixar nota"
+                  : "Fixar nota",
+                onClick: () => {
+                  const changed = actions.pins?.toggle(chatId, messageId);
+                  // `null` significa falha de gravação: não reenter como sucesso.
+                  // A folha já foi fechada pelo clique; reabre para manter o menu.
+                  if (typeof changed !== "boolean") {
+                    showMenu();
+                    return;
+                  }
+                  // Reentra no chat para a barra de fixadas refletir a mudança.
+                  nav.dispatch("pinChanged", { chatId });
+                },
               },
-            },
-            {
-              label: "Editar nota",
-              onClick: () => nav.dispatch("editNote", { chatId, messageId }),
-            },
-            {
-              label: "Excluir nota",
-              danger: true,
-              onClick: () => nav.dispatch("deleteNote", { chatId, messageId }),
-            },
-          ],
-        });
+              {
+                label: "Editar nota",
+                onClick: () => nav.dispatch("editNote", { chatId, messageId }),
+              },
+              {
+                label: "Excluir nota",
+                danger: true,
+                onClick: () => nav.dispatch("deleteNote", { chatId, messageId }),
+              },
+            ],
+          });
+        }
+
+        showMenu();
       },
       onExit() {
         overlays.close();

@@ -87,6 +87,8 @@ function createSyncEngine() {
     storage,
     getUserId: () => currentUid,
     intervalMs: config.syncIntervalMs,
+    // Dados vindos da nuvem não entram na outbox; apenas redesenham a tela.
+    onApplied: () => screens.chat?.refreshFromSync?.(),
   });
 
   return sync;

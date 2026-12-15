@@ -917,3 +917,29 @@ como está implementado em `b8da9af`: nenhuma correção, teste ou refatoração
 commitado. Fica registrado que **F6-3** é o único achado capaz de divergir estado entre aparelhos e,
 por isso, o mais relevante antes de habilitar a nuvem (migration `0003`); **F6-1** e **F6-2** seguem
 como decisões de produto/UX pendentes.
+
+#### 13.5.5 Encaminhamento implementado (frentes P0–P6 e P8)
+
+Registro histórico mantido acima; o estado atual após a frente de estabilização é:
+
+- **F6-3/F6-4:** `actions/pins.js` separou a lista bruta da lista deduplicada. `pin`, `pinMany` e
+  `unpin` gravam sobre a lista crua; `unpin` gera tombstone para **todos** os ids da mesma nota.
+  `toggle` distingue sucesso (`true`/`false`), falha (`null`) e sem alteração (`undefined`), e
+  `ui/overlays/notes.js` só dispara `pinChanged` para booleanos, reabrindo o menu na falha.
+- **F6-1/F6-6:** `shareSheet` passou a ter **Gerenciar fixadas**, que abre `pinnedNotes` mesmo sem
+  fixações. A folha mostra estado vazio com ação de seleção, orfãs identificadas por data/id, remoção
+  individual e remoção em lote com confirmação; contagem alinhada à barra (visíveis).
+- **F6-5:** a action sheet guarda `viewKey`, `scrollTop`, rótulo do foco e índice antes do refresh e
+  os restaura quando a folha é recriada. O CSS limita a altura e ativa rolagem interna.
+- **F6-2:** resumo rápido passou a folha compacta; o toast também recebeu quebra de linha,
+  `overflow-wrap: anywhere`, altura máxima e rolagem como defesa adicional.
+- **Herdados:** `createSync` aceita `onApplied`, que é chamado após o merge persistido sem criar
+  outbox; `main.js` redesenha o chat (`refreshFromSync`), a barra preserva `scrollLeft` e a ordenação
+  de fixações usa `created_at`, ordem local da operação, `message_id` e `id` como desempate.
+- **F6-7:** `removeByMessage`, `removeByChat`, `chatScreen.quickSummary`, `messagesView.selectionCount`
+  e metadados de fluxo não consumidos foram removidos.
+- **Teclado:** `core/viewportManager.js` expõe `offsetTop/left`, `height` e `width` do
+  `visualViewport` como variáveis CSS; `#chat-detail` e o composer consomem essas medidas.
+- **Validação:** `npm test` **100/100**, `check:imports` 74 arquivos/0 violações, `git diff --check`
+  limpo. A migration `0003` **não foi aplicada**; P7, a sincronização entre dois aparelhos e a
+  validação física no Galaxy A05 seguem pendentes. Nenhum commit ou push foi feito nesta frente.

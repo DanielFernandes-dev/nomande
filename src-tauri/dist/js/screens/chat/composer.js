@@ -15,7 +15,8 @@ export function createComposer({
   let focusOnSend = false;
 
   function autoResize() {
-    const maxHeight = Math.max(56, Math.round(window.innerHeight * 0.32));
+    const height = window.visualViewport?.height || window.innerHeight;
+    const maxHeight = Math.max(56, Math.round(height * 0.32));
     textarea.style.height = "auto";
     const next = Math.min(textarea.scrollHeight, maxHeight);
     textarea.style.height = `${next}px`;

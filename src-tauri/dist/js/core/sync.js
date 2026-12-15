@@ -34,12 +34,21 @@ function rowPayload(table, found) {
   return clone({ ...found.row, chat_id: found.chatId });
 }
 
+function safeNotify(callback, message) {
+  try {
+    callback();
+  } catch (error) {
+    console.error(message, error);
+  }
+}
+
 export function createSync({
   remote = null,
   storage,
   getUserId = () => storage.getNamespace(),
   intervalMs = 30_000,
   onStatus = () => {},
+  onApplied = () => {},
 }) {
   const listeners = new Set();
   let status = {
@@ -62,7 +71,11 @@ export function createSync({
     remote,
     storage,
     tables: TABLES,
-    onApplied: () => refreshLastSync(),
+    onApplied: () => {
+      refreshLastSync();
+      // Callback de UI: não pode derrubar o ciclo de sync se falhar.
+      safeNotify(onApplied, "Falha ao atualizar a interface após o pull:");
+    },
   });
 
   function notify() {

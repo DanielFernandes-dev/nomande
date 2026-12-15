@@ -53,6 +53,7 @@ export function createPinnedBar({
     }
 
     const count = items.length;
+    const previousScroll = container.scrollLeft;
     container.classList.remove("hidden");
     container.innerHTML = `
       <button class="pinned-bar-count" type="button" aria-label="${count} ${
@@ -74,6 +75,8 @@ export function createPinnedBar({
         })
         .join("")}
     `;
+
+    container.scrollLeft = previousScroll;
 
     container
       .querySelector(".pinned-bar-count")

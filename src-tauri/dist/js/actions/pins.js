@@ -9,18 +9,41 @@ export function createPinActions(storage, changes = { record() {} }) {
     return `pin-${messageId}`;
   }
 
+  // Lista crua: toda mutação precisa ver todas as linhas, inclusive duplicatas
+  // criadas offline em aparelhos diferentes. A deduplicação de `list` é só
+  // para leitura/UI — usá-la ao gravar deixaria uma linha sem tombstone.
+  function raw(chatId) {
+    if (!chatId) return [];
+    return [...storage.getPinned(chatId)];
+  }
+
   // Deduplica por `message_id`: dois aparelhos offline podem criar ids
   // diferentes para a mesma nota antes do pull.
   function list(chatId) {
     if (!chatId) return [];
     const seen = new Set();
-    return [...storage.getPinned(chatId)]
-      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-      .filter(pin => {
+    // Desempate: created_at → ordem local da operação → message_id → id.
+    // O índice original preserva a ordem da seleção quando o lote compartilha
+    // o mesmo instante; os dois últimos critérios tornam o resultado estável
+    // após pull/reinicialização.
+    return raw(chatId)
+      .map((pin, index) => ({ pin, index }))
+      .sort((a, b) => {
+        const byTime =
+          Date.parse(a.pin.created_at) - Date.parse(b.pin.created_at);
+        return (
+          byTime ||
+          a.index - b.index ||
+          a.pin.message_id.localeCompare(b.pin.message_id) ||
+          a.pin.id.localeCompare(b.id)
+        );
+      })
+      .filter(({ pin }) => {
         if (seen.has(pin.message_id)) return false;
         seen.add(pin.message_id);
         return true;
-      });
+      })
+      .map(({ pin }) => pin);
   }
 
   function find(chatId, messageId) {
@@ -57,7 +80,7 @@ export function createPinActions(storage, changes = { record() {} }) {
       created_at: now,
       updated_at: now,
     };
-    const next = [...list(chatId), entry];
+    const next = [...raw(chatId), entry];
     if (!storage.savePinned(chatId, next)) return null;
     changes.record("pinned_messages", "upsert", entry.id, now);
     return entry;
@@ -74,7 +97,7 @@ export function createPinActions(storage, changes = { record() {} }) {
     const byId = new Map(
       storage.getMessages(chatId).map(message => [message.id, message])
     );
-    const current = list(chatId);
+    const current = raw(chatId);
     const pinned = new Set(current.map(pin => pin.message_id));
     const now = new Date().toISOString();
     const added = [];
@@ -101,7 +124,7 @@ export function createPinActions(storage, changes = { record() {} }) {
   function unpin(chatId, messageId) {
     if (!chatId || !messageId) return false;
 
-    const pins = list(chatId);
+    const pins = raw(chatId);
     const removed = pins.filter(item => item.message_id === messageId);
     if (removed.length === 0) return false;
 
@@ -111,25 +134,6 @@ export function createPinActions(storage, changes = { record() {} }) {
     return true;
   }
 
-  function removeByMessage(chatId, messageId) {
-    const pins = list(chatId);
-    const removed = pins.filter(item => item.message_id === messageId);
-    if (removed.length === 0) return [];
-    const next = pins.filter(item => item.message_id !== messageId);
-    if (!storage.savePinned(chatId, next)) return [];
-    removed.forEach(item => changes.record("pinned_messages", "delete", item.id));
-    return removed;
-  }
-
-  function removeByChat(chatId) {
-    if (!chatId) return [];
-    const removed = list(chatId);
-    if (removed.length === 0) return [];
-    if (!storage.savePinned(chatId, [])) return [];
-    removed.forEach(item => changes.record("pinned_messages", "delete", item.id));
-    return removed;
-  }
-
   return {
     list,
     find,
@@ -137,9 +141,17 @@ export function createPinActions(storage, changes = { record() {} }) {
     pin,
     pinMany,
     unpin,
-    removeByMessage,
-    removeByChat,
     toggle(chatId, messageId) {
+      // Contrato: `true`/`false` = gravação confirmada, `null` = falha de
+      // persistência e `undefined` = nada a fazer (sem nota válida).
+      if (
+        !chatId ||
+        !messageId ||
+        !storage.getMessages(chatId).some(item => item.id === messageId)
+      ) {
+        return undefined;
+      }
+
       if (find(chatId, messageId)) {
         if (!unpin(chatId, messageId)) return null;
         showToast("Nota desafixada");

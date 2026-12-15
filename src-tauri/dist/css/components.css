@@ -436,6 +436,9 @@
 .action-sheet {
   width: 100%;
   max-width: 480px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface-container);
   border: 1px solid var(--outline-variant);
   border-radius: 12px;
@@ -527,8 +530,11 @@
   font-size: 14px;
   z-index: 300;
   border: 1px solid var(--outline-variant);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
   max-width: 90%;
+  max-height: 30vh;
+  overflow-y: auto;
   text-align: center;
 }
 

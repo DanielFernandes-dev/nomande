@@ -2,6 +2,7 @@ import { $ } from "../core/dom.js";
 import { openExternal } from "../core/openExternal.js";
 import { shareText } from "../core/share.js";
 import { showToast } from "../core/toast.js";
+import { createViewportManager } from "../core/viewportManager.js";
 import { createComposer } from "./chat/composer.js";
 import { createMessagesView } from "./chat/messagesView.js";
 import { createPinnedBar } from "./chat/pinnedBar.js";
@@ -37,6 +38,7 @@ export function chatScreen({ storage, actions, nav }) {
   let stickToBottom = true;
   let listenersAttached = false;
   let selectionMode = "share";
+  const viewport = createViewportManager();
 
   const messages = createMessagesView({
     container: messagesContainer,
@@ -130,25 +132,6 @@ export function chatScreen({ storage, actions, nav }) {
     updateSelectionBar();
   }
 
-  function quickSummary(targetChatId = chatId) {
-    if (!targetChatId) return;
-    showToast("Gerando resumo...");
-
-    const chat = storage.getChats().find(item => item.id === targetChatId);
-    const list = storage.getMessages(targetChatId);
-    const name = chat ? chat.name : "Conversa";
-
-    let summary;
-    if (list.length === 0) {
-      summary = `Nenhuma nota no chat "${name}" ainda.`;
-    } else {
-      const preview = list.map(message => message.content).join(" ");
-      summary = `O chat "${name}" tem ${list.length} ${list.length === 1 ? "nota" : "notas"}. Prévia: ${preview.length > 200 ? `${preview.slice(0, 200)}...` : preview}`;
-    }
-
-    showToast(summary);
-  }
-
   function sortedMessages(targetChatId, ids = null) {
     const list = storage.getMessages(targetChatId);
     const filtered = ids ? list.filter(message => ids.includes(message.id)) : list;
@@ -229,6 +212,7 @@ export function chatScreen({ storage, actions, nav }) {
   function attachViewportListeners() {
     if (listenersAttached) return;
     listenersAttached = true;
+    viewport.start();
     messagesContainer.addEventListener("scroll", captureStick, { passive: true });
     messageInput.addEventListener("focusin", captureStick);
     window.addEventListener("resize", handleViewportResize);
@@ -238,6 +222,7 @@ export function chatScreen({ storage, actions, nav }) {
   function detachViewportListeners() {
     if (!listenersAttached) return;
     listenersAttached = false;
+    viewport.stop();
     messagesContainer.removeEventListener("scroll", captureStick);
     messageInput.removeEventListener("focusin", captureStick);
     window.removeEventListener("resize", handleViewportResize);
@@ -358,12 +343,19 @@ export function chatScreen({ storage, actions, nav }) {
     refreshPinnedBar() {
       if (chatId) pinnedBar.render();
     },
+    refreshFromSync() {
+      if (!chatId) return;
+      renderMessages({ preserveScroll: true });
+      pinnedBar.render();
+      if (nav.current().overlay === "pinnedNotes") {
+        nav.dispatch("refresh", { chatId });
+      }
+    },
     setSelectionMode,
     clearSelection,
     selectedIds() {
       return messages.selectedIds();
     },
     shareConversation,
-    quickSummary,
   };
 }

@@ -29,6 +29,10 @@ export function shareOverlays({ storage, actions, screens, ui, nav, overlays }) 
                 nav.dispatch("selectNotes", { chatId });
               },
             },
+            {
+              label: "Gerenciar fixadas",
+              onClick: () => nav.dispatch("openPinned", { chatId }),
+            },
           ],
         });
       },

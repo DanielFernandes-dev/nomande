@@ -28,7 +28,6 @@ export const appFlow = {
         editChat: "editChat",
         deleteChat: "confirmChat",
       },
-      actions: { search: "local" },
     },
     chat: {
       type: "screen",
@@ -47,7 +46,6 @@ export const appFlow = {
       type: "screen",
       chrome: { menu: false, back: true, search: false, fab: false },
       on: { back: "chats", imported: "chats", loggedOut: "auth" },
-      actions: { backup: "file" },
     },
 
     sidebar: {
@@ -98,7 +96,11 @@ export const appFlow = {
     shareSheet: {
       type: "overlay",
       parent: "chat",
-      on: { selectNotes: "selectNotes", dismiss: "chat" },
+      on: {
+        selectNotes: "selectNotes",
+        openPinned: "pinnedNotes",
+        dismiss: "chat",
+      },
     },
     selectNotes: {
       type: "overlay",
@@ -119,6 +121,7 @@ export const appFlow = {
       type: "overlay",
       parent: "chat",
       on: {
+        openPinNotes: "pinNotes",
         refresh: "pinnedNotes",
         goToMessage: "chat",
         dismiss: "chat",

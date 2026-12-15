@@ -271,9 +271,6 @@ export function createMessagesView({
     selectedIds() {
       return [...selected];
     },
-    selectionCount() {
-      return selected.size;
-    },
 
     goToMessage(messageId) {
       if (!messageId) return false;

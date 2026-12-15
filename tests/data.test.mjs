@@ -481,6 +481,41 @@ test("dados, migração e backup", async t => {
     await context.close();
   });
 
+  await t.test("importação preserva duplicatas locais com ids distintos", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const at = "2026-01-01T00:00:00.000Z";
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      const ok = storage.import(JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Duplicatas", created_at: at, updated_at: at }],
+        messages: {
+          c1: [{ id: "m1", content: "nota", is_own: true, created_at: at, updated_at: at }],
+        },
+        tags: {},
+        pinned_messages: {
+          c1: [
+            { id: "pin-a", message_id: "m1", created_at: at, updated_at: at },
+            { id: "pin-b", message_id: "m1", created_at: at, updated_at: at },
+          ],
+        },
+      }));
+
+      return {
+        ok,
+        pins: storage.getPinned("c1").map(pin => pin.id),
+      };
+    });
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.pins, ["pin-a", "pin-b"]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("importação autoritativa remove no servidor linhas ausentes no backup", async () => {
     const { context, page, errors } = await openPage({ blank: true });
     const result = await page.evaluate(async () => {

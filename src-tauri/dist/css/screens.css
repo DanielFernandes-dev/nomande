@@ -100,7 +100,10 @@
   display: flex;
   flex-direction: column;
   position: fixed;
-  inset: 0;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-width, 100vw);
+  height: var(--vv-height, 100vh);
   background: var(--surface);
   z-index: 50;
 }

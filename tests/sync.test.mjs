@@ -1618,4 +1618,152 @@ test("sincronização e outbox", async t => {
     assert.deepEqual(errors, []);
     await context.close();
   });
+
+  await t.test(
+    "duplicatas da mesma nota são tombstonadas, enviadas e não reaparecem no pull",
+    async () => {
+      const { context, page, errors } = await openPage({ blank: true });
+      const result = await page.evaluate(async () => {
+        const { createStorage } = await import("/js/core/storage.js");
+        const { createSync } = await import("/js/core/sync.js");
+        const { createPinActions } = await import("/js/actions/pins.js");
+
+        const storage = createStorage();
+        storage.setNamespace("u1");
+        const at = "2026-07-01T00:00:00.000Z";
+        const rows = [
+          { id: "pin-a", message_id: "m1" },
+          { id: "pin-b", message_id: "m1" },
+        ].map(pin => ({
+          ...pin,
+          user_id: "u1",
+          chat_id: "c1",
+          created_at: at,
+          updated_at: at,
+          deleted_at: null,
+          revision: 1,
+        }));
+
+        storage.replaceAll({
+          chats: [{ id: "c1", name: "Duplicatas", created_at: at, updated_at: at }],
+          messages: {
+            c1: [{ id: "m1", content: "nota", is_own: true, created_at: at, updated_at: at }],
+          },
+          tags: {},
+          pinned_messages: {
+            c1: rows.map(({ id, message_id, created_at, updated_at }) => ({
+              id,
+              message_id,
+              created_at,
+              updated_at,
+            })),
+          },
+        });
+
+        const remote = {
+          async pushOperation(operation) {
+            const row = rows.find(item => item.id === operation.recordId);
+            if (row) {
+              const deletedAt = "2026-07-02T00:00:00.000Z";
+              row.deleted_at = deletedAt;
+              row.updated_at = deletedAt;
+              row.revision = 2;
+            }
+            return { status: "applied", row: null };
+          },
+          async pull(table) {
+            return table === "pinned_messages" ? rows : [];
+          },
+        };
+
+        const sync = createSync({ remote, storage, getUserId: () => "u1" });
+        const pins = createPinActions(storage, sync);
+        const listed = pins.list("c1").map(pin => pin.message_id);
+        const removed = pins.unpin("c1", "m1");
+        const queued = Object.values(storage.getOutbox().operations)
+          .filter(op => op.table === "pinned_messages")
+          .map(op => `${op.type}:${op.recordId}`)
+          .sort();
+        await sync.flush();
+
+        return {
+          listed,
+          removed,
+          queued,
+          pending: Object.keys(storage.getOutbox().operations).length,
+          stored: storage.getPinned("c1").map(pin => pin.id),
+          remoteDeleted: rows.every(row => Boolean(row.deleted_at)),
+        };
+      });
+
+      assert.deepEqual(result.listed, ["m1"]);
+      assert.equal(result.removed, true);
+      assert.deepEqual(result.queued, ["delete:pin-a", "delete:pin-b"]);
+      assert.equal(result.pending, 0);
+      assert.deepEqual(result.stored, []);
+      assert.equal(result.remoteDeleted, true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  );
+
+  await t.test("pull notifica a interface sem criar operações na outbox", async () => {
+    const { context, page, errors } = await openPage({ blank: true });
+    const result = await page.evaluate(async () => {
+      const { createStorage } = await import("/js/core/storage.js");
+      const { createSync } = await import("/js/core/sync.js");
+
+      const storage = createStorage();
+      storage.setNamespace("u1");
+      const at = "2026-04-01T00:00:00.000Z";
+      storage.replaceAll({
+        chats: [{ id: "c1", name: "Conversa", created_at: at, updated_at: at }],
+        messages: {
+          c1: [{ id: "m1", content: "nota", is_own: true, created_at: at, updated_at: at }],
+        },
+        tags: {},
+        pinned_messages: {},
+      });
+
+      let applied = 0;
+      const remote = {
+        async pull(table) {
+          if (table !== "pinned_messages") return [];
+          return [
+            {
+              id: "pin-m1",
+              chat_id: "c1",
+              message_id: "m1",
+              created_at: at,
+              updated_at: at,
+              deleted_at: null,
+              revision: 1,
+            },
+          ];
+        },
+      };
+
+      const sync = createSync({
+        remote,
+        storage,
+        getUserId: () => "u1",
+        onApplied: () => {
+          applied += 1;
+        },
+      });
+      await sync.pullNow();
+
+      return {
+        applied,
+        pins: storage.getPinned("c1").map(pin => pin.id),
+        outbox: Object.keys(storage.getOutbox().operations).length,
+      };
+    });
+
+    assert.ok(result.applied > 0);
+    assert.deepEqual(result.pins, ["pin-m1"]);
+    assert.equal(result.outbox, 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
 });

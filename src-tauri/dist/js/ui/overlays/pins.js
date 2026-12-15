@@ -18,7 +18,13 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
       const text = list.map(message => message.content).join(" ");
       summary = `O chat "${name}" tem ${list.length} ${list.length === 1 ? "nota" : "notas"}. Prévia: ${text.length > 200 ? `${text.slice(0, 200)}...` : text}`;
     }
-    showToast(summary);
+    // Folha compacta em vez de toast: texto longo quebra linha e a rolagem
+    // da própria folha evita estourar a largura da tela.
+    overlays.menu({
+      title: `Resumo de ${name}`,
+      showCancel: true,
+      actions: [{ label: summary, onClick: () => nav.dispatch("dismiss") }],
+    });
   }
 
   return {
@@ -46,14 +52,21 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
 
         const messages = storage.getMessages(chatId);
         const pins = actions.pins.list(chatId);
+        const visible = pins.filter(pin =>
+          messages.some(item => item.id === pin.message_id)
+        );
+        const orphans = pins.filter(pin =>
+          !messages.some(item => item.id === pin.message_id)
+        );
         const entries = [];
 
         pins.forEach(pin => {
           const message = messages.find(item => item.id === pin.message_id);
           if (!message) {
-            // Corrida de sync/nota apagada: ainda assim precisa dar saída.
+            // Corrida de sync/nota apagada: identificar sem inventar prévia.
+            const when = String(pin.created_at || "").slice(0, 16).replace("T", " ");
             entries.push({
-              label: "Desafixar nota indisponível",
+              label: `Desafixar nota indisponível · ${when} · ${pin.id.slice(-6)}`,
               danger: true,
               onClick: () => {
                 if (actions.pins.unpin(chatId, pin.message_id)) {
@@ -90,24 +103,58 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
           });
         });
 
+        if (orphans.length > 0) {
+          const noun = orphans.length === 1 ? "fixação indisponível" : "fixações indisponíveis";
+          entries.push({
+            label: `Remover ${orphans.length} ${noun}`,
+            danger: true,
+            onClick: () =>
+              overlays.confirm({
+                title: `Remover ${orphans.length} ${noun}?`,
+                label: orphans.length === 1 ? "Remover" : "Remover todas",
+                onConfirm: () => {
+                  let removed = 0;
+                  [...new Set(orphans.map(pin => pin.message_id))].forEach(id => {
+                    if (actions.pins.unpin(chatId, id)) removed += 1;
+                  });
+                  if (removed) {
+                    showToast(
+                      `${removed} ${
+                        removed === 1 ? "fixação removida" : "fixações removidas"
+                      }`
+                    );
+                  }
+                  nav.dispatch("refresh", { chatId });
+                },
+              }),
+          });
+        }
+
         if (pins.length === 0) {
           entries.push({
             label: "Segure uma nota e escolha “Fixar nota”",
             onClick: () => nav.dispatch("dismiss"),
           });
+          entries.push({
+            label: "Selecionar notas para fixar",
+            onClick: () => nav.dispatch("openPinNotes", { chatId }),
+          });
         }
 
         entries.push({
           label: "Resumo rápido",
-          onClick: () => {
-            quickSummary(chatId);
-            nav.dispatch("dismiss");
-          },
+          onClick: () => quickSummary(chatId),
         });
 
         overlays.menu({
-          title: pins.length === 0 ? "Notas fixadas (nenhuma)" : "Notas fixadas",
+          title:
+            pins.length === 0
+              ? "Notas fixadas (nenhuma)"
+              : visible.length === 0
+                ? "Notas fixadas (nenhuma visível)"
+                : `Notas fixadas (${visible.length})`,
           showCancel: true,
+          viewKey: `pinnedNotes:${chatId}`,
           actions: entries,
         });
       },

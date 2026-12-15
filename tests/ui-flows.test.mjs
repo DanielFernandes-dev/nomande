@@ -234,6 +234,279 @@ test("fluxos de interface e navegação", async t => {
     await context.close();
   });
 
+  await t.test("gerenciar fixadas fica acessível sem nenhuma fixação", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Vazia");
+    await page.fill("#message-input", "nota");
+    await page.click("#send-btn");
+
+    assert.equal(await page.locator("#chat-pinned-bar").isVisible(), false);
+    await page.click("#chat-share-btn");
+    assert.match(await page.locator("#action-sheet").innerText(), /Gerenciar fixadas/);
+    await page.getByRole("button", { name: "Gerenciar fixadas" }).click();
+
+    assert.match(await page.locator("#action-sheet").innerText(), /Notas fixadas \(nenhuma\)/);
+    assert.match(await page.locator("#action-sheet").innerText(), /Segure uma nota/);
+    assert.match(await page.locator("#action-sheet").innerText(), /Resumo rápido/);
+
+    await page.getByRole("button", { name: "Selecionar notas para fixar" }).click();
+    assert.equal(await page.locator("#chat-selection-bar").isVisible(), true);
+    assert.equal(await page.locator("#chat-detail-title").innerText(), "Fixar notas");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#chat-selection-bar", { state: "hidden" });
+    assert.equal(await page.locator("#chat-detail").isVisible(), true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("resumo rápido longo cabe na largura da folha", async () => {
+    const seed = () => {
+      const at = "2026-06-01T00:00:00.000Z";
+      const name = "Conversa com título muito longo para testar quebra de linha";
+      const content = "nota longa ".repeat(30);
+      localStorage.setItem("nomande.data.test-user", JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name, created_at: at, updated_at: at }],
+        messages: {
+          c1: [{ id: "m1", content, is_own: true, created_at: at, updated_at: at }],
+        },
+        tags: {},
+        pinned_messages: { c1: [] },
+      }));
+    };
+
+    const { context, page, errors } = await openPage({ seed });
+    await page.locator(".chat-main").click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Gerenciar fixadas" }).click();
+    await page.getByRole("button", { name: "Resumo rápido" }).click();
+    assert.match(await page.locator("#action-sheet").innerText(), /Prévia:/);
+
+    const widths = await page.locator("#action-sheet").evaluate(el => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    assert.ok(widths.scrollWidth <= widths.clientWidth + 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("fixações órfãs são identificadas e removidas em lote", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Órfãs");
+    await page.fill("#message-input", "nota que vai sumir");
+    await page.click("#send-btn");
+
+    await page.click("#chat-pinned-btn");
+    await page.locator(".message-bubble").first().click();
+    await page.click("#selection-pin-btn");
+    await page.waitForSelector("#chat-selection-bar", { state: "hidden" });
+
+    const chatId = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.chats[0].id;
+    }, DATA_KEY);
+    await page.evaluate(({ key, id }) => {
+      const data = JSON.parse(localStorage.getItem(key));
+      data.messages[id] = [];
+      localStorage.setItem(key, JSON.stringify(data));
+    }, { key: DATA_KEY, id: chatId });
+    await page.reload({ waitUntil: "load" });
+    await page.locator(".chat-main").click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Gerenciar fixadas" }).click();
+    assert.match(
+      await page.locator("#action-sheet").innerText(),
+      /Desafixar nota indisponível · \d{4}-\d{2}-\d{2}/
+    );
+    assert.match(
+      await page.locator("#action-sheet").innerText(),
+      /Remover 1 fixação indisponível/
+    );
+
+    await page.getByRole("button", { name: /Remover 1 fixação indisponível/ }).click();
+    await page.getByRole("button", { name: "Remover" }).click();
+    assert.match(await page.locator("#action-sheet").innerText(), /Notas fixadas \(nenhuma\)/);
+
+    const pins = await page.evaluate(({ key, id }) => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.pinned_messages[id] || [];
+    }, { key: DATA_KEY, id: chatId });
+    assert.deepEqual(pins, []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("desafixar em lote preserva foco e rolagem da folha", async () => {
+    const seed = () => {
+      const at = "2026-05-10T00:00:00.000Z";
+      const messages = Array.from({ length: 16 }, (_, index) => ({
+        id: `m-${index + 1}`,
+        content: `nota ${index + 1}`,
+        is_own: true,
+        created_at: at,
+        updated_at: at,
+      }));
+      const pins = messages.map((message, index) => ({
+        id: `pin-${message.id}`,
+        message_id: message.id,
+        created_at: new Date(Date.parse(at) + index * 60_000).toISOString(),
+        updated_at: at,
+      }));
+      localStorage.setItem("nomande.data.test-user", JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Foco", created_at: at, updated_at: at }],
+        messages: { c1: messages },
+        tags: {},
+        pinned_messages: { c1: pins },
+      }));
+    };
+
+    const { context, page, errors } = await openPage({ seed });
+    await page.locator(".chat-main").click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Gerenciar fixadas" }).click();
+
+    await page.getByRole("button", { name: "Resumo rápido" }).focus();
+    await page.locator("#action-sheet").evaluate(el => {
+      el.scrollTop = 120;
+    });
+    const before = await page.evaluate(() => ({
+      scroll: document.querySelector("#action-sheet").scrollTop,
+      focus: document.activeElement.textContent.replace(/\s+/g, " ").trim(),
+    }));
+    assert.ok(before.scroll > 0);
+    assert.equal(before.focus, "Resumo rápido");
+
+    await page
+      .getByRole("button", { name: "Desafixar · nota 3", exact: true })
+      .dispatchEvent("click");
+    assert.match(await page.locator("#action-sheet").innerText(), /Notas fixadas \(15\)/);
+    const after = await page.evaluate(() => ({
+      scroll: document.querySelector("#action-sheet").scrollTop,
+      focus: document.activeElement.textContent.replace(/\s+/g, " ").trim(),
+    }));
+    assert.ok(after.scroll > 0);
+    assert.equal(after.focus, "Resumo rápido");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("falha ao fixar pelo toque longo não reentra como sucesso", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Falha toggle");
+    await page.fill("#message-input", "nota");
+    await page.click("#send-btn");
+
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (
+          key.startsWith("nomande.data.") &&
+          /"pinned_messages"/.test(value) &&
+          /pin-/.test(value)
+        ) {
+          throw new Error("quota");
+        }
+        return original.call(this, key, value);
+      };
+      window.__restoreSetItem = () => {
+        Storage.prototype.setItem = original;
+      };
+    });
+
+    await longPress(page, page.locator(".message-bubble"));
+    await page.getByRole("button", { name: "Fixar nota", exact: true }).click();
+    assert.equal(await page.locator("#action-sheet-overlay").isVisible(), true);
+    assert.match(await page.locator("#action-sheet").innerText(), /Fixar nota/);
+    assert.equal(await page.locator("#chat-pinned-bar").isVisible(), false);
+
+    const pins = await page.evaluate(key => {
+      const data = JSON.parse(localStorage.getItem(key));
+      return data.pinned_messages[data.chats[0].id] || [];
+    }, DATA_KEY);
+    assert.deepEqual(pins, []);
+    assert.ok(errors.some(message => /Não foi possível salvar os dados/.test(message)));
+    await page.evaluate(() => window.__restoreSetItem());
+    await context.close();
+  });
+
+  await t.test("cabeçalho acompanha o viewport visual deslocado", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Viewport");
+    await page.fill("#message-input", "nota");
+    await page.click("#send-btn");
+
+    await page.evaluate(() => {
+      const vv = window.visualViewport;
+      Object.defineProperty(vv, "offsetTop", { configurable: true, get: () => 120 });
+      Object.defineProperty(vv, "offsetLeft", { configurable: true, get: () => 0 });
+      Object.defineProperty(vv, "height", { configurable: true, get: () => 600 });
+      Object.defineProperty(vv, "width", { configurable: true, get: () => 420 });
+      vv.dispatchEvent(new Event("resize"));
+    });
+
+    const box = await page.locator("#chat-detail").boundingBox();
+    assert.ok(box.y >= 110 && box.y <= 130);
+    assert.equal(await page.locator("#chat-back").isVisible(), true);
+    assert.equal(await page.locator("#chat-pinned-btn").isVisible(), true);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("barra de fixadas preserva a rolagem horizontal ao atualizar", async () => {
+    const seed = () => {
+      const at = "2026-05-01T00:00:00.000Z";
+      const messages = Array.from({ length: 12 }, (_, index) => ({
+        id: `m-${index + 1}`,
+        content: `nota ${index + 1}`,
+        is_own: true,
+        created_at: at,
+        updated_at: at,
+      }));
+      const pins = messages.map((message, index) => ({
+        id: `pin-${message.id}`,
+        message_id: message.id,
+        created_at: new Date(Date.parse(at) + index).toISOString(),
+        updated_at: at,
+      }));
+      localStorage.setItem("nomande.data.test-user", JSON.stringify({
+        version: 1,
+        chats: [{ id: "c1", name: "Rolagem", created_at: at, updated_at: at }],
+        messages: { c1: messages },
+        tags: {},
+        pinned_messages: { c1: pins },
+      }));
+    };
+
+    const { context, page, errors } = await openPage({ seed });
+    await page.locator(".chat-main").click();
+    await page.waitForSelector("#chat-pinned-bar:not(.hidden)");
+    const before = await page.evaluate(() => {
+      const bar = document.querySelector("#chat-pinned-bar");
+      bar.scrollLeft = 180;
+      return bar.scrollLeft;
+    });
+    assert.ok(before > 0);
+
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Gerenciar fixadas" }).click();
+    await page.getByRole("button", { name: "Desafixar · nota 1", exact: true }).click();
+    await page.getByRole("button", { name: "Cancelar" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+
+    const after = await page.evaluate(
+      () => document.querySelector("#chat-pinned-bar").scrollLeft
+    );
+    assert.ok(after > 0);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("teclado só abre no toque e permanece após enviar", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Foco");
@@ -318,10 +591,12 @@ test("fluxos de interface e navegação", async t => {
     assert.match(await page.locator("#action-sheet").innerText(), /Ir para nota · nota fixada/);
     assert.match(await page.locator("#action-sheet").innerText(), /Resumo rápido/);
 
-    // O resumo rápido continua acessível pela lista de fixadas.
+    // O resumo rápido abre uma folha com o texto completo, sem toast estourado.
     await page.getByRole("button", { name: "Resumo rápido" }).click();
-    assert.match(await page.locator("#toast").innerText(), /O chat "Fixadas" tem 1 nota/);
-    assert.equal(await page.locator("#toast").isVisible(), true);
+    assert.match(await page.locator("#action-sheet").innerText(), /Resumo de Fixadas/);
+    assert.match(await page.locator("#action-sheet").innerText(), /O chat "Fixadas" tem 1 nota/);
+    await page.getByRole("button", { name: "Cancelar" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
 
     await page.click(".pinned-bar-count");
     await page.getByRole("button", { name: /Desafixar · nota fixada/ }).click();
@@ -532,6 +807,35 @@ test("fluxos de interface e navegação", async t => {
       await page.locator("#toast").innerText(),
       /Compartilhamento não disponível neste aparelho/
     );
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("compartilhamento nativo recebe Markdown puro", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Markdown");
+    await page.fill("#message-input", "texto **negrito** e `código`");
+    await page.click("#send-btn");
+
+    await page.evaluate(() => {
+      window.__shareCalls = [];
+      globalThis.__TAURI__ = {
+        core: {
+          async invoke(command, args) {
+            window.__shareCalls.push({ command, args });
+          },
+        },
+      };
+    });
+
+    await page.click("#chat-share-btn");
+    await page.getByRole("button", { name: "Compartilhar a conversa" }).click();
+    const calls = await page.evaluate(() => window.__shareCalls);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].command, "plugin:share|share_text");
+    assert.match(calls[0].args.text, /\*\*negrito\*\*/);
+    assert.match(calls[0].args.text, /`código`/);
+    assert.doesNotMatch(calls[0].args.text, /<strong>/);
     assert.deepEqual(errors, []);
     await context.close();
   });

@@ -67,9 +67,11 @@ A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `local
 - Notas já fixadas aparecem com o selo **Fixada** e não podem ser selecionadas de novo; **Todas** marca apenas as que ainda não estão fixadas. Fixar em lote grava uma única vez e só então enfileira a outbox.
 - A linha acima do composer é a **barra de notas fixadas**: mostra o contador (“N fixadas”) e chips com uma prévia em texto puro. Tocar em um chip leva à nota e a destaca; tocar no contador abre a folha completa.
 - O toque longo de uma nota continua oferecendo **Fixar nota**/**Desafixar nota**, e a folha mantém **Ir para nota**, **Desafixar** e **Resumo rápido**.
+- O menu **Compartilhar notas** também tem **Gerenciar fixadas**: a folha abre mesmo sem fixações, com estado vazio e ação para iniciar a seleção.
 - A fixação guarda apenas a referência `message_id` numa entidade separada (`pinned_messages`), sem copiar texto nem HTML. Fixar/desafixar não altera a nota, o `updated_at` dela, a ordem da conversa nem o `content`.
-- Editar a nota atualiza a prévia na barra e na folha; excluir a nota remove a fixação; excluir a conversa remove todas as fixações dela. Fixações órfãs não aparecem na barra, mas continuam na folha como **Desafixar nota indisponível**.
+- Editar a nota atualiza a prévia na barra e na folha; excluir a nota remove a fixação; excluir a conversa remove todas as fixações dela. Fixações órfãs não aparecem na barra, mas continuam na folha como **Desafixar nota indisponível · data/id**, com remoção individual ou em lote.
 - **Ir para nota** fecha a folha, carrega as páginas necessárias (mesmo fora das 50 renderizadas), centraliza a nota e a destaca por ~1,5 s. Nota inexistente mostra aviso e permite desafixar.
+- Mutações sobre fixações usam a lista crua: desafixar uma nota com duas linhas (ids diferentes) gera tombstone para as duas, evitando reaparição após o pull.
 - A chave `pinned_messages` é opcional no formato v1: dados e backups antigos continuam abrindo. Exportação/importação preserva as fixações, remapeia ids e descarta órfãs.
 
 ### Teclado, foco e rolagem (mobile)
@@ -78,10 +80,11 @@ A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `local
 - Enviar pelo botão mantém o teclado **se ele já estava aberto**; se o campo nunca foi focado, o envio não abre o teclado.
 - Seleção, folhas de compartilhar/fixadas e menus fecham o teclado antes de aparecer; o modal de edição continua focando o campo.
 - Se o usuário estava no fim da conversa, a rolagem é repinada quando o viewport encolhe (teclado) ou gira; se estava lendo o meio, a posição é preservada.
+- O cabeçalho e os botões do chat acompanham `visualViewport.offsetTop/height`: com o teclado aberto, **Compartilhar** e **Fixar** continuam alcançáveis sem fechar o teclado primeiro.
 
 ### Resumo rápido
 
-- O antigo resumo virou **Resumo rápido** na folha de notas fixadas: gera uma prévia local do conteúdo e mostra em um **toast**, sem abrir outra tela e sem IA.
+- O antigo resumo virou **Resumo rápido** na folha de notas fixadas: gera uma prévia local do conteúdo e abre uma **folha compacta** com o nome da conversa, a quantidade de notas e a prévia, sem abrir outra tela e sem IA. Nenhum HTML renderizado é enviado.
 
 ### Conta e sincronização
 
@@ -709,7 +712,7 @@ npm run check:imports
 npm run measure:chat
 ```
 
-A suíte serve `src-tauri/dist/` localmente e é dividida por domínio em `tests/ui-flows`, `markdown`, `data`, `auth`, `sync` e `storage`, com o harness em `tests/helpers/harness.mjs`. Cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, paginação de notas, rascunhos por conta, falha de gravação com toast, importação remapeada/reconciliada, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos), corridas de troca de conta, navegação por teclado nas abas/folha de ações, rotação para paisagem, Voltar com modal/prévia, exportação/importação Markdown+XSS, cold start offline com sessão expirada/refresh pendurado e fixação por seleção/barra de fixadas. Estado atual: **88/88 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
+A suíte serve `src-tauri/dist/` localmente e é dividida por domínio em `tests/ui-flows`, `markdown`, `data`, `auth`, `sync` e `storage`, com o harness em `tests/helpers/harness.mjs`. Cobre paridade dos fluxos, migração/formato dos dados, overlays e History API, gate de login, namespace por conta, callback/deep link, Markdown/XSS, editor multilinha, paginação de notas, rascunhos por conta, falha de gravação com toast, importação remapeada/reconciliada, outbox v1→v2, confirmação por operação, conflito de revisão, pull protegido, abort/retry, merge LWW, tombstones, logout (guardar/descartar com pendências e conflitos), corridas de troca de conta, navegação por teclado nas abas/folha de ações, rotação para paisagem, Voltar com modal/prévia, exportação/importação Markdown+XSS, cold start offline com sessão expirada/refresh pendurado e fixação por seleção/barra de fixadas. Estado atual: **100/100 testes passando**. O `check:imports` valida as regras de dependência entre `core`, `actions`, `ui`, `screens` e `flows` antes do build. O `measure:chat` mede a renderização de 200 notas no Chromium headless (linha de base: ~716 ms).
 
 ### Build Android
 
