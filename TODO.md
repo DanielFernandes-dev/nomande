@@ -1884,7 +1884,7 @@ pinnedNotes:  { type: "overlay", parent: "chat", on: { goToMessage: "chat", dism
 5. **F5.4 — Encaminhar**: `actions.messages.forward`, escolha de destinos, novos ids, `is_own: true`, persistência local antes da outbox, testes offline.
 6. **F5.5 — Fixações local + UI**: `pinned_messages` no storage, `actions.pins`, Fixar/Desafixar no toque longo, folha de fixadas, `goToMessage` com paginação e destaque.
 7. **F5.6 — Sync + migration + backup**: tabela remota `0003`, `SYNC_TABLES`, push/pull/merge, cascatas, importação/exportação e testes de dois clientes/mocks.
-8. **F5.7 — Fechamento**: acessibilidade, documentação (`README`/`TODO`/varredura), suíte completa, validação física no aparelho e registro das pendências.
+8. **F5.7 — Fechamento**: acessibilidade, documentação (`README`/`TODO`), suíte completa, validação física no aparelho e registro das pendências.
 
 ### 5.9 Checklist detalhado
 
@@ -1968,7 +1968,7 @@ pinnedNotes:  { type: "overlay", parent: "chat", on: { goToMessage: "chat", dism
 - [x] Testes headless de fixação: pin/unpin persiste após reload, cascata em delete, `goToMessage` carrega página antiga e destaca a nota, folha vazia.
 - [x] Testes de sync: ordem de push, cascata no pull, tombstone, conflito de revisão, outbox após importação.
 - [x] Rodar `npm test` (ou script equivalente) e `git diff --check`; se tocar imports, rodar o `check:imports`.
-- [x] Atualizar `README.md` (comportamento visível), `TODO.md` (este checklist) e `docs/VARREDURA_CHAT_E_TECLADO.md` (decisões e riscos).
+- [x] Atualizar `README.md` (comportamento visível) e `TODO.md` (este checklist, decisões e riscos).
 - [ ] Validação física: Galaxy A05 (ou aparelho atual), conversa longa, teclado aberto/fechado, Gboard/Samsung Keyboard, rotação, seleção, share chooser, fixar/ir para nota, dois aparelhos.
 - [ ] Solicitar a **porta ADB atual** antes de qualquer build/instalação.
 - [x] Nenhum commit/push sem autorização explícita; nenhum segredo/keystore/config.js commitado.
@@ -2196,7 +2196,7 @@ Manter `pin`, `unpin`, `toggle`, `list`, `removeByMessage` e `removeByChat` como
 
 - [x] Atualizar `README.md`: funcionalidades, seleção para fixar, barra no lugar das tags, fluxo/diagrama e nota de que tags permanecem nos dados.
 - [x] Atualizar `TODO.md`: marcar itens desta feature e registrar decisões de validação.
-- [x] Atualizar `docs/VARREDURA_CHAT_E_TECLADO.md` com uma seção curta da F6 (entrada de fixar, barra e tags).
+- [x] Documentar no `README.md` e no `TODO.md` a F6 (entrada de fixar, barra e tags).
 - [x] Pedir a **porta ADB atual** antes de build/instalação. (porta `37303`)
 - [x] Gerar release assinado, instalar por cima (preservar dados) e validar no Galaxy A05. (APK `app-universal-release.apk` instalado com `adb install -r`; conversas e notas preservadas)
 - [x] Validar: fixar em lote, barra/chips, salto/destaque, desafixar pelas duas entradas, edição/exclusão refletindo na barra e teclado. (fixar 1 e lote de 2/3, **Todas** ignorando fixadas, contador/chips/rolagem horizontal, salto com destaque confirmado por diff de pixels, **Ir para nota**/**Resumo rápido**, edição e exclusão refletidas na barra, desafixar pela folha e pelo toque longo, barra oculta ao esvaziar; fonte 1,3× sem sobrepor o composer)
@@ -2246,7 +2246,7 @@ Manter `pin`, `unpin`, `toggle`, `list`, `removeByMessage` e `removeByChat` como
 7. **Aparelho de teste bloqueado por PIN:** desbloquear antes de ajustar os dados deixados pela validação da F6 (duas fixações em `R6 reslease` e a nota `Office release` excluída).
 8. **Dados pendentes da F6:** após o desbloqueio, decidir se a nota de teste é recriada e se as duas fixações restantes são desafixadas; não alterar dados reais sem confirmação.
 
-_O checklist manual completo (preparação, fluxos Android, dois aparelhos, sessão/logout, navegação e desktop) fica no `README.md`, em “Roteiro de validação manual”. A migration `0002` foi aplicada e verificada em produção; o release assinado foi instalado e validado no Galaxy A05. A F6 foi commitada e enviada em `b8da9af`; a migration `0003` segue não aplicada na nuvem (revisão/backup/autorização)._
+_O checklist manual completo (preparação, fluxos Android, dois aparelhos, sessão/logout, navegação e desktop) fica no `README.md`, em “Roteiro de validação manual”. A migration `0002` foi aplicada e verificada em produção; o release assinado foi instalado e validado no Galaxy A05. A F6 foi commitada e enviada em `b8da9af`; a migration `0003` segue não aplicada na nuvem (revisão/backup/autorização). O relatório temporário `docs/VARREDURA_CHAT_E_TECLADO.md` foi consolidado aqui e removido._
 
 ---
 
@@ -2254,7 +2254,7 @@ _O checklist manual completo (preparação, fluxos Android, dois aparelhos, sess
 
 **Status:** ⚠️ P0–P6 e P8 implementados e validados em headless (100/100); P7 não aplicado; validações físicas e em dois aparelhos permanecem pendentes.
 
-**Referência técnica:** varredura de 12 a 14/12/2026, consolidada em 15/12/2026, em `docs/VARREDURA_CHAT_E_TECLADO.md` §13.5.
+**Referência técnica:** varredura de 12 a 14/12/2026, consolidada nesta frente em 15/12/2026.
 
 **HEAD analisado:** `b8da9af` (Feature 6 commitada e enviada; Feature 5 em `99f5187`). **Base desta frente:** `57df655`.
 
@@ -2262,7 +2262,7 @@ _O checklist manual completo (preparação, fluxos Android, dois aparelhos, sess
 
 **Arquitetura:** local-first com Supabase.
 
-**Estado de referência:** F5 e F6 implementadas; correções locais P1–P6 e P8 aplicadas sem commit; migration `0003` e validações físicas ainda pendentes.
+**Estado de referência:** F5 e F6 implementadas; correções locais P1–P6 e P8 commitadas em `9e63c6e`; migration `0003` e validações físicas ainda pendentes.
 
 ### Objetivo da frente
 
@@ -2282,7 +2282,7 @@ _O checklist manual completo (preparação, fluxos Android, dois aparelhos, sess
 - [x] `content` permanece Markdown puro; nenhum HTML renderizado é persistido ou sincronizado.
 - [x] `nomande.data` v1, outbox, cursores, RLS, LWW/tombstones e formato de backup permanecem compatíveis.
 
-### Diagnóstico — achados da varredura F6
+### Diagnóstico consolidado da F6
 
 - [x] **F6-3 (crítica antes do sync remoto):** corrigido — mutações usam a lista crua e tombstonam todas as duplicatas; push/pull sem reaparição coberto por teste.
 - [x] **F6-1 (alta):** corrigido — “Gerenciar fixadas” no menu do chat abre a folha com zero, válidas ou somente órfãs.
@@ -2440,7 +2440,7 @@ Arquivo: `supabase/migrations/0003_pinned_messages.sql` — **ainda não aplicad
 - [x] Compartilhamento preserva Markdown.
 - [x] Exclusões removem as fixações correspondentes.
 - [ ] Migration revisada e validada; Android validado — desktop fora do escopo.
-- [x] Documentação (`README.md`, `TODO.md`, `docs/VARREDURA_CHAT_E_TECLADO.md`) atualizada.
+- [x] Documentação atualizada (`README.md`, `TODO.md`); relatório temporário da varredura consolidado e removido.
 
 ### Política de entrega
 
