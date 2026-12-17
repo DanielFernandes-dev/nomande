@@ -2612,6 +2612,257 @@ Arquivo: `supabase/migrations/0003_pinned_messages.sql` — **ainda não aplicad
 
 ## Próximas features
 
-_A frente ativa é o **Plano de refatoração — estabilização de compartilhamento, notas fixadas e teclado**, registrado acima em checklist. A **Feature 6** foi implementada, validada fisicamente e commitada/enviada (`b8da9af`); a **Feature 5** está commitada (`99f5187`). Restam a aplicação da migration `0003` (revisão/backup/autorização), as validações físicas pendentes e as correções do plano ativo. A base concluída é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6)._
+_A frente de estabilização — compartilhamento, notas fixadas e teclado — permanece registrada acima em checklist, com P7 (migration) e validações físicas pendentes. A **Feature 6** foi implementada, validada fisicamente e commitada/enviada (`b8da9af`); a **Feature 5** está commitada (`99f5187`). A base concluída é o **Plano de refatoração — consolidação pós-Feature 4** (R0–R6)._
+
+_A próxima frente de produto está planejada: **Feature 7 — Personalização e arquivos das conversas** (foto de perfil, fundo, anexos de fotos/PDFs e biblioteca por conversa), registrada abaixo. O plano foi recebido e documentado nesta rodada; **nenhuma implementação foi iniciada**._
 
 _Concluída recentemente: **R6 — release e validação real** — migration `0002` aplicada, APK release assinado instalado por cima do debug (dados preservados) e validado no Galaxy A05 (login, sync, offline, cold start, rotação e Voltar), com a correção do restore offline e **75 testes** verdes. Desktop **fora do escopo por decisão** (app por ora somente celular); ficam como pendências exportar/importar e logout no aparelho, dois aparelhos e sessão revogada com outbox. Antes dela, **R5 — testes, documentação e qualidade** (suíte dividida por domínio com harness compartilhado, regressões de rotação, Voltar e exportação/importação Markdown+XSS), **R4 — estrutura de UI, telas e responsabilidades**, **R3 — camada de dados local**, **R2 — sessão, logout e isolamento por conta** e **R1 — sync e integridade dos dados**._
+
+---
+
+## Feature 7 — Personalização e arquivos das conversas (planejada)
+
+**Status:** 📝 plano recebido e registrado; **nenhuma implementação, migration, upload ou commit nesta rodada**
+**Prioridade:** 8 (próxima frente de produto; depende da frente de estabilização, da migration `0003` e das validações físicas pendentes)
+**Dependências:** F5/F6 concluídas; P0–P6/P8 da estabilização concluídos; P7 (`0003`) e validações físicas pendentes
+**Alvo:** Android/Tauri WebView. Desktop continua **fora do escopo**.
+**Referência de diagnóstico:** `VARREDURA_EDICAO_CONVERSA.md` (modelo, sync, UI, riscos e pontos de extensão)
+**Regras de ouro:** `content` continua Markdown puro; binários nunca entram no `localStorage`, na outbox JSON nem no banco como base64; HTML renderizado nunca é persistido; bucket privado; anon key apenas; nenhuma migration em produção sem backup/revisão/autorização; nenhum commit/push sem pedido explícito.
+
+### 7.0 Auditoria e preparação (Fase 0 do plano)
+
+- [x] HEAD conferido: `235af73`, `main` alinhada a `origin/main`; documentos locais criados/atualizados nesta rodada.
+- [x] `npm test` rodado: **100/100**; `npm run check:imports`: **74 arquivos, 0 violações**; `git diff --check` limpo.
+- [x] Contratos de armazenamento/sync e integração com UI revisados e consolidados em `VARREDURA_EDICAO_CONVERSA.md`.
+- [x] Dependências Tauri atuais conferidas: `Cargo.toml` já declara `deep-link`, `opener`, `keyring-store` e `share` (plugin local); **Dialog e File System ainda não declarados**. `capabilities/default.json` concede `core:default`, `deep-link:default`, `opener:default`, `keyring-store:default`, `share:default`.
+- [x] CSP atual em `tauri.conf.json`: `img-src 'self' data: https:`. A exibição de arquivos privados exigirá avaliar `blob:`, protocolo de assets/scope do plugin FS e permissões de leitura sem ampliar indevidamente o escopo.
+- [x] Migrations existentes: `0001_accounts_and_sync.sql`, `0002_sync_revision.sql` (aplicada) e `0003_pinned_messages.sql` (**não aplicada**). Próxima migration planejada: `0004_chat_media.sql`.
+- [x] Integração de compartilhamento externo identificada: `src-tauri/dist/js/core/share.js` e plugin `share`; confirmar na F7.9 se o plugin cobre compartilhamento de arquivos além de texto.
+- [ ] Avaliar/implementar a integração Android SAF e as URIs `content://` com Dialog/FS na F7.1 (somente arquivos escolhidos pelo usuário, sem acesso amplo ao armazenamento).
+- [ ] Definir limites antes do código: tamanho máximo de imagem, tamanho máximo de PDF, quantidade máxima de anexos por conversa (se houver), limite de cache local e política de retenção.
+
+### 7.1 Decisões de produto
+
+| Tema | Decisão |
+|---|---|
+| Escopo | Quatro frentes: foto de perfil por conversa, fundo por conversa, anexos de fotos/PDFs e biblioteca de arquivos do chat. |
+| Notas Markdown | Contrato inalterado: `messages[].content` permanece Markdown puro. Anexos são itens próprios do histórico, não um novo formato de nota. |
+| Entrada de arquivos | Botão de clipe no composer → folha com **Selecionar imagem** e **Selecionar documento PDF**. Android usa SAF; sem permissão irrestrita de armazenamento. |
+| Tipos aceitos | JPEG, PNG, WebP e PDF. Validar MIME, extensão, assinatura real e tamanho; não confiar apenas no nome. |
+| Cópia interna | Todo arquivo selecionado é copiado para armazenamento privado com nome baseado em ID interno. Mover/excluir o original não invalida o anexo. |
+| Histórico | Notas e anexos aparecem em ordem cronológica. A janela de paginação atual (50) deve ser adaptada sem carregar binários de toda a conversa. |
+| Biblioteca | Área **“Arquivos desta conversa”** com abas/seções **Fotos** e **PDFs**. Serve os editores de perfil e fundo; reutilizar imagem não duplica o arquivo fisicamente. |
+| Foto de perfil | Fluxo independente: foto atual, arquivo do aparelho, foto da biblioteca, prévia, enquadramento quadrado, exibição circular (`object-fit: cover`), confirmação e remoção para avatar padrão. |
+| Fundo | Fluxo independente (`chatBackground`): padrão, cor sólida, imagem do aparelho ou imagem da biblioteca; prévia, enquadramento, modo de preenchimento, camada de contraste e restauração do padrão. |
+| PDFs na biblioteca | Podem ser visualizados/abertos; **nunca** aplicados como avatar ou fundo. |
+| Dados e binários | Metadados em PostgreSQL; cópias locais em armazenamento privado; cópias remotas em Supabase Storage. Outbox continua para metadados, nunca para bytes. |
+| Sincronização | Fila de upload separada e persistente; download sob demanda; funcionamento offline e retomada ao reconectar. |
+| Isolation | Isolamento por `user_id` em tabelas, RLS e Storage; chave `service_role` nunca no app. |
+| Plataforma | Android/Tauri WebView primeiro; desktop fora do escopo visual. |
+
+### 7.2 Arquitetura alvo de dados
+
+**Local (privado por conta/conversa):**
+
+```text
+AppLocalData/
+└── nomande/
+    └── users/<user_id>/
+        └── chats/<chat_id>/
+            └── attachments/<attachment_id>.<ext>
+```
+
+- Nome físico usa ID interno, nunca o nome informado pelo usuário nem o caminho original.
+- Índice/manifesto local de anexos deve ser isolado por conta e chat, sem gravar bytes em `nomande.data*`.
+- `nomande.data` v1 e backups antigos continuam aceitos; definir na F7.10 se o manifesto de anexos vai em arquivo separado ou em versão nova do backup (com importação/exportação de ZIP opcional).
+
+**Remoto (migration `0004_chat_media.sql`, planejada):**
+
+- `chat_attachments`: `id`, `user_id`, `chat_id`, `original_name`, `mime_type`, `size_bytes`, `storage_path`, `created_at`, `updated_at`, `deleted_at`, `revision`.
+- `chat_appearance`: `id`, `user_id`, `chat_id`, `avatar_attachment_id`, `background_type` (`default`/`color`/`image`), `background_attachment_id`, `background_color`, `updated_at`, `deleted_at`, `revision`; unicidade por (`user_id`, `chat_id`).
+- FKs compostas e RLS impedindo que um usuário referencie anexo ou conversa de outra conta.
+- Índices, grants, trigger de `updated_at`/`revision` e policies de `storage.objects` no mesmo plano de migration.
+- Bucket privado `chat-media/` com chaves `<user_id>/<chat_id>/<attachment_id>`; URLs assinadas apenas quando necessário.
+
+> A migration `0003` precisa ter estado confirmado antes de qualquer aplicação da `0004`. Nenhuma das duas deve ser aplicada em produção nesta rodada.
+
+### 7.3 Fluxo de envio e sincronização
+
+```text
+selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenamento privado
+→ persistir metadados → exibir no chat → enfileirar upload separado
+→ upload para Supabase Storage → confirmar objeto remoto → sincronizar metadados
+```
+
+- **Outbox existente:** continua sincronizando `chats`, `messages`, `tags` e `pinned_messages`.
+- **Fila de arquivos:** estado persistente por operação (pendente, processando, concluída, falha), tentativas, cancelamento e recuperação após reinício; bytes nunca são serializados na outbox JSON.
+- **Pull:** chegam metadados novos; o app verifica cache local e baixa somente o arquivo ausente necessário para a tela atual. Não baixar todos os anexos ao abrir o chat.
+- **Offline:** anexos já locais continuam visíveis; novas importações e personalizações com arquivos locais ficam pendentes; retomada automática quando a rede volta, sem descartar intenções.
+- **Exclusão:** antes de apagar o binário, verificar outras referências válidas (anexo no histórico, avatar, fundo); respeitar tombstones e operações pendentes; tratar falhas com recuperação para não deixar metadado sem arquivo nem arquivo órfão definitivo.
+
+### 7.4 Pontos de integração no código
+
+| Camada / arquivo | Papel planejado |
+|---|---|
+| `src-tauri/dist/index.html` | Botão de clipe no composer; containers dos editores de perfil/fundo, biblioteca, visualizador de mídia e cartões de anexo. |
+| `src-tauri/dist/js/screens/chat/composer.js` | Disparar folha de seleção de imagem/PDF sem abrir teclado por acidente; preservar rascunho Markdown. |
+| `src-tauri/dist/js/screens/chat/messagesView.js` | Combinar notas e anexos na janela cronológica, manter rolagem/seleção e renderizar miniaturas/cartões com escape. |
+| `src-tauri/dist/js/screens/chatScreen.js` | Coordenar abertura dos editores, biblioteca e visualizador; integrar atualização após upload/download e sync. |
+| `src-tauri/dist/js/screens/chatsScreen.js` e header do chat | Exibir avatar/identidade visual por conversa sem quebrar busca, ordenação e navegação. |
+| `src-tauri/dist/js/actions/chatAttachments.js` (novo) | Registrar/remover anexos, validar referências e enfileirar metadados/upload. |
+| `src-tauri/dist/js/actions/chatAppearance.js` (novo) | Definir/limpar avatar e fundo por conversa, com validação de attachment. |
+| `src-tauri/dist/js/core/media/*` (novo) | `filePicker`, `localFileStore`, `attachmentRepository`, `mediaValidator`, `thumbnailService`, `uploadQueue`, `downloadManager` — criar conforme necessidade real. |
+| `src-tauri/dist/js/core/sync/mediaSync.js` + `remoteMediaAdapter.js` (novos) | Fila de binários, download sob demanda, status/retry e integração com o ciclo de sync sem misturar bytes na outbox. |
+| `src-tauri/dist/js/core/storage/model.js`, `sync.js`, `sync/*`, `importIds.js` | Novas tabelas/cursores/revisões, payloads explícitos e remapeamento de IDs em backup; manter compatibilidade v1. |
+| `src-tauri/dist/js/ui/overlays/chatInfo.js`, `chatProfile.js`, `chatBackground.js`, `chatMediaPicker.js` (novos) | Fluxos declarativos de perfil, fundo, seleção de arquivo e biblioteca. |
+| `src-tauri/dist/js/flows/appFlow.js` + `ui/overlays.js` + `main.js` | Novos nós/arestas e composição; sobrepor um único overlay por vez, usando `replaceOverlay` quando necessário. |
+| `src-tauri/dist/css/components.css`, `screens.css` | Miniaturas, cartões PDF, crop/circular, fundo com contraste, estados vazio/carregando/erro e áreas seguras. |
+| `src-tauri/Cargo.toml`, `capabilities/default.json`, `tauri.conf.json` | Dialog/FS, permissões mínimas, `content://`, CSP para arquivos locais e compartilhamento de arquivos. |
+| `supabase/migrations/0004_chat_media.sql` | Tabelas, RLS, Storage policies, grants e índices — **criar/revisar, não aplicar sem autorização**. |
+| `tests/*.test.mjs` | Regressões de picker, validação, anexos, biblioteca, personalização, sync, exclusão, backup e compatibilidade. |
+
+### 7.5 Fases de implementação
+
+#### F7.1 — Seletor de arquivos
+
+- [ ] Botão de clipe no composer com folha “Selecionar imagem” / “Selecionar documento PDF”.
+- [ ] Dialog/FS no Tauri Android e SAF para escolher somente arquivos autorizados; tratar `content://`, permissões de leitura e cópia para área privada.
+- [ ] Detectar tipo real por MIME, extensão, assinatura e tamanho; recusar combinações inválidas.
+- [ ] Definir/configurar limites de imagem, PDF, quantidade/cache/retention antes de gravar qualquer arquivo.
+
+#### F7.2 — Armazenamento local e metadados
+
+- [ ] Copiar arquivo para `AppLocalData/nomande/users/<uid>/chats/<chatId>/attachments/` com ID interno.
+- [ ] Persistir metadados separados dos bytes e do histórico Markdown.
+- [ ] Garantir que mover/excluir o arquivo original não afete o anexo já importado.
+- [ ] Recuperar índice e arquivos após reinício do app.
+
+#### F7.3 — Anexos no histórico
+
+- [ ] Itens de foto e PDF próprios, sem alterar `messages[].content`.
+- [ ] Mesclar notas e anexos em ordem cronológica preservando a janela de 50 e a posição de rolagem.
+- [ ] Miniaturas/cartões sob demanda; nunca carregar todos os binários ao abrir o chat.
+- [ ] Identificação de horário e associação com a conversa correta.
+
+#### F7.4 — Biblioteca de arquivos da conversa
+
+- [ ] Área “Arquivos desta conversa” com Fotos e PDFs, somente do `chatId` atual.
+- [ ] Miniaturas/nome/tamanho, seleção de imagem e ação de visualizar/abrir PDF.
+- [ ] Estados de carregamento, vazio e erro; atualização automática após envio/remoção.
+- [ ] Reutilizar imagem existente sem duplicar o arquivo fisicamente.
+
+#### F7.5 — Editor de foto de perfil da conversa
+
+- [ ] Fluxo independente do fundo: foto atual, arquivo do aparelho, biblioteca, prévia, crop quadrado, confirmação e remoção.
+- [ ] Exibição circular com `object-fit: cover`; avatar aparece na lista e no cabeçalho do chat.
+- [ ] Biblioteca abaixo do editor; PDF abre, mas não pode ser aplicado como avatar.
+
+#### F7.6 — Editor de fundo da conversa
+
+- [ ] Fluxo `chatBackground`: padrão, cor, imagem do aparelho ou da biblioteca.
+- [ ] Prévia, enquadramento, preenchimento, camada de contraste e restauração do padrão.
+- [ ] Validar legibilidade do Markdown, composer separado, barra de fixadas, seleção/destaque, sem overflow e respeitando safe areas.
+- [ ] Biblioteca abaixo do editor com prévia e confirmação antes de substituir o fundo.
+
+#### F7.7 — Banco e Storage
+
+- [ ] Criar `0004_chat_media.sql` com `chat_attachments`, `chat_appearance`, índices, FKs, RLS, grants e triggers.
+- [ ] Bucket privado `chat-media/` e policies de `storage.objects` por `auth.uid()`; URLs assinadas quando necessário.
+- [ ] Validar acesso cruzado entre usuários e garantir que nenhuma chave `service_role` vá para o cliente.
+- [ ] Confirmar estado da `0003`; **não aplicar nada em produção sem backup, revisão, validação e autorização**.
+
+#### F7.8 — Upload/download e offline
+
+- [ ] Fila separada e persistente para arquivos binários (pendente/processando/concluído/falha, tentativas, cancelamento, recuperação).
+- [ ] Metadados pela outbox/rotina de sync; bytes somente pelo adaptador de mídia.
+- [ ] Download sob demanda com verificação de cache local e atualização da interface.
+- [ ] Importações/personalizações offline preservadas e retomadas ao voltar a rede.
+
+#### F7.9 — Visualizadores, abertura e compartilhamento
+
+- [ ] Fotos: miniatura, visualização ampliada, compartilhar, salvar cópia, horário e chat correto.
+- [ ] PDFs: cartão com nome/tamanho, visualizador interno quando viável e fallback para app padrão, compartilhar e salvar cópia.
+- [ ] Reutilizar `core/share.js`/plugin `share`, confirmando suporte a arquivos; jamais renderizar HTML arbitrário.
+
+#### F7.10 — Backup, exclusão e integridade
+
+- [ ] Antes de excluir binário, checar referências de anexo/avatar/fundo; remover apenas quando não houver uso válido.
+- [ ] Remover avatar/fundo restaura o padrão; excluir anexo em uso pede confirmação e limpa referências.
+- [ ] Excluir conversa remove referências e arquivos associados de forma controlada, respeitando tombstones e pendências.
+- [ ] Backup exporta manifesto de anexos e, opcionalmente, ZIP com caminhos/IDs consistentes; backups antigos continuam importando.
+- [ ] Mecanismo de recuperação de falhas para metadado sem arquivo e arquivo órfão.
+
+#### F7.11 — Testes e validação Android
+
+- [ ] Picker: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
+- [ ] Anexos: enviar, abrir, compartilhar, reiniciar, offline e sync ao voltar a rede.
+- [ ] Personalização: definir/alterar/remover avatar; cor/imagem de fundo; restaurar padrão; reutilizar da biblioteca; PDF bloqueado como imagem.
+- [ ] Sync: anexo/avatar/fundo entre dois dispositivos; exclusão de anexo em uso; exclusão de conversa; limpeza remota.
+- [ ] Regressão: Markdown, fixações, encaminhamento, seleção múltipla, navegação, teclado, isolamento entre contas, exportar/importar.
+- [ ] Validar no Galaxy A05 via ADB com a porta atual solicitada antes do build; desktop fora do escopo.
+
+#### F7.12 — Documentação e release
+
+- [ ] Atualizar `README.md`, `ARCHITECTURE.md`, `TODO.md` e a varredura com o estado final.
+- [ ] Registrar limites, plugins, migrations aplicadas/não aplicadas e validações físicas.
+- [ ] Separar commits por entrega, sem misturar código, aplicação de migration e documentação.
+- [ ] Pedir autorização explícita antes de commit/push.
+
+### 7.6 Critérios de aceite
+
+**Foto de perfil**
+
+- [ ] Cada conversa pode ter sua própria foto, do aparelho ou da biblioteca do chat.
+- [ ] Enquadramento/prévia antes de salvar; aparece na lista e no cabeçalho.
+- [ ] Avatar padrão pode ser restaurado.
+
+**Fundo**
+
+- [ ] Cada conversa tem fundo independente: padrão, cor ou imagem do aparelho/biblioteca.
+- [ ] Prévia, ajuste e restauração funcionam; texto Markdown continua legível.
+
+**Anexos e biblioteca**
+
+- [ ] Fotos e PDFs são enviados e aparecem no histórico e na biblioteca do chat atual.
+- [ ] Imagens são visualizadas; PDFs são abertos; arquivos podem ser compartilhados.
+- [ ] Arquivos importados permanecem disponíveis offline após reinício.
+- [ ] Imagens existentes são reutilizadas sem duplicação física; PDFs não são usados como imagem.
+
+**Segurança e sincronização**
+
+- [ ] Isolamento por usuário; Storage privado; nenhum `service_role` no app.
+- [ ] Uploads pendentes sobrevivem a reinício/logout guardado; arquivos e personalizações sincronizam entre dispositivos.
+- [ ] Exclusões tratam referências; backup/importação continuam funcionando.
+- [ ] Funcionalidades anteriores (notas Markdown, fixações, compartilhamento, navegação e teclado) permanecem intactas.
+
+### 7.7 Portões e riscos
+
+- **Bytes fora do estado leve:** nunca `localStorage`/outbox JSON/base64 no banco; fila de arquivos separada da outbox.
+- **Schema rígido:** novas tabelas e payloads explícitos em `pushService`/`mergeResolver`/cursores; não enfiar campos de mídia em `chats`.
+- **Paginação e rolagem:** mesclar tipos no array do storage, não no DOM visível; evitar carregar miniaturas/original de toda a conversa.
+- **Referências múltiplas:** um mesmo attachment pode ser histórico, avatar e fundo; contagem/validação antes de excluir binário.
+- **`content://` e Tauri:** validar Dialog/FS, capabilities, CSP e escopo de leitura no WebView real; não depender do caminho original.
+- **Contraste e teclado:** fundo não pode quebrar leitura do Markdown, composer, fixadas ou seleção; editores não devem abrir teclado sem gesto explícito.
+- **Migrations:** `0003` e `0004` só com backup/revisão/autorização; testar RLS e Storage entre usuários antes de produção.
+- **Limites:** definir tamanhos/quantidade/cache/retention na F7.1; ajustar conforme capacidade do projeto e do Supabase.
+- **Entrega:** uma frente por commit; nenhum commit/push sem pedido explícito.
+
+### 7.8 Ordem de execução
+
+| Ordem | Etapa | Portão |
+|---|---|---|
+| 0 | Auditoria e limites (F7.0) | Linha de base registrada e dependências revisitadas. |
+| 1 | Seletor de arquivos (F7.1) | Seleção/cópia/validação no Android. |
+| 2 | Storage local e metadados (F7.2) | Arquivo sobrevive ao reinício e à mudança do original. |
+| 3 | Anexos no chat (F7.3) | Cronologia e rolagem preservadas. |
+| 4 | Biblioteca (F7.4) | Reutilização sem duplicação. |
+| 5 | Editor de perfil (F7.5) | Avatar por chat e restauração. |
+| 6 | Editor de fundo (F7.6) | Legibilidade e restauração. |
+| 7 | Banco e Storage (F7.7) | SQL revisado; nada aplicado em produção sem autorização. |
+| 8 | Upload/download (F7.8) | Offline e retomada validados. |
+| 9 | Visualizadores (F7.9) | Foto/PDF abertos e compartilhados. |
+| 10 | Backup e exclusão (F7.10) | Sem órfãos/referências quebradas. |
+| 11 | Testes físicos (F7.11) | Galaxy A05 validado; desktop fora do escopo. |
+| 12 | Documentação/release (F7.12) | Commits separados, somente após autorização. |
+
+**Diretriz final:** cada conversa passa a ter identidade visual e arquivos próprios, mas as notas Markdown continuam intocadas. A mídia é um recurso independente, com ciclo de vida, storage, sincronização e segurança separados — sem comprometer local-first, RLS, LWW/tombstones nem compatibilidade de backup.
