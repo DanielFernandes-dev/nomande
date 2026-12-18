@@ -40,6 +40,7 @@ export const appFlow = {
         openShare: "shareSheet",
         openPinNotes: "pinNotes",
         openPinned: "pinnedNotes",
+        openAttach: "attachMenu",
       },
     },
     profile: {
@@ -92,6 +93,15 @@ export const appFlow = {
       type: "overlay",
       parent: "chat",
       on: { confirmed: "chat", dismiss: "chat" },
+    },
+    attachMenu: {
+      type: "overlay",
+      parent: "chat",
+      on: {
+        importImage: "chat",
+        importPdf: "chat",
+        dismiss: "chat",
+      },
     },
     shareSheet: {
       type: "overlay",

@@ -14,7 +14,11 @@ import { createChatActions } from "./actions/chats.js";
 import { createMessageActions } from "./actions/messages.js";
 import { createPinActions } from "./actions/pins.js";
 import { createTagActions } from "./actions/tags.js";
+import { createAttachmentActions } from "./actions/chatAttachments.js";
 import { createBackupActions } from "./actions/backup.js";
+import { createFilePicker } from "./core/media/filePicker.js";
+import { createLocalFileStore } from "./core/media/localFileStore.js";
+import { validateMedia } from "./core/media/mediaValidator.js";
 import { chatsScreen } from "./screens/chatsScreen.js";
 import { chatScreen } from "./screens/chatScreen.js";
 import { profileScreen } from "./screens/profileScreen.js";
@@ -68,6 +72,18 @@ const nav = createNavigator({
   screens,
   overlays,
   applyChrome,
+});
+
+// Mídia F7.1: o seletor devolve apenas a origem autorizada; a cópia privada
+// fica fora do localStorage e da outbox. Fila de upload virá na F7.8.
+const localFileStore = createLocalFileStore({ getUserId: () => currentUid });
+const filePicker = createFilePicker({ store: localFileStore });
+actions.chatAttachments = createAttachmentActions({
+  picker: filePicker,
+  validator: { validate: validateMedia },
+  store: localFileStore,
+  getUserId: () => currentUid,
+  getChatId: () => nav.current().params?.chatId || null,
 });
 
 function needsMigration() {

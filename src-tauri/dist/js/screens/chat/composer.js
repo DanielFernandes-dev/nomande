@@ -6,8 +6,10 @@ export function createComposer({
   textarea,
   container,
   sendBtn,
+  attachBtn = null,
   getChatId,
   onSent,
+  onAttach,
 }) {
   const editor = createMarkdownEditor({ container, textarea });
   const draftsSaveDelay = 250;
@@ -86,6 +88,12 @@ export function createComposer({
     focusOnSend = document.activeElement === textarea;
   });
   sendBtn.addEventListener("click", () => sendMessage(focusOnSend));
+
+  // Abrir a folha de anexos fecha o teclado antes do SAF e não mexe no rascunho.
+  attachBtn?.addEventListener("click", () => {
+    textarea.blur();
+    onAttach?.();
+  });
 
   window.addEventListener("resize", autoResize);
   window.visualViewport?.addEventListener("resize", autoResize);

@@ -2620,9 +2620,9 @@ _Concluída recentemente: **R6 — release e validação real** — migration `0
 
 ---
 
-## Feature 7 — Personalização e arquivos das conversas (planejada)
+## Feature 7 — Personalização e arquivos das conversas (em andamento)
 
-**Status:** 📝 plano recebido e registrado; **nenhuma implementação, migration, upload ou commit nesta rodada**
+**Status:** 🚧 F7.1 (seletor + validação + cópia privada) implementada e validada em headless; `0004_chat_media.sql` criada/revisada no repo (não aplicada). Validação Android e demais fases pendentes.
 **Prioridade:** 8 (próxima frente de produto; depende da frente de estabilização, da migration `0003` e das validações físicas pendentes)
 **Dependências:** F5/F6 concluídas; P0–P6/P8 da estabilização concluídos; P7 (`0003`) e validações físicas pendentes
 **Alvo:** Android/Tauri WebView. Desktop continua **fora do escopo**.
@@ -2638,8 +2638,8 @@ _Concluída recentemente: **R6 — release e validação real** — migration `0
 - [x] CSP atual em `tauri.conf.json`: `img-src 'self' data: https:`. A exibição de arquivos privados exigirá avaliar `blob:`, protocolo de assets/scope do plugin FS e permissões de leitura sem ampliar indevidamente o escopo.
 - [x] Migrations existentes: `0001_accounts_and_sync.sql`, `0002_sync_revision.sql` (aplicada) e `0003_pinned_messages.sql` (**não aplicada**). Próxima migration planejada: `0004_chat_media.sql`.
 - [x] Integração de compartilhamento externo identificada: `src-tauri/dist/js/core/share.js` e plugin `share`; confirmar na F7.9 se o plugin cobre compartilhamento de arquivos além de texto.
-- [ ] Avaliar/implementar a integração Android SAF e as URIs `content://` com Dialog/FS na F7.1 (somente arquivos escolhidos pelo usuário, sem acesso amplo ao armazenamento).
-- [ ] Definir limites antes do código: tamanho máximo de imagem, tamanho máximo de PDF, quantidade máxima de anexos por conversa (se houver), limite de cache local e política de retenção.
+- [x] Integração Android SAF/Tauri preparada na F7.1: `tauri-plugin-dialog` + `tauri-plugin-fs` declarados em `Cargo.toml`/`src/lib.rs`; capabilities mínimas para Dialog/FS escopadas em `$APPLOCALDATA/nomande/**/*`; CSP ampliada para `blob:`/`asset:` em mídia. (validação física no WebView/SAF Android pendente)
+- [x] Limites iniciais definidos e codificados em `core/media/mediaValidator.js`: imagem **10 MB**, PDF **20 MB**, até **100 anexos por conversa**, cache local **100 MB** (ajustáveis depois).
 
 ### 7.1 Decisões de produto
 
@@ -2725,17 +2725,18 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 #### F7.1 — Seletor de arquivos
 
-- [ ] Botão de clipe no composer com folha “Selecionar imagem” / “Selecionar documento PDF”.
-- [ ] Dialog/FS no Tauri Android e SAF para escolher somente arquivos autorizados; tratar `content://`, permissões de leitura e cópia para área privada.
-- [ ] Detectar tipo real por MIME, extensão, assinatura e tamanho; recusar combinações inválidas.
-- [ ] Definir/configurar limites de imagem, PDF, quantidade/cache/retention antes de gravar qualquer arquivo.
+- [x] Botão de clipe no composer com folha “Selecionar imagem” / “Selecionar documento PDF” (`#attach-btn`, `attachMenu`, fluxo `appFlow`).
+- [x] Dialog/FS no Tauri e fallback `<input type="file">` no WebView/testes; seleção usa `plugin:dialog|open` com filtros MIME/extensão e `fileAccessMode: copy` (SAF/`content://` a validar no aparelho).
+- [x] Tipo real detectado por MIME, extensão, assinatura e tamanho; combinações inválidas recusadas (`mediaValidator.js`).
+- [x] Limites iniciais configurados: imagem 10 MB, PDF 20 MB, 100 anexos por conversa e cache local 100 MB.
+- [ ] Validação física no Galaxy A05: SAF/`content://`, provedor de nuvem, cancelamento, original movido/apagado e reinício após importação.
 
 #### F7.2 — Armazenamento local e metadados
 
-- [ ] Copiar arquivo para `AppLocalData/nomande/users/<uid>/chats/<chatId>/attachments/` com ID interno.
-- [ ] Persistir metadados separados dos bytes e do histórico Markdown.
-- [ ] Garantir que mover/excluir o arquivo original não afete o anexo já importado.
-- [ ] Recuperar índice e arquivos após reinício do app.
+- [x] Arquivo copiado para área privada (`$APPLOCALDATA/nomande/users/<uid>/chats/<chatId>/attachments/<attachment_id>.<ext>`), com ID interno.
+- [x] Manifesto local de metadados separado dos bytes e do histórico Markdown (sem `localStorage`/outbox/base64).
+- [x] A cópia privada não depende do caminho original após a importação (código/contrato; pendente teste físico).
+- [ ] Recuperar índice e arquivos após reinício do app (validar no Android).
 
 #### F7.3 — Anexos no histórico
 
@@ -2766,8 +2767,8 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 #### F7.7 — Banco e Storage
 
-- [ ] Criar `0004_chat_media.sql` com `chat_attachments`, `chat_appearance`, índices, FKs, RLS, grants e triggers.
-- [ ] Bucket privado `chat-media/` e policies de `storage.objects` por `auth.uid()`; URLs assinadas quando necessário.
+- [x] Criar `0004_chat_media.sql` com `chat_attachments`, `chat_appearance`, índices, FKs, RLS, grants e triggers (não aplicada).
+- [x] Bucket privado `chat-media/` e policies de `storage.objects` por `auth.uid()` previstas na migration; URLs assinadas quando necessário (a validar na integração).
 - [ ] Validar acesso cruzado entre usuários e garantir que nenhuma chave `service_role` vá para o cliente.
 - [ ] Confirmar estado da `0003`; **não aplicar nada em produção sem backup, revisão, validação e autorização**.
 
@@ -2794,11 +2795,14 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 #### F7.11 — Testes e validação Android
 
-- [ ] Picker: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
+- [x] Headless (F7.1): imagem importada via mock Tauri (dialog + read + write/mkdir) grava bytes em `$APPLOCALDATA/nomande/.../attachments/*.png` e mantém `localStorage` sem bytes.
+- [x] Headless (F7.1): arquivo inválido é recusado sem `plugin:fs|write_file`.
+- [x] Regressão: `npm test` **102/102**, `npm run check:imports` **79 arquivos/0 violações** (2026-12-18).
+- [ ] Picker físico: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
 - [ ] Anexos: enviar, abrir, compartilhar, reiniciar, offline e sync ao voltar a rede.
 - [ ] Personalização: definir/alterar/remover avatar; cor/imagem de fundo; restaurar padrão; reutilizar da biblioteca; PDF bloqueado como imagem.
 - [ ] Sync: anexo/avatar/fundo entre dois dispositivos; exclusão de anexo em uso; exclusão de conversa; limpeza remota.
-- [ ] Regressão: Markdown, fixações, encaminhamento, seleção múltipla, navegação, teclado, isolamento entre contas, exportar/importar.
+- [ ] Regressão física: Markdown, fixações, encaminhamento, seleção múltipla, navegação, teclado, isolamento entre contas, exportar/importar.
 - [ ] Validar no Galaxy A05 via ADB com a porta atual solicitada antes do build; desktop fora do escopo.
 
 #### F7.12 — Documentação e release

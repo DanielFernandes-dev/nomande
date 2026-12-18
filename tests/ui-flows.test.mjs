@@ -840,6 +840,102 @@ test("fluxos de interface e navegação", async t => {
     await context.close();
   });
 
+  await t.test("anexo de imagem é validado e copiado para o armazenamento privado", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Anexos F7");
+
+    await page.evaluate(() => {
+      window.__mediaCalls = [];
+      const png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13];
+      globalThis.__TAURI__ = {
+        core: {
+          async invoke(command, args) {
+            window.__mediaCalls.push({ command, args });
+            if (command === "plugin:dialog|open") {
+              return "content://media/external/images/media/42/photo.png";
+            }
+            if (command === "plugin:fs|read_file") {
+              if (String(args.path).endsWith("manifest.json")) throw new Error("not found");
+              return png;
+            }
+            if (command === "plugin:fs|mkdir" || command === "plugin:fs|write_file") return null;
+            throw new Error(`comando inesperado: ${command}`);
+          },
+        },
+        path: {
+          async appLocalDataDir() {
+            return "/data/user/0/com.nomande.app/files";
+          },
+        },
+      };
+    });
+
+    await page.click("#attach-btn");
+    assert.equal(await page.locator("#action-sheet-overlay").isVisible(), true);
+    await page.getByRole("button", { name: "Selecionar imagem" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+
+    const calls = await page.evaluate(() => window.__mediaCalls);
+    const dialog = calls.find(call => call.command === "plugin:dialog|open");
+    assert.ok(dialog);
+    assert.equal(dialog.args.options.multiple, false);
+    assert.deepEqual(dialog.args.options.filters[0].extensions.slice(0, 3), [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+    ]);
+    const writes = calls.filter(call => call.command === "plugin:fs|write_file");
+    assert.equal(writes.length, 2);
+    const binary = writes.find(
+      call => Array.isArray(call.args.contents) && call.args.contents[0] === 137
+    );
+    assert.ok(binary, "bytes da imagem foram gravados fora do localStorage");
+    assert.match(binary.args.path, /\/nomande\/users\/test-user\/chats\/[^/]+\/attachments\/att_[^/]+\.png$/);
+    assert.match(await page.locator("#toast").innerText(), /Imagem importada/);
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).sort()), [
+      DATA_KEY,
+      `nomande.migration.${TEST_UID}`,
+      "nomande.session",
+    ]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await t.test("anexo inválido é recusado sem gravar arquivo", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Anexo inválido");
+
+    await page.evaluate(() => {
+      window.__mediaCalls = [];
+      const html = Array.from(new TextEncoder().encode("<html>nao é pdf</html>"));
+      globalThis.__TAURI__ = {
+        core: {
+          async invoke(command, args) {
+            window.__mediaCalls.push({ command, args });
+            if (command === "plugin:dialog|open") return "file:///tmp/falso.pdf";
+            if (command === "plugin:fs|read_file") {
+              if (String(args.path).endsWith("manifest.json")) throw new Error("not found");
+              return html;
+            }
+            if (command === "plugin:fs|mkdir" || command === "plugin:fs|write_file") return null;
+            throw new Error(`comando inesperado: ${command}`);
+          },
+        },
+        path: { async appLocalDataDir() { return "/data/user/0/com.nomande.app/files"; } },
+      };
+    });
+
+    await page.click("#attach-btn");
+    await page.getByRole("button", { name: "Selecionar documento PDF" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+
+    const calls = await page.evaluate(() => window.__mediaCalls);
+    assert.equal(calls.some(call => call.command === "plugin:fs|write_file"), false);
+    assert.match(await page.locator("#toast").innerText(), /conteúdo do arquivo/i);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("voltar do Android fecha overlay antes de trocar de tela", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Histórico");

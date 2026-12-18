@@ -22,6 +22,7 @@ export function chatScreen({ storage, actions, nav }) {
   const pinnedBarContainer = $("#chat-pinned-bar");
   const messageInput = $("#message-input");
   const sendBtn = $("#send-btn");
+  const attachBtn = $("#attach-btn");
   const backBtn = $("#chat-back");
   const shareBtn = $("#chat-share-btn");
   const pinnedBtn = $("#chat-pinned-btn");
@@ -69,8 +70,10 @@ export function chatScreen({ storage, actions, nav }) {
     textarea: messageInput,
     container: $("#composer-editor"),
     sendBtn,
+    attachBtn,
     getChatId: () => chatId,
     onSent: () => renderMessages({ scrollToBottom: true }),
+    onAttach: () => nav.dispatch("openAttach"),
   });
 
   function renderMessages(options = {}) {

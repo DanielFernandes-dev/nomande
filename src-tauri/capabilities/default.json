@@ -5,9 +5,21 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:path:default",
+    "dialog:default",
     "deep-link:default",
     "opener:default",
     "keyring-store:default",
-    "share:default"
+    "share:default",
+    "fs:default",
+    "fs:allow-read-file",
+    {
+      "identifier": "fs:allow-write-file",
+      "allow": [{ "path": "$APPLOCALDATA/nomande/**/*" }]
+    },
+    {
+      "identifier": "fs:allow-mkdir",
+      "allow": [{ "path": "$APPLOCALDATA/nomande/**/*" }]
+    }
   ]
 }
