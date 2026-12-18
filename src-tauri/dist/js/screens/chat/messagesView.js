@@ -1,4 +1,4 @@
-import { formatTime } from "../../core/dom.js";
+import { formatTime, escapeHtml } from "../../core/dom.js";
 import { render } from "../../core/markdown/markdownRenderer.js";
 import { attachLongPress } from "../../ui/longPress.js";
 
@@ -20,6 +20,29 @@ function emptyMessages() {
       <p>Nenhuma nota ainda</p>
       <p class="label">Escreva sua primeira nota abaixo</p>
     </div>`;
+}
+
+function formatBytes(size) {
+  const n = Number(size);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function itemTime(item) {
+  return item?.created_at || item?.createdAt || "";
+}
+
+function itemId(item) {
+  return item?.id || "";
+}
+
+function isMessage(item) {
+  return item?.type === "message" || (!item?.type && typeof item?.content === "string");
+}
+
+function isAttachment(item) {
+  return item?.type === "attachment" || item?.kind === "image" || item?.kind === "pdf";
 }
 
 const HIGHLIGHT_MS = 1500;
@@ -77,7 +100,7 @@ export function createMessagesView({
       });
     });
 
-    container.querySelectorAll(".message-bubble").forEach(bubble => {
+    container.querySelectorAll(".message-bubble[data-msg-id]").forEach(bubble => {
       if (selecting) {
         bubble.addEventListener("click", () => {
           toggleSelection(bubble.dataset.msgId);
@@ -100,20 +123,64 @@ export function createMessagesView({
     });
   }
 
+  function normalizeItems(input) {
+    if (Array.isArray(input)) {
+      return input.map(message => ({ ...message, type: "message" }));
+    }
+    const messages = Array.isArray(input?.messages) ? input.messages : [];
+    const attachments = Array.isArray(input?.attachments) ? input.attachments : [];
+    const merged = [
+      ...messages.map(message => ({ ...message, type: "message" })),
+      ...attachments.map(attachment => ({ ...attachment, type: "attachment" })),
+    ];
+    merged.sort((a, b) => {
+      const ta = Date.parse(itemTime(a)) || 0;
+      const tb = Date.parse(itemTime(b)) || 0;
+      if (ta !== tb) return ta - tb;
+      if (a.type !== b.type) return a.type === "message" ? -1 : 1;
+      return String(itemId(a)).localeCompare(String(itemId(b)));
+    });
+    return merged;
+  }
+
+  function renderAttachment(item, { pinnedIds }) {
+    const name = escapeHtml(item.originalName || "Arquivo");
+    const size = escapeHtml(formatBytes(item.sizeBytes));
+    const time = formatTime(itemTime(item));
+    const kind = item.kind === "image" ? "image" : "pdf";
+    const icon = kind === "image"
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>`
+      : `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`;
+    const label = kind === "image" ? "Imagem" : "PDF";
+    return `
+        <div class="message-bubble own attachment-bubble" data-attachment-id="${escapeAttr(item.id)}" data-attachment-kind="${escapeAttr(kind)}">
+          <div class="attachment-card">
+            <div class="attachment-icon" aria-hidden="true">${icon}</div>
+            <div class="attachment-body">
+              <div class="attachment-name">${name}</div>
+              <div class="attachment-kind">${label}${size ? ` • ${size}` : ""}</div>
+            </div>
+          </div>
+          <div class="message-meta">
+            <span class="message-time">${formatTime(itemTime(item))}</span>
+          </div>
+        </div>`;
+  }
+
   function renderMessages(
-    messages,
+    input,
     { scrollToBottom: toBottom = false, preserveScroll = false, scrollToMessage = null } = {}
   ) {
-    lastMessages = messages;
+    lastMessages = normalizeItems(input);
 
-    if (messages.length === 0) {
+    if (lastMessages.length === 0) {
       container.innerHTML = emptyMessages();
       container.scrollTop = 0;
       return;
     }
 
-    const start = Math.max(0, messages.length - windowSize);
-    const visible = messages.slice(start);
+    const start = Math.max(0, lastMessages.length - windowSize);
+    const visible = lastMessages.slice(start);
     const previousHeight = container.scrollHeight;
     const previousTop = container.scrollTop;
     const older =
@@ -126,7 +193,9 @@ export function createMessagesView({
     container.innerHTML =
       older +
       visible
-        .map(message => {
+        .map(item => {
+          if (isAttachment(item)) return renderAttachment(item, { pinnedIds });
+          const message = item;
           const isPinned = pinnedIds.has(message.id);
           const isSelected =
             selecting && !isPinned && selected.has(message.id);
@@ -260,8 +329,9 @@ export function createMessagesView({
     selectAll() {
       const pinnedIds =
         selecting && selectionMode === "pin" ? getPinnedIds() : new Set();
-      lastMessages.forEach(message => {
-        if (!pinnedIds.has(message.id)) selected.add(message.id);
+      lastMessages.forEach(item => {
+        if (!isMessage(item)) return;
+        if (!pinnedIds.has(item.id)) selected.add(item.id);
       });
       emitSelection();
       if (selecting) renderMessages(lastMessages, { preserveScroll: true });
@@ -274,7 +344,7 @@ export function createMessagesView({
 
     goToMessage(messageId) {
       if (!messageId) return false;
-      const index = lastMessages.findIndex(message => message.id === messageId);
+      const index = lastMessages.findIndex(item => isMessage(item) && item.id === messageId);
       if (index < 0) return false;
 
       const needed = lastMessages.length - index;

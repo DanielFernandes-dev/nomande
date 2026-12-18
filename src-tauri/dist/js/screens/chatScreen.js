@@ -76,9 +76,29 @@ export function chatScreen({ storage, actions, nav }) {
     onAttach: () => nav.dispatch("openAttach"),
   });
 
+  let attachments = [];
+
+  async function loadAttachments() {
+    if (!chatId) {
+      attachments = [];
+      return attachments;
+    }
+    try {
+      attachments = await actions.chatAttachments.list(chatId);
+    } catch {
+      attachments = [];
+    }
+    return attachments;
+  }
+
   function renderMessages(options = {}) {
     if (!chatId) return;
-    messages.render(storage.getMessages(chatId), options);
+    messages.render({ messages: storage.getMessages(chatId), attachments }, options);
+  }
+
+  async function refreshAttachments(options = {}) {
+    await loadAttachments();
+    renderMessages(options);
   }
 
   function updateSelectionBar(ids = messages.selectedIds()) {
@@ -305,6 +325,7 @@ export function chatScreen({ storage, actions, nav }) {
       pinnedBar.render();
       composer.restoreDraft();
       attachViewportListeners();
+      refreshAttachments({ preserveScroll: true, scrollToBottom: !sameChat && !reentering && !params.messageId });
 
       if (params.messageId) {
         const found = messages.goToMessage(params.messageId);
@@ -354,6 +375,7 @@ export function chatScreen({ storage, actions, nav }) {
         nav.dispatch("refresh", { chatId });
       }
     },
+    refreshAttachments,
     setSelectionMode,
     clearSelection,
     selectedIds() {

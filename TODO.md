@@ -2736,14 +2736,18 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [x] Arquivo copiado para área privada (`$APPLOCALDATA/nomande/users/<uid>/chats/<chatId>/attachments/<attachment_id>.<ext>`), com ID interno.
 - [x] Manifesto local de metadados separado dos bytes e do histórico Markdown (sem `localStorage`/outbox/base64).
 - [x] A cópia privada não depende do caminho original após a importação (código/contrato; pendente teste físico).
+- [x] Metadados locais mínimos persistidos: `id`, `chat_id`, `kind`, `mime_type`, `original_name`, `display_name`, `size_bytes`, `extension`, `created_at`, `local_path`.
+- [ ] Registrar também `updated_at`/`deleted_at`/`storage_path`/`sha256`/dimensões/duração conforme F7.7+.
 - [ ] Recuperar índice e arquivos após reinício do app (validar no Android).
 
 #### F7.3 — Anexos no histórico
 
-- [ ] Itens de foto e PDF próprios, sem alterar `messages[].content`.
-- [ ] Mesclar notas e anexos em ordem cronológica preservando a janela de 50 e a posição de rolagem.
-- [ ] Miniaturas/cartões sob demanda; nunca carregar todos os binários ao abrir o chat.
-- [ ] Identificação de horário e associação com a conversa correta.
+- [x] Itens de foto e PDF próprios renderizados como cartão separado, sem alterar `messages[].content`.
+- [x] Notas e anexos importados mesclados em ordem cronológica (por `created_at`), preservando janela de 50 e rolagem.
+- [x] Cartão leve (nome/tipo/tamanho/horário), sem carregar binários para renderizar a lista.
+- [x] Associação por `chat_id` no manifesto local (isolamento por conta/conversa).
+- [ ] Miniatura real de imagem (thumbnail) — F7.5/F7.10.
+- [ ] Ações do anexo (abrir/compartilhar/excluir) — F7.5/F7.9.
 
 #### F7.4 — Biblioteca de arquivos da conversa
 
@@ -2797,7 +2801,8 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 - [x] Headless (F7.1): imagem importada via mock Tauri (dialog + read + write/mkdir) grava bytes em `$APPLOCALDATA/nomande/.../attachments/*.png` e mantém `localStorage` sem bytes.
 - [x] Headless (F7.1): arquivo inválido é recusado sem `plugin:fs|write_file`.
-- [x] Regressão: `npm test` **102/102**, `npm run check:imports` **79 arquivos/0 violações** (2026-12-18).
+- [x] Headless (F7.3): anexo importado aparece no histórico como cartão e sobrevive ao reabrir o chat (manifesto local).
+- [x] Regressão: `npm test` passou após F7.3; `npm run check:imports` **79 arquivos/0 violações** (2026-12-18).
 - [ ] Picker físico: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
 - [ ] Anexos: enviar, abrir, compartilhar, reiniciar, offline e sync ao voltar a rede.
 - [ ] Personalização: definir/alterar/remover avatar; cor/imagem de fundo; restaurar padrão; reutilizar da biblioteca; PDF bloqueado como imagem.

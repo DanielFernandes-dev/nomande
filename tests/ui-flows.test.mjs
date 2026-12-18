@@ -936,6 +936,78 @@ test("fluxos de interface e navegação", async t => {
     await context.close();
   });
 
+  await t.test("anexo importado aparece no histórico como cartão e sobrevive ao reabrir o chat", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "Biblioteca");
+
+    await page.evaluate(() => {
+      window.__mediaCalls = [];
+      const png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13];
+      const pdf = [37, 80, 68, 70, 45, 49, 46, 52, 10, 37];
+      const files = new Map();
+      globalThis.__TAURI__ = {
+        core: {
+          async invoke(command, args) {
+            window.__mediaCalls.push({ command, args });
+            if (command === "plugin:dialog|open") {
+              const kind = args.options?.filters?.[0]?.extensions?.includes("application/pdf") ? "pdf" : "image";
+              return kind === "pdf"
+                ? "content://com.android.providers.downloads/documents/contrato.pdf"
+                : "content://media/external/images/media/42/foto.png";
+            }
+            if (command === "plugin:fs|read_file") {
+              if (files.has(args.path)) return files.get(args.path);
+              if (String(args.path).endsWith("manifest.json")) throw new Error("not found");
+              if (String(args.path).endsWith(".pdf")) return pdf;
+              return png;
+            }
+            if (command === "plugin:fs|mkdir") return null;
+            if (command === "plugin:fs|write_file") {
+              files.set(args.path, args.contents);
+              return null;
+            }
+            throw new Error(`comando inesperado: ${command}`);
+          },
+        },
+        path: {
+          async appLocalDataDir() {
+            return "/data/user/0/com.nomande.app/files";
+          },
+        },
+      };
+    });
+
+    await page.click("#attach-btn");
+    await page.getByRole("button", { name: "Selecionar imagem" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+    await page.locator(".attachment-bubble").first().waitFor();
+
+    assert.equal(await page.locator(".attachment-bubble").count(), 1);
+    assert.match(await page.locator(".attachment-bubble").first().innerText(), /foto\.png/);
+    assert.match(await page.locator(".attachment-bubble").first().innerText(), /Imagem/);
+
+    await page.click("#attach-btn");
+    await page.getByRole("button", { name: "Selecionar documento PDF" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+    await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 2);
+
+    const texts = await page.locator(".attachment-bubble").allInnerTexts();
+    assert.match(texts.join("\n"), /foto\.png/);
+    assert.match(texts.join("\n"), /contrato\.pdf/);
+    assert.match(texts.join("\n"), /PDF/);
+
+    // Reabre o chat: o manifesto local deve renderizar os anexos.
+    await page.click("#chat-back");
+    await page.waitForSelector("#chat-detail", { state: "hidden" });
+    await page.locator(".chat-list-item").first().click();
+    await page.waitForSelector("#chat-detail:not(.hidden)");
+    await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 2);
+    assert.equal(await page.locator(".attachment-bubble").count(), 2);
+
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await t.test("voltar do Android fecha overlay antes de trocar de tela", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Histórico");

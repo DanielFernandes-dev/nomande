@@ -1,7 +1,8 @@
 import { showToast } from "../core/toast.js";
 
-// F7.1: selecionar, validar e copiar para o armazenamento privado.
-// A inclusão do anexo no histórico e na biblioteca vem nas próximas entregas.
+// F7.1/F7.3: selecionar, validar e copiar para o armazenamento privado.
+// Metadados ficam em manifesto local (fora do localStorage/outbox); os bytes
+// ficam só no armazenamento privado do app.
 
 export function createAttachmentActions({
   picker,
@@ -9,7 +10,18 @@ export function createAttachmentActions({
   store,
   getUserId,
   getChatId,
+  onImported,
 }) {
+  async function list(chatId = getChatId?.()) {
+    const userId = getUserId?.();
+    if (!userId || !chatId) return [];
+    try {
+      return await store.list(userId, chatId);
+    } catch {
+      return [];
+    }
+  }
+
   async function importSelected(kind) {
     const chatId = getChatId?.();
     const userId = getUserId?.();
@@ -43,6 +55,11 @@ export function createAttachmentActions({
         ...validated,
       });
       showToast(kind === "pdf" ? "PDF importado." : "Imagem importada.");
+      try {
+        await onImported?.(record);
+      } catch {
+        // A importação já foi persistida; a UI será atualizada no próximo refresh.
+      }
       return record;
     } catch (error) {
       showToast(error?.message || "Não foi possível importar o arquivo.");
@@ -50,5 +67,5 @@ export function createAttachmentActions({
     }
   }
 
-  return { importSelected };
+  return { importSelected, list };
 }

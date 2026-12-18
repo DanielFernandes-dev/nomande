@@ -71,9 +71,11 @@ export function createLocalFileStore({ getUserId } = {}) {
       const raw = await run("plugin:fs|read_file", { path });
       const text = new TextDecoder().decode(toBytes(raw));
       const parsed = JSON.parse(text || "[]");
-      return Array.isArray(parsed) ? parsed : [];
-    } catch (error) {
-      if (String(error?.message || error).includes("not found")) return [];
+      const records = Array.isArray(parsed) ? parsed : [];
+      memory.set(key, records);
+      return records;
+    } catch {
+      // Sem arquivo ainda, ou leitura indisponível: usa cache da sessão.
       return memory.get(key) || [];
     }
   }
@@ -159,26 +161,8 @@ export function createLocalFileStore({ getUserId } = {}) {
     return readManifest(owner, chatId);
   }
 
-  async function readFile(record) {
-    const run = invoke();
-    if (typeof run !== "function") return new Uint8Array(0);
-    const base = await baseDir();
-    return toBytes(
-      await run("plugin:fs|read_file", {
-        path: joinPath(base, "nomande", record.storagePath),
-      })
-    );
-  }
-
   return {
     save,
     list,
-    readFile,
-    // Exposto para o seletor ler o arquivo escolhido pelo SAF no Android.
-    readBytes(path) {
-      const run = invoke();
-      if (typeof run !== "function") return Promise.resolve(new Uint8Array(0));
-      return run("plugin:fs|read_file", { path: String(path) }).then(toBytes);
-    },
   };
 }
