@@ -84,7 +84,7 @@ actions.chatAttachments = createAttachmentActions({
   store: localFileStore,
   getUserId: () => currentUid,
   getChatId: () => nav.current().params?.chatId || null,
-  onImported: () => screens.chat?.refreshAttachments?.(),
+  onImported: () => screens.chat?.refreshAttachments?.({ preserveScroll: true }),
 });
 
 function needsMigration() {

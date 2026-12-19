@@ -33,10 +33,6 @@ function itemTime(item) {
   return item?.created_at || item?.createdAt || "";
 }
 
-function itemId(item) {
-  return item?.id || "";
-}
-
 function isMessage(item) {
   return item?.type === "message" || (!item?.type && typeof item?.content === "string");
 }
@@ -125,20 +121,33 @@ export function createMessagesView({
 
   function normalizeItems(input) {
     if (Array.isArray(input)) {
-      return input.map(message => ({ ...message, type: "message" }));
+      return input.map((item, index) => ({
+        ...item,
+        type: isAttachment(item) ? "attachment" : "message",
+        _order: index,
+      }));
     }
     const messages = Array.isArray(input?.messages) ? input.messages : [];
     const attachments = Array.isArray(input?.attachments) ? input.attachments : [];
     const merged = [
-      ...messages.map(message => ({ ...message, type: "message" })),
-      ...attachments.map(attachment => ({ ...attachment, type: "attachment" })),
+      ...messages.map((message, index) => ({
+        ...message,
+        type: "message",
+        _order: index,
+      })),
+      ...attachments.map((attachment, index) => ({
+        ...attachment,
+        type: "attachment",
+        _order: messages.length + index,
+      })),
     ];
+    // Sem anexos, mantém a ordem original das notas (paginação e destaques).
+    if (attachments.length === 0) return merged;
     merged.sort((a, b) => {
       const ta = Date.parse(itemTime(a)) || 0;
       const tb = Date.parse(itemTime(b)) || 0;
       if (ta !== tb) return ta - tb;
-      if (a.type !== b.type) return a.type === "message" ? -1 : 1;
-      return String(itemId(a)).localeCompare(String(itemId(b)));
+      return a._order - b._order;
     });
     return merged;
   }
@@ -245,7 +254,7 @@ export function createMessagesView({
     if (olderButton) {
       olderButton.addEventListener("click", () => {
         windowSize += pageSize;
-        renderMessages(messages, { preserveScroll: true });
+        renderMessages(lastMessages, { preserveScroll: true });
       });
     }
 

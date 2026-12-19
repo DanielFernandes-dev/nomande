@@ -26,6 +26,7 @@ export function chatScreen({ storage, actions, nav }) {
   const backBtn = $("#chat-back");
   const shareBtn = $("#chat-share-btn");
   const pinnedBtn = $("#chat-pinned-btn");
+  const attachmentsBtn = $("#chat-attachments-btn");
   const selectionBar = $("#chat-selection-bar");
   const selectionCount = $("#selection-count");
   const selectionShare = $("#selection-share-btn");
@@ -73,22 +74,35 @@ export function chatScreen({ storage, actions, nav }) {
     attachBtn,
     getChatId: () => chatId,
     onSent: () => renderMessages({ scrollToBottom: true }),
-    onAttach: () => nav.dispatch("openAttach"),
+    onAttach: () => nav.dispatch("openAttach", { chatId }),
   });
 
   let attachments = [];
 
+  function sameAttachments(a, b) {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((item, index) => {
+      const other = b[index];
+      return item?.id === other?.id &&
+        item?.size_bytes === other?.size_bytes &&
+        item?.created_at === other?.created_at;
+    });
+  }
+
   async function loadAttachments() {
-    if (!chatId) {
-      attachments = [];
-      return attachments;
+    let loaded = [];
+    if (chatId) {
+      try {
+        loaded = await actions.chatAttachments.list(chatId);
+      } catch {
+        loaded = [];
+      }
     }
-    try {
-      attachments = await actions.chatAttachments.list(chatId);
-    } catch {
-      attachments = [];
-    }
-    return attachments;
+    if (!Array.isArray(loaded)) loaded = [];
+    const changed = !sameAttachments(attachments, loaded);
+    attachments = loaded;
+    return changed;
   }
 
   function renderMessages(options = {}) {
@@ -97,8 +111,10 @@ export function chatScreen({ storage, actions, nav }) {
   }
 
   async function refreshAttachments(options = {}) {
-    await loadAttachments();
-    renderMessages(options);
+    const changed = await loadAttachments();
+    // Evita redesenhar sem necessidade: isso apagaria o destaque de "ir para
+    // nota" e disputaria a rolagem preservada pelo fluxo de paginação.
+    if (changed) renderMessages(options);
   }
 
   function updateSelectionBar(ids = messages.selectedIds()) {
@@ -278,6 +294,11 @@ export function chatScreen({ storage, actions, nav }) {
     clearSelection();
     nav.dispatch("openPinNotes", { chatId });
   });
+  attachmentsBtn.addEventListener("click", () => {
+    if (!chatId || messages.isSelecting()) return;
+    composer.blur();
+    nav.dispatch("openAttachments", { chatId });
+  });
   selectionShare.addEventListener("click", shareSelected);
   selectionForward.addEventListener("click", forwardSelected);
   selectionPin.addEventListener("click", pinSelected);
@@ -302,6 +323,8 @@ export function chatScreen({ storage, actions, nav }) {
       const previousTop = messages.scrollTop();
 
       if (!sameChat) {
+        // Nenhum anexo da conversa anterior pode vazar na renderização inicial.
+        attachments = [];
         messages.reset(nextChatId);
       }
 
@@ -325,7 +348,8 @@ export function chatScreen({ storage, actions, nav }) {
       pinnedBar.render();
       composer.restoreDraft();
       attachViewportListeners();
-      refreshAttachments({ preserveScroll: true, scrollToBottom: !sameChat && !reentering && !params.messageId });
+      // Carrega anexos locais sem disputar a posição de rolagem definida abaixo.
+      refreshAttachments({ preserveScroll: true });
 
       if (params.messageId) {
         const found = messages.goToMessage(params.messageId);

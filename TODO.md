@@ -2751,10 +2751,11 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 #### F7.4 — Biblioteca de arquivos da conversa
 
-- [ ] Área “Arquivos desta conversa” com Fotos e PDFs, somente do `chatId` atual.
-- [ ] Miniaturas/nome/tamanho, seleção de imagem e ação de visualizar/abrir PDF.
-- [ ] Estados de carregamento, vazio e erro; atualização automática após envio/remoção.
-- [ ] Reutilizar imagem existente sem duplicar o arquivo fisicamente.
+- [x] Área “Arquivos desta conversa” no cabeçalho do chat, com filtros Todos/Fotos/PDFs e itens vindos somente do `chatId` atual.
+- [x] Nome, tipo e tamanho na lista; estado vazio e estado de carregamento na folha.
+- [x] A lista é recalculada após importação (manifesto local) e ao reabrir o overlay.
+- [ ] Miniatura real e ação de visualizar/abrir arquivo (F7.9).
+- [ ] Reutilizar imagem existente sem duplicar o arquivo fisicamente (F7.5/F7.8).
 
 #### F7.5 — Editor de foto de perfil da conversa
 
@@ -2802,7 +2803,8 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [x] Headless (F7.1): imagem importada via mock Tauri (dialog + read + write/mkdir) grava bytes em `$APPLOCALDATA/nomande/.../attachments/*.png` e mantém `localStorage` sem bytes.
 - [x] Headless (F7.1): arquivo inválido é recusado sem `plugin:fs|write_file`.
 - [x] Headless (F7.3): anexo importado aparece no histórico como cartão e sobrevive ao reabrir o chat (manifesto local).
-- [x] Regressão: `npm test` passou após F7.3; `npm run check:imports` **79 arquivos/0 violações** (2026-12-18).
+- [x] Headless (F7.4): biblioteca da conversa lista imagem/PDF e filtra por tipo.
+- [x] Regressão completa: `npm test` **103/103** e `npm run check:imports` **79 arquivos/0 violações** (2026-12-19).
 - [ ] Picker físico: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
 - [ ] Anexos: enviar, abrir, compartilhar, reiniciar, offline e sync ao voltar a rede.
 - [ ] Personalização: definir/alterar/remover avatar; cor/imagem de fundo; restaurar padrão; reutilizar da biblioteca; PDF bloqueado como imagem.

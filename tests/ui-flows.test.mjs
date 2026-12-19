@@ -980,7 +980,7 @@ test("fluxos de interface e navegação", async t => {
     await page.click("#attach-btn");
     await page.getByRole("button", { name: "Selecionar imagem" }).click();
     await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
-    await page.locator(".attachment-bubble").first().waitFor();
+    await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 1);
 
     assert.equal(await page.locator(".attachment-bubble").count(), 1);
     assert.match(await page.locator(".attachment-bubble").first().innerText(), /foto\.png/);
@@ -995,6 +995,23 @@ test("fluxos de interface e navegação", async t => {
     assert.match(texts.join("\n"), /foto\.png/);
     assert.match(texts.join("\n"), /contrato\.pdf/);
     assert.match(texts.join("\n"), /PDF/);
+
+    // Biblioteca da conversa: filtros e itens vêm somente do chat atual.
+    await page.click("#chat-attachments-btn");
+    await page.waitForSelector("#action-sheet-overlay:not(.hidden)");
+    await page.getByRole("button", { name: "Fotos (1)" }).waitFor();
+    const library = await page.locator("#action-sheet").innerText();
+    assert.match(library, /Arquivos da conversa/);
+    assert.match(library, /Imagem · foto\.png/);
+    assert.match(library, /PDF · contrato\.pdf/);
+
+    await page.getByRole("button", { name: "PDFs (1)" }).click();
+    await page.getByRole("button", { name: /PDF · contrato\.pdf/ }).waitFor();
+    const pdfOnly = await page.locator("#action-sheet").innerText();
+    assert.match(pdfOnly, /contrato\.pdf/);
+    assert.doesNotMatch(pdfOnly, /foto\.png/);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
 
     // Reabre o chat: o manifesto local deve renderizar os anexos.
     await page.click("#chat-back");

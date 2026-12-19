@@ -1,18 +1,106 @@
-// Folha de seleção de anexos. O picker nativo é assíncrono; o overlay fecha
-// antes da chamada para que o SAF/Android não fique atrás da folha de ações.
+// Folhas de anexos: seleção nativa e biblioteca local da conversa.
+// O picker é assíncrono; a folha fecha antes da chamada para que o SAF/Android
+// não fique atrás da action sheet.
+
+function formatBytes(size) {
+  const n = Number(size);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function attachmentOverlays({ actions, nav, overlays }) {
-  function choose(kind, event) {
+  let generation = 0;
+  let attachChatId = null;
+
+  function choose(kind, event, chatId) {
     Promise.resolve(actions.chatAttachments.importSelected(kind))
       .catch(() => {
         // A action já mostra o erro ao usuário; aqui só garantimos o retorno.
       })
-      .finally(() => nav.dispatch(event));
+      .finally(() => nav.dispatch(event, { chatId }));
+  }
+
+  async function renderLibrary(chatId, filter = "all") {
+    const token = ++generation;
+
+    function open(items, counts, loading) {
+      const entries = [
+        {
+          label: `Todos (${counts.all})`,
+          onClick: () => renderLibrary(chatId, "all"),
+        },
+        {
+          label: `Fotos (${counts.image})`,
+          onClick: () => renderLibrary(chatId, "image"),
+        },
+        {
+          label: `PDFs (${counts.pdf})`,
+          onClick: () => renderLibrary(chatId, "pdf"),
+        },
+      ];
+
+      if (loading) {
+        entries.push({
+          label: "Carregando arquivos…",
+          onClick: () => nav.dispatch("dismiss"),
+        });
+      } else if (items.length === 0) {
+        entries.push({
+          label: "Nenhum arquivo nesta conversa.",
+          onClick: () => nav.dispatch("dismiss"),
+        });
+      } else {
+        items.forEach(item => {
+          const kind = item.kind === "image" ? "Imagem" : "PDF";
+          const size = formatBytes(item.sizeBytes);
+          entries.push({
+            label: `${kind} · ${item.originalName || "Arquivo"}${size ? ` · ${size}` : ""}`,
+            onClick: () => nav.dispatch("dismiss"),
+          });
+        });
+      }
+
+      overlays.menu({
+        title: `Arquivos da conversa · ${
+          filter === "image" ? "Fotos" : filter === "pdf" ? "PDFs" : "Todos"
+        }`,
+        showCancel: true,
+        viewKey: `attachmentLibrary:${chatId}:${filter}`,
+        actions: entries,
+      });
+    }
+
+    open([], { all: 0, image: 0, pdf: 0 }, true);
+
+    let items = [];
+    try {
+      items = await actions.chatAttachments.list(chatId);
+    } catch {
+      items = [];
+    }
+    if (token !== generation) return;
+
+    const all = Array.isArray(items) ? [...items].reverse() : [];
+    const counts = {
+      all: all.length,
+      image: all.filter(item => item.kind === "image").length,
+      pdf: all.filter(item => item.kind === "pdf").length,
+    };
+    const visible =
+      filter === "image" ? all.filter(item => item.kind === "image")
+      : filter === "pdf" ? all.filter(item => item.kind === "pdf")
+      : all;
+
+    open(visible, counts, false);
   }
 
   return {
     attachMenu: {
-      onEnter() {
+      onEnter(params = {}) {
+        // chatScreen.onExit limpa o chatId ao reentrar; o evento de retorno
+        // precisa levar o chat de origem para não cair na lista.
+        attachChatId = params.chatId || null;
         overlays.menu({
           title: "Anexar arquivo",
           showCancel: true,
@@ -20,14 +108,24 @@ export function attachmentOverlays({ actions, nav, overlays }) {
           actions: [
             {
               label: "Selecionar imagem",
-              onClick: () => choose("image", "importImage"),
+              onClick: () => choose("image", "importImage", attachChatId),
             },
             {
               label: "Selecionar documento PDF",
-              onClick: () => choose("pdf", "importPdf"),
+              onClick: () => choose("pdf", "importPdf", attachChatId),
             },
           ],
         });
+      },
+    },
+
+    attachmentLibrary: {
+      onEnter({ chatId, filter }) {
+        renderLibrary(chatId, filter || "all");
+      },
+      onExit() {
+        generation += 1;
+        overlays.close();
       },
     },
   };

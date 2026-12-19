@@ -41,6 +41,7 @@ export const appFlow = {
         openPinNotes: "pinNotes",
         openPinned: "pinnedNotes",
         openAttach: "attachMenu",
+        openAttachments: "attachmentLibrary",
       },
     },
     profile: {
@@ -100,6 +101,13 @@ export const appFlow = {
       on: {
         importImage: "chat",
         importPdf: "chat",
+        dismiss: "chat",
+      },
+    },
+    attachmentLibrary: {
+      type: "overlay",
+      parent: "chat",
+      on: {
         dismiss: "chat",
       },
     },
