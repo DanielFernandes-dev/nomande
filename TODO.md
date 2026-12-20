@@ -2807,7 +2807,8 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [x] Headless (F7.1): arquivo inválido é recusado sem `plugin:fs|write_file`.
 - [x] Headless (F7.3): anexo importado aparece no histórico como cartão e sobrevive ao reabrir o chat (manifesto local).
 - [x] Headless (F7.4): biblioteca da conversa lista imagem/PDF e filtra por tipo.
-- [x] Headless (F7.5/F7.6 base): avatar/fundo salvos em `appearance.json` local por conta/chat; avatar aplicado no cabeçalho/lista e fundo por cor/imagem aplicado ao chat; regressão completa `npm test` **103/103** e `npm run check:imports` **82 arquivos/0 violações** (2026-12-20).
+- [x] Headless (F7.5/F7.6 base): avatar/fundo salvos em `appearance.json` local por conta/chat; avatar aplicado no cabeçalho/lista e fundo por cor/imagem aplicado ao chat.
+- [x] Regressão completa: `npm test` **103/103** e `npm run check:imports` **82 arquivos/0 violações** (2026-12-20).
 - [ ] Picker físico: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
 - [ ] Anexos: enviar, abrir, compartilhar, reiniciar, offline e sync ao voltar a rede.
 - [ ] Personalização: definir/alterar/remover avatar; cor/imagem de fundo; restaurar padrão; reutilizar da biblioteca; PDF bloqueado como imagem.

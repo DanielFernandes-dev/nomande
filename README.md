@@ -27,6 +27,16 @@ A proposta é manter a experiência de escrever mensagens em um chat, mas com fe
 
 A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `localStorage`; a UI nunca espera o Supabase, e a outbox é preenchida depois. Nota vazia ou só com espaços não é criada. Enviar uma nota atualiza `chat.updated_at` e sobe a conversa na lista; editar ou excluir uma nota **não** muda a posição da conversa. Excluir uma nota é imediato na tela e lógico na nuvem (tombstone); excluir uma conversa também enfileira os tombstones das notas, tags e fixações dela.
 
+### Personalização e arquivos da conversa (Feature 7, em andamento)
+
+- **Anexos locais (F7.1/F7.3):** o clipe no composer importa imagem (JPEG/PNG/WebP) ou PDF pelo seletor do sistema (SAF/Dialog no Android). O arquivo é validado por MIME/extensão/assinatura real/tamanho e copiado para armazenamento privado por conta/conversa; o original pode ser movido/apagado sem quebrar o anexo.
+- **Histórico:** anexos aparecem como cartões próprios no histórico (nome/tipo/tamanho/horário), em ordem cronológica com as notas. O `content` das notas continua Markdown puro.
+- **Biblioteca (F7.4, base):** o cabeçalho do chat abre “Arquivos da conversa”, com filtros Todos/Fotos/PDFs e estado vazio/carregamento.
+- **Avatar por conversa (F7.5, base):** foto do aparelho ou imagem já importada na biblioteca; prévia circular, confirmação, remoção para avatar padrão; avatar exibido na lista e no cabeçalho.
+- **Fundo por conversa (F7.6, base):** padrão, cor sólida ou imagem do aparelho/biblioteca; prévia, confirmação e restauração; camada de contraste para preservar leitura.
+- **Limites atuais:** imagem 10 MB, PDF 20 MB, até 100 anexos por conversa e cache local 100 MB (por enquanto só local).
+- **Privacidade/local-first:** bytes e manifestos de mídia ficam fora de `localStorage`, da outbox e do banco; metadados de aparência ficam em `appearance.json` local por conta/chat. Upload/sync remoto, miniaturas, abrir/compartilhar arquivo e crop/zoom ainda estão pendentes. As migrations `0003_pinned_messages.sql` e `0004_chat_media.sql` existem no repo, mas **não foram aplicadas**.
+
 ### Markdown nas notas
 
 - Campo multilinha: **Enter/Shift+Enter** quebram linha, **Ctrl/Cmd+Enter** envia; o botão de envio continua funcionando.
@@ -105,6 +115,7 @@ A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `local
 - Exportar os dados em JSON.
 - Importar um JSON validado; dados inválidos não substituem os atuais.
 - No Android, a exportação mostra “Dados exportados”, mas **não salva arquivo** (limitação do WebView/wry). O comportamento é preservado de propósito.
+- O backup atual cobre os dados do chat (`nomande.data*`); os arquivos binários e a aparência local da Feature 7 ainda não entram no ZIP/manifesto de backup (pendente em F7.10).
 
 ### Navegação
 
@@ -121,6 +132,7 @@ A escrita é **local-first**: enviar, editar e excluir gravam primeiro no `local
 | **Backend** | Supabase (Postgres + RLS) |
 | **Persistência local** | `localStorage` por conta, com outbox e cursores de sync |
 | **Sessão** | `tauri-plugin-keyring-store` (armazenamento protegido do sistema) |
+| **Mídia local (F7)** | arquivos privados no app + manifestos JSON por conta/conversa (bytes fora do `localStorage`) |
 | **Testes** | `node:test` + `playwright-core` (Chrome do sistema) |
 | **Android** | Build oficial em `src-tauri/gen/android` |
 
@@ -230,66 +242,35 @@ flowchart TD
     shareSheet[Compartilhar / selecionar]
     selectNotes[Modo de seleção]
     forwardNotes[Escolher destinos]
+    pinNotes[Fixar notas]
     pinnedNotes[Notas fixadas]
-  end
-
-  subgraph efeitos [Sem troca de tela]
-    summary[Resumo rápido → toast]
-    tags[Tags → diálogo nativo]
-    backup[Exportar/importar]
-    sync[Sincronização automática/manual]
+    attachMenu[Anexar imagem/PDF]
+    attachmentLibrary[Biblioteca da conversa]
+    chatProfile[Foto da conversa]
+    chatBackground[Fundo da conversa]
   end
 
   chats -- menu --> sidebar
   sidebar -- perfil --> profile
-  sidebar -- fechar --> chats
   profile -- voltar --> chats
-  profile -- importar com sucesso --> chats
   profile -- sair --> auth
 
   chats -- tocar conversa --> chat
   chats -- botão + --> newChat
   newChat -- criar --> chat
-  newChat -- cancelar --> chats
-  chats -- toque longo --> menuChat
-  chats -. editar inline (hover) .-> editChat
-  chats -. excluir inline (hover) .-> confirmChat
-  menuChat -- editar --> editChat
-  menuChat -- excluir --> confirmChat
-  menuChat -- fechar --> chats
-  editChat -- salvar --> chats
-  confirmChat -- confirmar --> chats
-  confirmChat -- cancelar --> chats
 
   chat -- voltar --> chats
-  chat -- toque longo --> menuNote
-  chat -- compartilhar --> shareSheet
+  chat -- anexar --> attachMenu
+  chat -- arquivos --> attachmentLibrary
+  chat -- foto da conversa --> chatProfile
+  chat -- fundo da conversa --> chatBackground
+  chat -- compartilhar/fixar --> shareSheet
   chat -- notas fixadas --> pinnedNotes
-  chat -. editar inline (hover) .-> editNote
-  chat -. excluir inline (hover) .-> confirmNote
-  menuNote -- editar --> editNote
-  menuNote -- excluir --> confirmNote
-  menuNote -- fechar --> chat
-  editNote -- salvar --> chat
-  confirmNote -- confirmar --> chat
-  confirmNote -- cancelar --> chat
 
-  shareSheet -- selecionar notas --> selectNotes
-  shareSheet -- fechar --> chat
-  selectNotes -- encaminhar --> forwardNotes
-  selectNotes -- cancelar --> chat
-  forwardNotes -- confirmar --> chat
-  forwardNotes -- cancelar --> selectNotes
-  pinnedNotes -- ir para nota --> chat
-  pinnedNotes -- desafixar (atualiza a folha) --> pinnedNotes
-  pinnedNotes -- fechar --> chat
-
-  pinnedNotes -. resumo rápido .-> summary
-  chat -. tags .-> tags
-  profile -. exportar/importar .-> backup
-  chats -. escrita/login/online .-> sync
-  profile -. sincronizar agora .-> sync
-```
+  attachMenu -- importar --> chat
+  chatProfile -- salvar/fechar --> chat
+  chatBackground -- salvar/fechar --> chat
+``````
 
 ### Modelo de navegação
 
@@ -786,11 +767,12 @@ Detalhes completos, critérios de aceite e checklists ficam no [`TODO.md`](TODO.
 
 - ✅ **Feature 1 — Toque longo para editar/excluir** conversas e notas, com validação no Galaxy A05.
 - ✅ **Feature 3 — Refatoração em telas + fluxo declarativo**, com testes headless e validação no aparelho.
-- ✅ **Feature 2 — Conta obrigatória, Google OAuth, Supabase e sincronização** — implementada e coberta por **39 testes headless**. Backend Supabase/Google validado (OAuth PKCE, perfil, CRUD, RLS). No Galaxy A05 foram validados login Google real, offline, restauração por keyring após reinício, sincronização da conta, exportação/importação e logout (diálogo/cancelamento). A instalação do APK assinado de release foi concluída na R6; ainda faltam a sincronização entre dois aparelhos e o logout real com pendências na outbox no aparelho.
-- ✅ **Feature 4 — Markdown nas notas** — marked/DOMPurify vendorizados, prévia, toolbar, edição multilinha e sanitização por allowlist; validada no Galaxy A05 (incluindo teclado virtual, link externo, offline e reinício) e no desktop, com **43 testes headless**.
+- ✅ **Feature 2 — Conta obrigatória, Google OAuth, Supabase e sincronização** — implementada e coberta por testes headless. Backend Supabase/Google validado (OAuth PKCE, perfil, CRUD, RLS). No Galaxy A05 foram validados login Google real, offline, restauração por keyring após reinício, sincronização da conta, exportação/importação e logout (diálogo/cancelamento). A instalação do APK assinado de release foi concluída na R6; ainda faltam a sincronização entre dois aparelhos e o logout real com pendências na outbox no aparelho.
+- ✅ **Feature 4 — Markdown nas notas** — marked/DOMPurify vendorizados, prévia, toolbar, edição multilinha e sanitização por allowlist; validada no Galaxy A05 (incluindo teclado virtual, link externo, offline e reinício) e no desktop.
 - ✅ **R6 — Release assinado e validação real no Galaxy A05** — migration `0002` aplicada, APK release instalado por cima do debug (dados preservados), login/sync/offline/cold start/rotação/Voltar validados e correção do restore offline. Desktop **fora do escopo por decisão**: por ora o app é somente para celular; exportar/importar e logout no aparelho ficam como pendências.
-- ✅ **Features 5 e 6 + estabilização local** — compartilhar/encaminhar em Markdown, fixar notas com barra/folha, correções de duplicatas/tombstones, acesso a fixações órfãs, atualização por sync remoto na tela aberta, resumo rápido em folha e ajuste de viewport com teclado (suíte **100/100**). Migration `0003` segue pendente; faltam validações físicas no Galaxy A05 e sync entre dois aparelhos.
-- ⏳ Próximas features aguardando definição.
+- ✅ **Features 5 e 6 + estabilização local** — compartilhar/encaminhar em Markdown, fixar notas com barra/folha, correções de duplicatas/tombstones, acesso a fixações órfãs, atualização por sync remoto na tela aberta, resumo rápido em folha e ajuste de viewport com teclado. Migration `0003` segue pendente; faltam validações físicas no Galaxy A05 e sync entre dois aparelhos.
+- 🚧 **Feature 7 — Personalização e arquivos das conversas** — base local implementada: importação/cópia privada de imagem/PDF (F7.1), cartões de anexo no histórico (F7.3), biblioteca por conversa (F7.4) e avatar/fundo por conversa com prévia/confirmação (F7.5/F7.6). Pendente: crop/zoom, abrir/compartilhar arquivo, backup/sync remoto de mídia, validação física Android e migrations `0003`/`0004` (**não aplicadas**; exigem revisão/backup/autorização).
+- ✅ **103 testes headless passando** (`npm test`) + `check:imports` sem violações.
 
 ## Visão
 
