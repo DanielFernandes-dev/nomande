@@ -2759,16 +2759,19 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 #### F7.5 — Editor de foto de perfil da conversa
 
-- [ ] Fluxo independente do fundo: foto atual, arquivo do aparelho, biblioteca, prévia, crop quadrado, confirmação e remoção.
-- [ ] Exibição circular com `object-fit: cover`; avatar aparece na lista e no cabeçalho do chat.
-- [ ] Biblioteca abaixo do editor; PDF abre, mas não pode ser aplicado como avatar.
+- [x] Fluxo independente do fundo: foto atual, arquivo do aparelho, biblioteca da conversa, prévia, confirmação e remoção para avatar padrão.
+- [x] Exibição circular com `object-fit: cover`; avatar aparece na lista e no cabeçalho do chat (metadado local por conta/conversa).
+- [x] Biblioteca abaixo do editor lista imagens locais; PDF não entra como opção de imagem.
+- [ ] Crop/enquadramento interativo (arrastar/zoom) — pendente.
+- [ ] Reutilizar imagem da biblioteca sem importar de novo quando ela já estiver no manifesto — pendente.
 
 #### F7.6 — Editor de fundo da conversa
 
-- [ ] Fluxo `chatBackground`: padrão, cor, imagem do aparelho ou da biblioteca.
-- [ ] Prévia, enquadramento, preenchimento, camada de contraste e restauração do padrão.
-- [ ] Validar legibilidade do Markdown, composer separado, barra de fixadas, seleção/destaque, sem overflow e respeitando safe areas.
-- [ ] Biblioteca abaixo do editor com prévia e confirmação antes de substituir o fundo.
+- [x] Fluxo `chatBackground`: padrão, cor, imagem do aparelho ou da biblioteca da conversa.
+- [x] Prévia, aplicação por `chatId` e restauração do padrão; camada de contraste sobre cor/imagem para manter legibilidade.
+- [x] Biblioteca abaixo do editor com seleção de imagem local; PDF não entra como opção de imagem.
+- [ ] Enquadramento/posicionamento fino da imagem (zoom/arrastar) — pendente.
+- [ ] Validar legibilidade no aparelho (Markdown, composer separado, barra de fixadas, seleção/destaque, safe areas, teclado).
 
 #### F7.7 — Banco e Storage
 
@@ -2804,7 +2807,7 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [x] Headless (F7.1): arquivo inválido é recusado sem `plugin:fs|write_file`.
 - [x] Headless (F7.3): anexo importado aparece no histórico como cartão e sobrevive ao reabrir o chat (manifesto local).
 - [x] Headless (F7.4): biblioteca da conversa lista imagem/PDF e filtra por tipo.
-- [x] Regressão completa: `npm test` **103/103** e `npm run check:imports` **79 arquivos/0 violações** (2026-12-19).
+- [x] Headless (F7.5/F7.6 base): avatar/fundo salvos em `appearance.json` local por conta/chat; avatar aplicado no cabeçalho/lista e fundo por cor/imagem aplicado ao chat; regressão completa `npm test` **103/103** e `npm run check:imports` **82 arquivos/0 violações** (2026-12-20).
 - [ ] Picker físico: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
 - [ ] Anexos: enviar, abrir, compartilhar, reiniciar, offline e sync ao voltar a rede.
 - [ ] Personalização: definir/alterar/remover avatar; cor/imagem de fundo; restaurar padrão; reutilizar da biblioteca; PDF bloqueado como imagem.

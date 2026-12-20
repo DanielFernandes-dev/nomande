@@ -703,3 +703,218 @@
   opacity: 0.45;
   cursor: default;
 }
+
+/* Editor de aparência da conversa (F7.5/F7.6) */
+.appearance-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 270;
+}
+
+.appearance-sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 86vh;
+  overflow: auto;
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: action-sheet-up 0.18s ease-out;
+}
+
+.appearance-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.appearance-sheet-head h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.appearance-close {
+  background: none;
+  border: none;
+  color: var(--on-surface-variant);
+  font-size: 28px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.appearance-preview-frame {
+  min-height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.appearance-preview-frame.is-avatar { min-height: 160px; }
+
+.appearance-avatar-preview,
+.appearance-avatar-placeholder {
+  width: 128px;
+  height: 128px;
+  border-radius: 50%;
+  border: 2px solid var(--outline-variant);
+}
+
+.appearance-avatar-preview {
+  object-fit: cover;
+  background: var(--surface-container-high);
+}
+
+.appearance-avatar-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 42px;
+  font-weight: 700;
+}
+
+.appearance-bg-preview {
+  width: 100%;
+  min-height: 140px;
+  border-radius: 12px;
+  border: 1px solid var(--outline-variant);
+  display: flex;
+  align-items: flex-end;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--on-surface);
+}
+
+.appearance-bg-preview.is-default {
+  background: linear-gradient(180deg, var(--surface-container-high), var(--surface));
+}
+
+.appearance-bg-preview.is-color {
+  background:
+    linear-gradient(rgba(16, 20, 21, 0.28), rgba(16, 20, 21, 0.28)),
+    var(--preview-color, #101415);
+}
+
+.appearance-bg-preview.is-image {
+  background:
+    linear-gradient(rgba(16, 20, 21, 0.42), rgba(16, 20, 21, 0.42)),
+    var(--preview-image) center/cover no-repeat;
+}
+
+.appearance-hint,
+.appearance-pdf-note,
+.appearance-empty {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--on-surface-variant);
+}
+
+.appearance-actions-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.appearance-actions-row .btn-secondary,
+.appearance-sheet-actions button {
+  min-height: 44px;
+}
+
+.appearance-colors {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.appearance-color {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--swatch);
+  cursor: pointer;
+}
+
+.appearance-color.is-selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--surface-container);
+}
+
+.appearance-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.appearance-library {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.appearance-library-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--outline-variant);
+  background: transparent;
+  color: var(--on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.appearance-library-item.is-selected {
+  border-color: var(--primary);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.appearance-library-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.appearance-library-meta {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: inherit;
+  opacity: 0.85;
+}
+
+.appearance-sheet-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.appearance-busy {
+  min-height: 140px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--on-surface-variant);
+  font-size: 14px;
+}

@@ -72,6 +72,15 @@
           </svg>
         </button>
         <h2 id="chat-detail-title"></h2>
+        <button id="chat-profile-btn" class="chat-header-action chat-header-profile" type="button" aria-label="Foto da conversa" title="Foto da conversa">
+          <span id="chat-header-avatar" class="chat-header-avatar" aria-hidden="true">?</span>
+        </button>
+        <button id="chat-background-btn" class="chat-header-action" type="button" aria-label="Fundo da conversa" title="Fundo da conversa">
+          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 3a9 9 0 0 0 0 18"></path>
+          </svg>
+        </button>
         <button id="chat-share-btn" class="chat-header-action" type="button" aria-label="Compartilhar notas" title="Compartilhar notas">
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="18" cy="5" r="3"></circle>
@@ -172,6 +181,10 @@
 
   <div id="action-sheet-overlay" class="action-sheet-overlay hidden">
     <div id="action-sheet" class="action-sheet" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div id="appearance-overlay" class="appearance-overlay hidden" role="dialog" aria-modal="true">
+    <div id="appearance-sheet" class="appearance-sheet"></div>
   </div>
 
   <div id="forward-overlay" class="forward-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="forward-title">

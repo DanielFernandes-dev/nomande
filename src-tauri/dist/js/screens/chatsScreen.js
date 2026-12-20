@@ -1,14 +1,32 @@
 import { $, escapeHtml, formatTime } from "../core/dom.js";
 import { attachLongPress } from "../ui/longPress.js";
 
-export function chatsScreen({ storage, nav }) {
+export function chatsScreen({ storage, actions, nav }) {
   const content = $("#app-content");
   const searchInput = $("#search-input");
 
   let searchQuery = "";
   let scrollTop = 0;
+  let urls = new Map();
 
-  function render() {
+  function initial(name) {
+    const text = String(name || "?").trim();
+    return text ? text.slice(0, 1).toUpperCase() : "?";
+  }
+
+  async function avatarMarkup(chat) {
+    const id = storage.getChatAppearance?.(chat.id)?.avatarAttachmentId;
+    if (!id) return `<span class="chat-avatar-fallback" aria-hidden="true">${escapeHtml(initial(chat.name))}</span>`;
+    let url = urls.get(id);
+    if (!url) {
+      url = await actions.chatAppearance?.imageUrl?.(chat.id, id);
+      if (url) urls.set(id, url);
+    }
+    if (!url) return `<span class="chat-avatar-fallback" aria-hidden="true">${escapeHtml(initial(chat.name))}</span>`;
+    return `<img class="chat-avatar-image" src="${escapeHtml(url)}" alt="">`;
+  }
+
+  async function render() {
     const chats = storage.getChats();
     const query = searchQuery.trim().toLowerCase();
 
@@ -35,14 +53,11 @@ export function chatsScreen({ storage, nav }) {
       return;
     }
 
-    content.innerHTML = sorted.map(chat => `
+    const avatars = await Promise.all(sorted.map(chat => avatarMarkup(chat)));
+    content.innerHTML = sorted.map((chat, index) => `
       <div class="chat-list-item" data-id="${escapeHtml(chat.id)}">
         <div class="chat-main" data-id="${escapeHtml(chat.id)}">
-          <div class="chat-avatar">
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-            </svg>
-          </div>
+          <div class="chat-avatar">${avatars[index]}</div>
           <div class="chat-info">
             <div class="chat-name">${escapeHtml(chat.name)}</div>
           </div>
@@ -97,18 +112,42 @@ export function chatsScreen({ storage, nav }) {
     render();
   }
 
+  async function loadAppearance() {
+    const chats = storage.getChats();
+    await Promise.all(chats.map(async chat => {
+      try {
+        const appearance = await actions.chatAppearance?.get?.(chat.id);
+        storage.setChatAppearance?.(chat.id, appearance);
+      } catch {}
+    }));
+  }
+
   return {
     onEnter(params = {}) {
       if (typeof params.search === "string") searchQuery = params.search;
       searchInput.value = searchQuery;
       searchInput.addEventListener("input", handleSearch);
-      render();
-      content.scrollTop = scrollTop;
+      Promise.resolve()
+        .then(() => loadAppearance())
+        .then(() => render())
+        .then(() => { content.scrollTop = scrollTop; })
+        .catch(() => { render(); content.scrollTop = scrollTop; });
     },
 
     onExit() {
       scrollTop = content.scrollTop;
       searchInput.removeEventListener("input", handleSearch);
+    },
+
+    async refreshAppearance(chatId) {
+      if (!chatId) return;
+      try {
+        const appearance = await actions.chatAppearance?.get?.(chatId);
+        appearances.set(chatId, appearance);
+        if (appearance?.avatarAttachmentId) urls.delete(appearance.avatarAttachmentId);
+      } catch {}
+      // Se a lista estiver visível, atualiza para refletir avatar novo.
+      if (nav.current().screen === "chats") await render();
     },
   };
 }

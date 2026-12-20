@@ -760,3 +760,71 @@
 .message-bubble.highlight {
   animation: message-highlight 1.5s ease-out;
 }
+
+/* Avatar de conversa (F7.5) */
+.chat-avatar {
+  overflow: hidden;
+}
+
+.chat-avatar-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.chat-avatar-fallback {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--on-primary-container);
+}
+
+.chat-detail-header .chat-header-profile {
+  padding: 4px;
+}
+
+.chat-header-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 13px;
+  font-weight: 700;
+  background-size: cover;
+  background-position: center;
+  border: 1px solid var(--outline-variant);
+}
+
+.chat-header-avatar.has-image {
+  color: transparent;
+}
+
+/* Fundo da conversa (F7.6) */
+#chat-detail[data-bg="color"],
+#chat-detail[data-bg="image"] {
+  background: var(--surface);
+}
+
+#chat-detail[data-bg="color"] .chat-messages {
+  background:
+    linear-gradient(rgba(16, 20, 21, 0.46), rgba(16, 20, 21, 0.46)),
+    var(--chat-bg-color, var(--surface));
+}
+
+#chat-detail[data-bg="image"] .chat-messages {
+  background:
+    linear-gradient(rgba(16, 20, 21, 0.56), rgba(16, 20, 21, 0.56)),
+    var(--chat-bg-image) center/cover no-repeat;
+}
+
+#chat-detail.has-custom-bg .chat-messages,
+#chat-detail.has-custom-bg .chat-detail-header,
+#chat-detail.has-custom-bg .chat-input-footer,
+#chat-detail.has-custom-bg .chat-pinned-bar,
+#chat-detail.has-custom-bg .chat-selection-bar {
+  backdrop-filter: none;
+}

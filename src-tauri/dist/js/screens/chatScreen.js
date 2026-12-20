@@ -24,9 +24,12 @@ export function chatScreen({ storage, actions, nav }) {
   const sendBtn = $("#send-btn");
   const attachBtn = $("#attach-btn");
   const backBtn = $("#chat-back");
+  const profileBtn = $("#chat-profile-btn");
+  const backgroundBtn = $("#chat-background-btn");
   const shareBtn = $("#chat-share-btn");
   const pinnedBtn = $("#chat-pinned-btn");
   const attachmentsBtn = $("#chat-attachments-btn");
+  const headerAvatar = $("#chat-header-avatar");
   const selectionBar = $("#chat-selection-bar");
   const selectionCount = $("#selection-count");
   const selectionShare = $("#selection-share-btn");
@@ -40,6 +43,7 @@ export function chatScreen({ storage, actions, nav }) {
   let stickToBottom = true;
   let listenersAttached = false;
   let selectionMode = "share";
+  let appearanceToken = 0;
   const viewport = createViewportManager();
 
   const messages = createMessagesView({
@@ -78,6 +82,58 @@ export function chatScreen({ storage, actions, nav }) {
   });
 
   let attachments = [];
+
+  function chatInitial() {
+    const text = String(chatName || "?").trim();
+    return text ? text.slice(0, 1).toUpperCase() : "?";
+  }
+
+  async function refreshAppearance() {
+    if (!chatId) return;
+    const token = ++appearanceToken;
+    let appearance = null;
+    try {
+      appearance = await actions.chatAppearance?.get?.(chatId);
+    } catch {
+      appearance = null;
+    }
+    if (token !== appearanceToken || !chatId) return;
+    detail.classList.toggle("has-custom-bg", appearance?.backgroundType && appearance.backgroundType !== "default");
+
+    // Avatar do cabeçalho.
+    headerAvatar.textContent = chatInitial();
+    headerAvatar.style.backgroundImage = "";
+    headerAvatar.classList.remove("has-image");
+    const avatarId = appearance?.avatarAttachmentId;
+    if (avatarId) {
+      try {
+        const url = await actions.chatAppearance?.imageUrl?.(chatId, avatarId);
+        if (token === appearanceToken && url) {
+          headerAvatar.style.backgroundImage = `url("${url}")`;
+          headerAvatar.classList.add("has-image");
+          headerAvatar.textContent = "";
+        }
+      } catch {}
+    }
+
+    // Fundo por imagem.
+    detail.style.removeProperty("--chat-bg-image");
+    detail.style.removeProperty("--chat-bg-color");
+    if (appearance?.backgroundType === "color" && appearance.backgroundColor) {
+      detail.dataset.bg = "color";
+      detail.style.setProperty("--chat-bg-color", appearance.backgroundColor);
+    } else if (appearance?.backgroundType === "image" && appearance.backgroundAttachmentId) {
+      detail.dataset.bg = "image";
+      try {
+        const url = await actions.chatAppearance?.imageUrl?.(chatId, appearance.backgroundAttachmentId);
+        if (token === appearanceToken && url) {
+          detail.style.setProperty("--chat-bg-image", `url("${url}")`);
+        }
+      } catch {}
+    } else {
+      detail.dataset.bg = "default";
+    }
+  }
 
   function sameAttachments(a, b) {
     if (a === b) return true;
@@ -283,6 +339,16 @@ export function chatScreen({ storage, actions, nav }) {
     }
     nav.dispatch("back");
   });
+  profileBtn.addEventListener("click", () => {
+    if (!chatId || messages.isSelecting()) return;
+    composer.blur();
+    nav.dispatch("openProfile", { chatId });
+  });
+  backgroundBtn.addEventListener("click", () => {
+    if (!chatId || messages.isSelecting()) return;
+    composer.blur();
+    nav.dispatch("openBackground", { chatId });
+  });
   shareBtn.addEventListener("click", () => {
     if (messages.isSelecting()) return;
     composer.blur();
@@ -346,6 +412,7 @@ export function chatScreen({ storage, actions, nav }) {
 
       renderMessages();
       pinnedBar.render();
+      refreshAppearance();
       composer.restoreDraft();
       attachViewportListeners();
       // Carrega anexos locais sem disputar a posição de rolagem definida abaixo.
@@ -378,6 +445,13 @@ export function chatScreen({ storage, actions, nav }) {
       messages.clearSelection();
       detachViewportListeners();
       detail.classList.remove("is-selecting");
+      detail.dataset.bg = "default";
+      detail.style.removeProperty("--chat-bg-image");
+      detail.style.removeProperty("--chat-bg-color");
+      detail.classList.remove("has-custom-bg");
+      headerAvatar.style.backgroundImage = "";
+      headerAvatar.classList.remove("has-image");
+      headerAvatar.textContent = "";
       chatId = null;
       chatName = "";
       detail.classList.add("hidden");
@@ -395,11 +469,13 @@ export function chatScreen({ storage, actions, nav }) {
       if (!chatId) return;
       renderMessages({ preserveScroll: true });
       pinnedBar.render();
+      refreshAppearance();
       if (nav.current().overlay === "pinnedNotes") {
         nav.dispatch("refresh", { chatId });
       }
     },
     refreshAttachments,
+    refreshAppearance,
     setSelectionMode,
     clearSelection,
     selectedIds() {

@@ -42,6 +42,8 @@ export const appFlow = {
         openPinned: "pinnedNotes",
         openAttach: "attachMenu",
         openAttachments: "attachmentLibrary",
+        openProfile: "chatProfile",
+        openBackground: "chatBackground",
       },
     },
     profile: {
@@ -110,6 +112,16 @@ export const appFlow = {
       on: {
         dismiss: "chat",
       },
+    },
+    chatProfile: {
+      type: "overlay",
+      parent: "chat",
+      on: { saved: "chat", dismiss: "chat" },
+    },
+    chatBackground: {
+      type: "overlay",
+      parent: "chat",
+      on: { saved: "chat", dismiss: "chat" },
     },
     shareSheet: {
       type: "overlay",

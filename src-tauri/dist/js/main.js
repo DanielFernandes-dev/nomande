@@ -15,10 +15,12 @@ import { createMessageActions } from "./actions/messages.js";
 import { createPinActions } from "./actions/pins.js";
 import { createTagActions } from "./actions/tags.js";
 import { createAttachmentActions } from "./actions/chatAttachments.js";
+import { createChatAppearanceActions } from "./actions/chatAppearance.js";
 import { createBackupActions } from "./actions/backup.js";
 import { createFilePicker } from "./core/media/filePicker.js";
 import { createLocalFileStore } from "./core/media/localFileStore.js";
 import { validateMedia } from "./core/media/mediaValidator.js";
+import { createAppearanceSheet } from "./ui/appearanceSheet.js";
 import { chatsScreen } from "./screens/chatsScreen.js";
 import { chatScreen } from "./screens/chatScreen.js";
 import { profileScreen } from "./screens/profileScreen.js";
@@ -62,6 +64,7 @@ const ui = {
   actionSheet: createActionSheet(),
   forwardSheet: createForwardSheet(),
   sidebar: createSidebar(),
+  appearance: createAppearanceSheet(),
 };
 
 const screens = {};
@@ -84,7 +87,20 @@ actions.chatAttachments = createAttachmentActions({
   store: localFileStore,
   getUserId: () => currentUid,
   getChatId: () => nav.current().params?.chatId || null,
-  onImported: () => screens.chat?.refreshAttachments?.({ preserveScroll: true }),
+  onImported: async record => {
+    await screens.chat?.refreshAttachments?.({ preserveScroll: true });
+    await screens.chats?.refreshAppearance?.(record?.chatId);
+  },
+});
+actions.chatAppearance = createChatAppearanceActions({
+  store: localFileStore,
+  getUserId: () => currentUid,
+  onChanged: () => {
+    const chatId = nav.current().params?.chatId || null;
+    screens.chat?.refreshAppearance?.();
+    screens.chats?.refreshAppearance?.(chatId);
+  },
+  importImage: () => actions.chatAttachments.importSelected("image"),
 });
 
 function needsMigration() {
@@ -245,7 +261,7 @@ Object.assign(screens, {
     getSync: () => sync,
     onResolve: resolveMigration,
   }),
-  chats: chatsScreen({ storage, nav }),
+  chats: chatsScreen({ storage, actions, nav }),
   chat: chatScreen({ storage, actions, nav }),
   profile: profileScreen({
     storage,
