@@ -1,5 +1,6 @@
 import { uid } from "../dom.js";
 import { MEDIA_LIMITS } from "./mediaValidator.js";
+import { createLocalFs, toBytes } from "./localFs.js";
 
 // Cópia privada dos anexos e das preferências de aparência. Os bytes ficam
 // fora do localStorage e fora da outbox; em disco existe apenas um manifesto
@@ -23,13 +24,6 @@ function joinPath(...parts) {
     .map(part => String(part).replace(/^[\\/]+|[\\/]+$/g, ""))
     .filter(Boolean)
     .join("/");
-}
-
-function toBytes(value) {
-  if (value instanceof Uint8Array) return value;
-  if (Array.isArray(value)) return Uint8Array.from(value);
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  return new Uint8Array(0);
 }
 
 function defaultAppearance() {
@@ -72,7 +66,19 @@ function normalizeAppearance(value) {
   };
 }
 
-export function createLocalFileStore({ getUserId } = {}) {
+function displayName(originalName, ext, kind) {
+  const name = String(originalName || "").trim();
+  if (name && /\.[A-Za-z0-9]+$/.test(name)) return name.slice(0, 180);
+  const safeExt = String(ext || "").toLowerCase();
+  if (safeExt) {
+    const base = kind === "pdf" ? "documento" : "imagem";
+    return `${base}.${safeExt}`.slice(0, 180);
+  }
+  return (name || (kind === "pdf" ? "documento.pdf" : "imagem")).slice(0, 180);
+}
+
+export function createLocalFileStore({ getUserId, fs } = {}) {
+  const localFs = fs || createLocalFs();
   const memory = new Map();
   const appearanceMemory = new Map();
   const fileMemory = new Map();
@@ -120,7 +126,7 @@ export function createLocalFileStore({ getUserId } = {}) {
     if (typeof run !== "function") return cache.get(key) ?? fallback;
 
     try {
-      const raw = await run("plugin:fs|read_file", { path });
+      const raw = await localFs.readBytes(path);
       const text = new TextDecoder().decode(toBytes(raw));
       const parsed = JSON.parse(text || "null");
       const value = parsed ?? fallback;
@@ -137,7 +143,7 @@ export function createLocalFileStore({ getUserId } = {}) {
     const run = invoke();
     if (typeof run !== "function") return;
     const contents = new TextEncoder().encode(JSON.stringify(value, null, 2));
-    await run("plugin:fs|write_file", { path, contents: Array.from(contents) });
+    await localFs.writeBytes(path, contents);
   }
 
   async function readManifest(userId, chatId) {
@@ -148,7 +154,7 @@ export function createLocalFileStore({ getUserId } = {}) {
     try {
       const base = await baseDir();
       const path = await manifestPath(userId, chatId, base);
-      const raw = await run("plugin:fs|read_file", { path });
+      const raw = await localFs.readBytes(path);
       const text = new TextDecoder().decode(toBytes(raw));
       const parsed = JSON.parse(text || "[]");
       const records = Array.isArray(parsed) ? parsed : [];
@@ -168,7 +174,7 @@ export function createLocalFileStore({ getUserId } = {}) {
     const base = await baseDir();
     const path = await manifestPath(userId, chatId, base);
     const contents = new TextEncoder().encode(JSON.stringify(records, null, 2));
-    await run("plugin:fs|write_file", { path, contents: Array.from(contents) });
+    await localFs.writeBytes(path, contents);
   }
 
   async function ensureDir(userId, chatId) {
@@ -211,7 +217,7 @@ export function createLocalFileStore({ getUserId } = {}) {
     const record = {
       id,
       chatId: safeSegment(chatId),
-      originalName: String(originalName || id).slice(0, 180),
+      originalName: displayName(originalName, ext, kind),
       mimeType,
       kind,
       ext,
@@ -222,15 +228,12 @@ export function createLocalFileStore({ getUserId } = {}) {
     };
 
     const run = invoke();
-    if (typeof run === "function") {
-      const base = await baseDir();
-      await run("plugin:fs|write_file", {
-        path: joinPath(base, "nomande", storagePath),
-        contents: Array.from(data),
-      });
-    }
     const base = await baseDir();
-    fileMemory.set(joinPath(base, "nomande", storagePath), data);
+    const absolutePath = joinPath(base, "nomande", storagePath);
+    if (typeof run === "function") {
+      await localFs.writeBytes(absolutePath, data);
+    }
+    fileMemory.set(absolutePath, data);
     records.push(record);
     await writeManifest(owner, chatId, records);
     return record;
@@ -249,6 +252,19 @@ export function createLocalFileStore({ getUserId } = {}) {
     return records.find(item => item?.id === attachmentId) || null;
   }
 
+  async function readBytes(path) {
+    const absolutePath = String(path || "");
+    if (!absolutePath) return new Uint8Array(0);
+    let bytes = fileMemory.get(absolutePath);
+    if (!bytes) {
+      const run = invoke();
+      if (typeof run !== "function") return new Uint8Array(0);
+      bytes = toBytes(await localFs.readBytes(absolutePath));
+      if (bytes.byteLength) fileMemory.set(absolutePath, bytes);
+    }
+    return bytes || new Uint8Array(0);
+  }
+
   async function readAttachment(owner, chatId, attachmentId) {
     const record = await getAttachment(owner, chatId, attachmentId);
     if (!record?.storagePath) return null;
@@ -259,12 +275,13 @@ export function createLocalFileStore({ getUserId } = {}) {
       const run = invoke();
       if (typeof run !== "function") return null;
       try {
-        bytes = toBytes(await run("plugin:fs|read_file", { path }));
+        bytes = toBytes(await localFs.readBytes(path));
       } catch {
         return null;
       }
     }
     if (!bytes?.byteLength) return null;
+    fileMemory.set(path, bytes);
     return { bytes, mimeType: record.mimeType || "application/octet-stream", record };
   }
 
@@ -310,6 +327,7 @@ export function createLocalFileStore({ getUserId } = {}) {
     list,
     getAttachment,
     readAttachment,
+    readBytes,
     getAppearance,
     saveAppearance,
   };

@@ -2,6 +2,8 @@
 // <input type="file"> no navegador. Nenhum caminho original é persistido: o
 // arquivo escolhido é apenas a origem da cópia privada.
 
+import { createLocalFs, toBytes } from "./localFs.js";
+
 export const PICKER_FILTERS = Object.freeze({
   image: [
     {
@@ -81,7 +83,27 @@ function pickWithInput(kind) {
   });
 }
 
-export function createFilePicker({ store } = {}) {
+function normalizeNativeSelection(selected) {
+  if (selected == null) return null;
+  const value = Array.isArray(selected) ? selected[0] : selected;
+  if (value == null) return null;
+  if (typeof value === "string") return { path: value, name: baseName(value) };
+  if (typeof value === "object") {
+    const path = value.path || value.file || value.uri || value.url || "";
+    if (!path) return null;
+    return {
+      path: String(path),
+      name: String(value.name || baseName(path)),
+      mimeType: String(value.mimeType || value.mime_type || ""),
+      size: Number.isFinite(Number(value.size)) ? Number(value.size) : null,
+    };
+  }
+  return null;
+}
+
+export function createFilePicker({ store, fs } = {}) {
+  const localFs = fs || createLocalFs();
+
   function invoke() {
     return globalThis.__TAURI__?.core?.invoke;
   }
@@ -95,19 +117,18 @@ export function createFilePicker({ store } = {}) {
         title: kind === "pdf" ? "Selecionar documento PDF" : "Selecionar imagem",
         multiple: false,
         directory: false,
-        fileAccessMode: "copy",
         filters: PICKER_FILTERS[kind] || [],
       },
     });
-    if (!selected || Array.isArray(selected)) return null;
-    const path = String(selected);
-    const name = baseName(path);
+    const normalized = normalizeNativeSelection(selected);
+    if (!normalized) return null;
+    const name = normalized.name || (kind === "pdf" ? "documento.pdf" : "imagem");
     return {
       source: "native",
-      path,
+      path: normalized.path,
       name,
-      mimeType: mimeFromName(name),
-      size: null,
+      mimeType: normalized.mimeType || mimeFromName(name),
+      size: normalized.size ?? null,
     };
   }
 
@@ -116,12 +137,10 @@ export function createFilePicker({ store } = {}) {
     if (picked.source === "file" && picked.file) {
       return new Uint8Array(await picked.file.arrayBuffer());
     }
-    if (typeof store?.readBytes === "function") return store.readBytes(picked.path);
-    const run = invoke();
-    if (typeof run !== "function") return new Uint8Array(0);
-    const raw = await run("plugin:fs|read_file", { path: String(picked.path) });
-    if (raw instanceof Uint8Array) return raw;
-    if (Array.isArray(raw)) return Uint8Array.from(raw);
+    if (typeof localFs?.readBytes === "function") {
+      return toBytes(await localFs.readBytes(picked.path));
+    }
+    if (typeof store?.readBytes === "function") return toBytes(await store.readBytes(picked.path));
     return new Uint8Array(0);
   }
 

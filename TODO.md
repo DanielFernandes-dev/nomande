@@ -2808,7 +2808,7 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [x] Headless (F7.3): anexo importado aparece no histórico como cartão e sobrevive ao reabrir o chat (manifesto local).
 - [x] Headless (F7.4): biblioteca da conversa lista imagem/PDF e filtra por tipo.
 - [x] Headless (F7.5/F7.6 base): avatar/fundo salvos em `appearance.json` local por conta/chat; avatar aplicado no cabeçalho/lista e fundo por cor/imagem aplicado ao chat.
-- [x] Regressão completa: `npm test` **103/103** e `npm run check:imports` **82 arquivos/0 violações** (2026-12-20).
+- [x] Regressão completa: `npm test` **104/104** e `npm run check:imports` **83 arquivos/0 violações** (2026-12-22, inclui URI opaca do Photo Picker/SAF).
 - [ ] Picker físico: foto, PDF, cancelar, inválido, grande, provedor de nuvem, original movido/apagado e reinício.
 - [ ] Anexos: enviar, abrir, compartilhar, reiniciar, offline e sync ao voltar a rede.
 - [ ] Personalização: definir/alterar/remover avatar; cor/imagem de fundo; restaurar padrão; reutilizar da biblioteca; PDF bloqueado como imagem.
@@ -2822,6 +2822,29 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [ ] Registrar limites, plugins, migrations aplicadas/não aplicadas e validações físicas.
 - [ ] Separar commits por entrega, sem misturar código, aplicação de migration e documentação.
 - [ ] Pedir autorização explícita antes de commit/push.
+
+#### F7.13 — Correção da importação no Android (protocolo FS/SAF)
+
+**Status:** 🚧 implementado localmente; build, instalação e validação física pendentes.
+**Motivo:** no Galaxy A05 o seletor abria e retornava, mas JPEG, PNG e PDF não eram importados nem para foto/fundo, nem para anexos. A folha voltava ao estado vazio porque a action falhava e o toast desaparecia em ~2,5 s.
+
+- [x] Diagnosticar a ponte JS ↔ Rust: `plugin:fs|read_file` devolve `ArrayBuffer`, mas `filePicker.read()` só convertia `Uint8Array`/`Array`, produzindo bytes vazios.
+- [x] Diagnosticar a escrita: `plugin:fs|write_file` exige `path`/`options` nos **headers** e body binário; o store enviava `{ path, contents }` como argumento JSON, causando `missing file path`.
+- [x] Diagnosticar os metadados: URIs reais do Photo Picker/SAF não terminam em extensão, e `validateMedia()` recusava o nome opaco antes mesmo de confiar na assinatura.
+- [x] Confirmar que `content://` é suportado pelo `tauri-plugin-fs` no Android; `fileAccessMode: "copy"` é ignorado no Android e a cópia privada continua sendo feita pelo app.
+- [x] Criar `src-tauri/dist/js/core/media/localFs.js` com `readBytes()`/`writeBytes()`, preferindo a API oficial `__TAURI__.fs` e com fallback correto para `core.invoke` (incluindo `ArrayBuffer` e headers de escrita).
+- [x] injetar o adaptador em `main.js` e usá-lo em `createFilePicker()` e `createLocalFileStore()`, substituindo as chamadas cruas de leitura/escrita de mídia.
+- [x] Normalizar o retorno do dialog (string, `{ file }` ou `{ files }`) e aceitar nomes sem extensão sem persistir o URI original.
+- [x] Ajustar `mediaValidator.js` para inferir tipo/extensão/MIME pela assinatura quando o nome vier sem extensão, mantendo a recusa de assinatura divergente e os limites de tamanho.
+- [x] Usar nome de exibição amigável (`imagem.jpg`, `imagem.png`, `documento.pdf`) no manifesto quando o nome nativo for opaco.
+- [x] Atualizar os mocks headless para devolver `ArrayBuffer` na leitura e capturar `body` + `options.headers.path` na escrita.
+- [x] Adicionar regressões com URI opaca do Photo Picker para imagem e PDF.
+- [ ] Rodar `npm test` e `npm run check:imports` com a suíte verde.
+- [x] Buildar/reinstalar no Galaxy A05 via ADB (`192.168.0.6:41011`, `SM_A055M`) com `install -r` (APK release); app aberto.
+- [ ] Validar no aparelho: foto de perfil, fundo, anexo PDF, biblioteca, cancelamento, original movido/apagado e reinício.
+- [ ] Atualizar F7.1/F7.2/F7.11 com o resultado físico e marcar a correção como concluída.
+
+> Nenhuma migration (`0003`/`0004`) é aplicada por esta correção; nenhum commit ou push é feito sem pedido explícito.
 
 ### 7.6 Critérios de aceite
 

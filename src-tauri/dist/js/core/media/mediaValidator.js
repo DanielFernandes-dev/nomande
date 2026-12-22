@@ -16,6 +16,13 @@ const TYPES = Object.freeze({
   pdf: { kind: "pdf", signature: "pdf", mime: "application/pdf", limit: MEDIA_LIMITS.pdfBytes },
 });
 
+const SIGNATURE_TO_TYPE = Object.freeze({
+  jpeg: { kind: "image", ext: "jpg", mime: "image/jpeg", limit: MEDIA_LIMITS.imageBytes },
+  png: { kind: "image", ext: "png", mime: "image/png", limit: MEDIA_LIMITS.imageBytes },
+  webp: { kind: "image", ext: "webp", mime: "image/webp", limit: MEDIA_LIMITS.imageBytes },
+  pdf: { kind: "pdf", ext: "pdf", mime: "application/pdf", limit: MEDIA_LIMITS.pdfBytes },
+});
+
 const ALIASES = Object.freeze({
   "image/jpg": "image/jpeg",
   "application/x-pdf": "application/pdf",
@@ -61,49 +68,63 @@ export function detectSignature(bytes) {
   return null;
 }
 
-function normalizeMime(value, fallback) {
+function normalizeMime(value) {
   const raw = String(value ?? "").trim().toLowerCase().split(";")[0];
-  if (!raw) return fallback;
+  if (!raw) return "";
   return ALIASES[raw] || raw;
 }
 
-export function validateMedia({ name = "", mimeType = "", size = null, bytes = null } = {}) {
+function extensionFromName(name) {
   const fileName = String(name ?? "");
-  const ext = fileName.includes(".")
-    ? fileName.slice(fileName.lastIndexOf(".") + 1).toLowerCase()
-    : "";
-  const type = TYPES[ext];
-  if (!type) {
+  if (!fileName.includes(".")) return "";
+  return fileName.slice(fileName.lastIndexOf(".") + 1).toLowerCase();
+}
+
+export function validateMedia({ name = "", mimeType = "", size = null, bytes = null } = {}) {
+  const ext = extensionFromName(name);
+  const typeByExt = ext ? TYPES[ext] : null;
+  if (ext && !typeByExt) {
     throw new Error("Tipo não suportado. Use JPEG, PNG, WebP ou PDF.");
   }
 
   const data = byteArray(bytes);
   const signature = detectSignature(data);
-  if (signature !== type.signature) {
+  if (!signature) {
+    throw new Error("O conteúdo do arquivo não corresponde a uma imagem ou PDF suportado.");
+  }
+
+  if (typeByExt && signature !== typeByExt.signature) {
     throw new Error("O conteúdo do arquivo não corresponde ao tipo informado.");
   }
 
-  const resolvedMime = normalizeMime(mimeType, type.mime);
-  if (resolvedMime !== type.mime) {
+  const resolved = typeByExt
+    ? { ...typeByExt, ext }
+    : SIGNATURE_TO_TYPE[signature];
+  if (!resolved) {
+    throw new Error("Tipo não suportado. Use JPEG, PNG, WebP ou PDF.");
+  }
+
+  const declaredMime = normalizeMime(mimeType);
+  if (declaredMime && declaredMime !== resolved.mime) {
     throw new Error("O tipo informado pelo aparelho não corresponde ao arquivo.");
   }
 
   const sizeBytes = Number.isFinite(Number(size)) && Number(size) > 0
     ? Number(size)
     : data.byteLength;
-  const limitLabel = type.kind === "pdf" ? "PDF" : "imagem";
-  if (sizeBytes > type.limit) {
+  const limitLabel = resolved.kind === "pdf" ? "PDF" : "imagem";
+  if (sizeBytes > resolved.limit) {
     throw new Error(
       `${limitLabel} grande demais. Limite de ${
-        Math.round(type.limit / (1024 * 1024))
+        Math.round(resolved.limit / (1024 * 1024))
       } MB.`
     );
   }
 
   return {
-    kind: type.kind,
-    ext,
-    mimeType: resolvedMime,
+    kind: resolved.kind,
+    ext: resolved.ext,
+    mimeType: resolved.mime,
     sizeBytes,
     signature,
   };

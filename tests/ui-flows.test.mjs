@@ -849,16 +849,18 @@ test("fluxos de interface e navegação", async t => {
       const png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13];
       globalThis.__TAURI__ = {
         core: {
-          async invoke(command, args) {
-            window.__mediaCalls.push({ command, args });
+          async invoke(command, args, options) {
+            window.__mediaCalls.push({ command, args, options });
             if (command === "plugin:dialog|open") {
               return "content://media/external/images/media/42/photo.png";
             }
             if (command === "plugin:fs|read_file") {
               if (String(args.path).endsWith("manifest.json")) throw new Error("not found");
-              return png;
+              // Tauri 2 devolve binário como ArrayBuffer.
+              return Uint8Array.from(png).buffer;
             }
-            if (command === "plugin:fs|mkdir" || command === "plugin:fs|write_file") return null;
+            if (command === "plugin:fs|mkdir") return null;
+            if (command === "plugin:fs|write_file") return null;
             throw new Error(`comando inesperado: ${command}`);
           },
         },
@@ -886,11 +888,13 @@ test("fluxos de interface e navegação", async t => {
     ]);
     const writes = calls.filter(call => call.command === "plugin:fs|write_file");
     assert.equal(writes.length, 2);
-    const binary = writes.find(
-      call => Array.isArray(call.args.contents) && call.args.contents[0] === 137
-    );
+    const binary = writes.find(call => {
+      const body = call.args;
+      const first = body instanceof ArrayBuffer ? new Uint8Array(body)[0] : body?.[0];
+      return first === 137 && call.options?.headers?.path;
+    });
     assert.ok(binary, "bytes da imagem foram gravados fora do localStorage");
-    assert.match(binary.args.path, /\/nomande\/users\/test-user\/chats\/[^/]+\/attachments\/att_[^/]+\.png$/);
+    assert.match(decodeURIComponent(binary.options.headers.path), /\/nomande\/users\/test-user\/chats\/[^/]+\/attachments\/att_[^/]+\.png$/);
     assert.match(await page.locator("#toast").innerText(), /Imagem importada/);
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).sort()), [
       DATA_KEY,
@@ -907,11 +911,11 @@ test("fluxos de interface e navegação", async t => {
 
     await page.evaluate(() => {
       window.__mediaCalls = [];
-      const html = Array.from(new TextEncoder().encode("<html>nao é pdf</html>"));
+      const html = new TextEncoder().encode("<html>nao é pdf</html>").buffer;
       globalThis.__TAURI__ = {
         core: {
-          async invoke(command, args) {
-            window.__mediaCalls.push({ command, args });
+          async invoke(command, args, options) {
+            window.__mediaCalls.push({ command, args, options });
             if (command === "plugin:dialog|open") return "file:///tmp/falso.pdf";
             if (command === "plugin:fs|read_file") {
               if (String(args.path).endsWith("manifest.json")) throw new Error("not found");
@@ -947,8 +951,8 @@ test("fluxos de interface e navegação", async t => {
       const files = new Map();
       globalThis.__TAURI__ = {
         core: {
-          async invoke(command, args) {
-            window.__mediaCalls.push({ command, args });
+          async invoke(command, args, options) {
+            window.__mediaCalls.push({ command, args, options });
             if (command === "plugin:dialog|open") {
               const kind = args.options?.filters?.[0]?.extensions?.includes("application/pdf") ? "pdf" : "image";
               return kind === "pdf"
@@ -958,12 +962,13 @@ test("fluxos de interface e navegação", async t => {
             if (command === "plugin:fs|read_file") {
               if (files.has(args.path)) return files.get(args.path);
               if (String(args.path).endsWith("manifest.json")) throw new Error("not found");
-              if (String(args.path).endsWith(".pdf")) return pdf;
-              return png;
+              if (String(args.path).endsWith(".pdf")) return Uint8Array.from(pdf).buffer;
+              return Uint8Array.from(png).buffer;
             }
             if (command === "plugin:fs|mkdir") return null;
             if (command === "plugin:fs|write_file") {
-              files.set(args.path, args.contents);
+              const path = options?.headers?.path ? decodeURIComponent(options.headers.path) : args?.path;
+              files.set(path, Array.from(new Uint8Array(args)));
               return null;
             }
             throw new Error(`comando inesperado: ${command}`);
@@ -1025,6 +1030,61 @@ test("fluxos de interface e navegação", async t => {
     await context.close();
   });
 
+
+  await t.test("Photo Picker pode retornar URI opaca sem extensão (imagem e PDF)", async () => {
+    const { context, page, errors } = await openPage();
+    await createChat(page, "SAF opaco");
+
+    await page.evaluate(() => {
+      window.__mediaCalls = [];
+      const png = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13];
+      const pdf = [37, 80, 68, 70, 45, 49, 46, 52, 10, 37];
+      const files = new Map();
+      globalThis.__TAURI__ = {
+        core: {
+          async invoke(command, args, options) {
+            window.__mediaCalls.push({ command, args, options });
+            if (command === "plugin:dialog|open") {
+              const kind = args.options?.filters?.[0]?.extensions?.includes("application/pdf") ? "pdf" : "image";
+              return kind === "pdf"
+                ? "content://com.android.providers.media.documents/document/image%3A1000000123"
+                : "content://com.google.android.apps.photopicker/0/1/mediakey%3A%2Flocal%253Aabc-123";
+            }
+            if (command === "plugin:fs|read_file") {
+              if (files.has(args.path)) return files.get(args.path);
+              if (String(args.path).endsWith("manifest.json")) throw new Error("not found");
+              if (String(args.path).includes("documents/document")) return Uint8Array.from(pdf).buffer;
+              return Uint8Array.from(png).buffer;
+            }
+            if (command === "plugin:fs|mkdir") return null;
+            if (command === "plugin:fs|write_file") {
+              const path = options?.headers?.path ? decodeURIComponent(options.headers.path) : args?.path;
+              files.set(path, Array.from(new Uint8Array(args)));
+              return null;
+            }
+            throw new Error(`comando inesperado: ${command}`);
+          },
+        },
+        path: { async appLocalDataDir() { return "/data/user/0/com.nomande.app/files"; } },
+      };
+    });
+
+    await page.click("#attach-btn");
+    await page.getByRole("button", { name: "Selecionar imagem" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+    await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 1);
+
+    await page.click("#attach-btn");
+    await page.getByRole("button", { name: "Selecionar documento PDF" }).click();
+    await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
+    await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 2);
+
+    const texts = await page.locator(".attachment-bubble").allInnerTexts();
+    assert.match(texts.join("\n"), /imagem\.png|imagem\.jpg/i);
+    assert.match(texts.join("\n"), /documento\.pdf/i);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
   await t.test("voltar do Android fecha overlay antes de trocar de tela", async () => {
     const { context, page, errors } = await openPage();
     await createChat(page, "Histórico");

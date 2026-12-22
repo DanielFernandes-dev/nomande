@@ -19,6 +19,7 @@ import { createChatAppearanceActions } from "./actions/chatAppearance.js";
 import { createBackupActions } from "./actions/backup.js";
 import { createFilePicker } from "./core/media/filePicker.js";
 import { createLocalFileStore } from "./core/media/localFileStore.js";
+import { createLocalFs } from "./core/media/localFs.js";
 import { validateMedia } from "./core/media/mediaValidator.js";
 import { createAppearanceSheet } from "./ui/appearanceSheet.js";
 import { chatsScreen } from "./screens/chatsScreen.js";
@@ -79,8 +80,9 @@ const nav = createNavigator({
 
 // Mídia F7.1: o seletor devolve apenas a origem autorizada; a cópia privada
 // fica fora do localStorage e da outbox. Fila de upload virá na F7.8.
-const localFileStore = createLocalFileStore({ getUserId: () => currentUid });
-const filePicker = createFilePicker({ store: localFileStore });
+const localFs = createLocalFs();
+const localFileStore = createLocalFileStore({ getUserId: () => currentUid, fs: localFs });
+const filePicker = createFilePicker({ store: localFileStore, fs: localFs });
 actions.chatAttachments = createAttachmentActions({
   picker: filePicker,
   validator: { validate: validateMedia },
