@@ -2825,8 +2825,8 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 #### F7.13 — Correção da importação no Android (protocolo FS/SAF)
 
-**Status:** 🚧 implementado localmente; build, instalação e validação física pendentes.
-**Motivo:** no Galaxy A05 o seletor abria e retornava, mas JPEG, PNG e PDF não eram importados nem para foto/fundo, nem para anexos. A folha voltava ao estado vazio porque a action falhava e o toast desaparecia em ~2,5 s.
+**Status:** ⚠️ implementado e instalado, mas a importação ainda falha no aparelho (ver F7.14).
+**Motivo original:** no Galaxy A05 o seletor abria e retornava, mas JPEG, PNG e PDF não eram importados nem para foto/fundo, nem para anexos. A folha voltava ao estado vazio porque a action falhava e o toast desaparecia em ~2,5 s.
 
 - [x] Diagnosticar a ponte JS ↔ Rust: `plugin:fs|read_file` devolve `ArrayBuffer`, mas `filePicker.read()` só convertia `Uint8Array`/`Array`, produzindo bytes vazios.
 - [x] Diagnosticar a escrita: `plugin:fs|write_file` exige `path`/`options` nos **headers** e body binário; o store enviava `{ path, contents }` como argumento JSON, causando `missing file path`.
@@ -2839,12 +2839,34 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [x] Usar nome de exibição amigável (`imagem.jpg`, `imagem.png`, `documento.pdf`) no manifesto quando o nome nativo for opaco.
 - [x] Atualizar os mocks headless para devolver `ArrayBuffer` na leitura e capturar `body` + `options.headers.path` na escrita.
 - [x] Adicionar regressões com URI opaca do Photo Picker para imagem e PDF.
-- [ ] Rodar `npm test` e `npm run check:imports` com a suíte verde.
+- [x] Rodar `npm test` (**104/104**) e `npm run check:imports` (**83 arquivos, 0 violações**) com a suíte verde.
 - [x] Buildar/reinstalar no Galaxy A05 via ADB (`192.168.0.6:41011`, `SM_A055M`) com `install -r` (APK release); app aberto.
-- [ ] Validar no aparelho: foto de perfil, fundo, anexo PDF, biblioteca, cancelamento, original movido/apagado e reinício.
+- [x] Commit/push: `177fd8a`.
+- [ ] Validar no aparelho: foto de perfil, fundo, anexo PDF, biblioteca, cancelamento, original movido/apagado e reinício. (bloqueado por F7.14)
 - [ ] Atualizar F7.1/F7.2/F7.11 com o resultado físico e marcar a correção como concluída.
 
-> Nenhuma migration (`0003`/`0004`) é aplicada por esta correção; nenhum commit ou push é feito sem pedido explícito.
+> Nenhuma migration (`0003`/`0004`) é aplicada por esta correção.
+
+#### F7.14 — Correção do caminho absoluto do armazenamento privado (importação falha em todas as funções)
+
+**Status:** 📋 planejado; implementação pendente.
+**Sintoma (2026-12-22):** depois do APK `177fd8a`, nenhuma foto/PDF é importada em **nenhuma** função nova (foto de perfil, fundo, anexo imagem, anexo PDF). O seletor abre e retorna, mas a cópia privada falha.
+**Diagnóstico principal:** `localFileStore.joinPath()` remove a barra inicial de todos os segmentos; ao receber `baseDir()` absoluto (`/data/user/0/com.nomande.app/files` no Android), o path final perde o `/` inicial e vira relativo (`data/user/0/...`). Isso quebra `mkdir/read_file/write_file` para manifesto, `appearance.json` e binários. As permissões de FS estão escopadas em `$APPLOCALDATA/nomande/**/*`, então o path precisa resolver dentro do app-local-data real.
+
+- [ ] Confirmar o diagnóstico no código: revisar `joinPath()`/`baseDir()`/`manifestPath()`/`appearancePath()`/`ensureDir()`/`save()`/`readAttachment()` em `src-tauri/dist/js/core/media/localFileStore.js`.
+- [ ] Corrigir `joinPath()` para preservar raiz absoluta (Unix `/...`; Windows drive `C:\...`), sem remover o prefixo do primeiro segmento.
+- [ ] Garantir que os paths gerados para `manifest.json`, `appearance.json` e binários permaneçam dentro de `$APPLOCALDATA/nomande/...` e passem no escopo de capabilities.
+- [ ] Revisar `localFs.readBytes()`/`writeBytes()` apenas para compatibilidade de path (sem mudar protocolo FS correto da F7.13).
+- [ ] Atualizar testes headless para exigir caminho absoluto esperado no mock Android (`/data/user/0/com.nomande.app/files/nomande/users/...`) em vez de aceitar sufixo relativo.
+- [ ] Adicionar regressão cobrindo escrita/leitura de `manifest.json` e `appearance.json` com base absoluta.
+- [ ] (Defensivo) melhorar feedback de erro na importação para não esconder a causa real atrás de toast curto (log/console + mensagem acionável).
+- [ ] Rodar `npm test` e `npm run check:imports`.
+- [ ] Buildar APK release e instalar no Galaxy A05 via ADB (`adb install -r`), somente com porta confirmada.
+- [ ] Validar no aparelho: foto de perfil, fundo, anexo imagem, anexo PDF, biblioteca, cancelamento, original movido/apagado e reinício.
+- [ ] Atualizar F7.1/F7.2/F7.11/F7.13 com o resultado físico real.
+- [ ] Commit/push somente com pedido explícito. Nenhuma migration (`0003`/`0004`) aplicada.
+
+### 7.6 Critérios de aceite
 
 ### 7.6 Critérios de aceite
 
