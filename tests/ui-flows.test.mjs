@@ -894,7 +894,11 @@ test("fluxos de interface e navegação", async t => {
       return first === 137 && call.options?.headers?.path;
     });
     assert.ok(binary, "bytes da imagem foram gravados fora do localStorage");
-    assert.match(decodeURIComponent(binary.options.headers.path), /\/nomande\/users\/test-user\/chats\/[^/]+\/attachments\/att_[^/]+\.png$/);
+    const binaryPath = decodeURIComponent(binary.options.headers.path);
+    assert.match(binaryPath, /^\/data\/user\/0\/com\.nomande\.app\/files\/nomande\/users\/test-user\/chats\/[^/]+\/attachments\/att_[^/]+\.png$/);
+    const manifestWrite = writes.find(call => decodeURIComponent(call.options?.headers?.path || "").endsWith("/attachments/manifest.json"));
+    assert.ok(manifestWrite, "manifesto local deve ser gravado no caminho absoluto");
+    assert.match(decodeURIComponent(manifestWrite.options.headers.path), /^\/data\/user\/0\/com\.nomande\.app\/files\/nomande\/users\/test-user\/chats\/[^/]+\/attachments\/manifest\.json$/);
     assert.match(await page.locator("#toast").innerText(), /Imagem importada/);
     assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).sort()), [
       DATA_KEY,
@@ -936,7 +940,8 @@ test("fluxos de interface e navegação", async t => {
     const calls = await page.evaluate(() => window.__mediaCalls);
     assert.equal(calls.some(call => call.command === "plugin:fs|write_file"), false);
     assert.match(await page.locator("#toast").innerText(), /conteúdo do arquivo/i);
-    assert.deepEqual(errors, []);
+    const pageErrors = errors.filter(e => !e.startsWith("console: [nomande] Falha ao importar arquivo:") && !e.startsWith("console: [nomande][media]"));
+    assert.deepEqual(pageErrors, []);
     await context.close();
   });
 

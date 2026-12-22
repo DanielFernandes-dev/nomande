@@ -143,8 +143,8 @@ export function createAppearanceSheet() {
       try {
         const record = await state.onDevice?.();
         if (record?.id) state.draft = { type: "attachment", attachmentId: record.id };
-      } catch {
-        // A action de importação já mostrou o motivo ao usuário.
+      } catch (error) {
+        console.error("[nomande] Falha ao importar imagem para aparência:", error);
       }
       await render();
     });

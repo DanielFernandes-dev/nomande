@@ -1,6 +1,7 @@
 import { uid } from "../dom.js";
 import { MEDIA_LIMITS } from "./mediaValidator.js";
 import { createLocalFs, toBytes } from "./localFs.js";
+import { logMedia, mediaError } from "./mediaDebug.js";
 
 // Cópia privada dos anexos e das preferências de aparência. Os bytes ficam
 // fora do localStorage e fora da outbox; em disco existe apenas um manifesto
@@ -20,10 +21,14 @@ function safeSegment(value) {
 }
 
 function joinPath(...parts) {
-  return parts
-    .map(part => String(part).replace(/^[\\/]+|[\\/]+$/g, ""))
-    .filter(Boolean)
-    .join("/");
+  const clean = parts
+    .map(part => String(part ?? "").replace(/\\/g, "/"))
+    .filter(part => part.length > 0);
+  if (clean.length === 0) return "";
+  // Preserva raiz absoluta do primeiro segmento (/data/... no Android, C:/... no Windows).
+  const first = clean[0].replace(/\/+$/g, "");
+  const rest = clean.slice(1).map(part => part.replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  return [first, ...rest].join("/");
 }
 
 function defaultAppearance() {
@@ -132,18 +137,21 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
       const value = parsed ?? fallback;
       cache.set(key, value);
       return value;
-    } catch {
-      // Sem arquivo ainda, ou leitura indisponível: usa cache da sessão.
+    } catch (error) {
+      // Sem arquivo ainda: normal no primeiro acesso. Outros erros ficam em log.
+      const msg = String(error?.message || error || "").toLowerCase();
+      const missing = msg.includes("not found") || msg.includes("no such file") || msg.includes("enoent") || msg.includes("does not exist") || msg.includes("os error 2");
+      if (!missing) logMedia(null, "store.readJson.failed", { path, message: String(error?.message || error) }, "warn");
       return cache.get(key) ?? fallback;
     }
   }
 
-  async function writeJson(path, value, cache, key) {
+  async function writeJson(path, value, cache, key, ctx) {
     cache.set(key, value);
     const run = invoke();
     if (typeof run !== "function") return;
     const contents = new TextEncoder().encode(JSON.stringify(value, null, 2));
-    await localFs.writeBytes(path, contents);
+    await localFs.writeBytes(path, contents, ctx);
   }
 
   async function readManifest(userId, chatId) {
@@ -160,12 +168,15 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
       const records = Array.isArray(parsed) ? parsed : [];
       memory.set(key, records);
       return records;
-    } catch {
+    } catch (error) {
+      const msg = String(error?.message || error || "").toLowerCase();
+      const missing = msg.includes("not found") || msg.includes("no such file") || msg.includes("enoent") || msg.includes("does not exist") || msg.includes("os error 2");
+      if (!missing) logMedia(null, "store.readManifest.failed", { path: "manifest", message: String(error?.message || error) }, "warn");
       return memory.get(key) || [];
     }
   }
 
-  async function writeManifest(userId, chatId, records) {
+  async function writeManifest(userId, chatId, records, ctx) {
     const memoryKey = manifestKey(userId, chatId);
     memory.set(memoryKey, records);
     const run = invoke();
@@ -174,12 +185,12 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     const base = await baseDir();
     const path = await manifestPath(userId, chatId, base);
     const contents = new TextEncoder().encode(JSON.stringify(records, null, 2));
-    await localFs.writeBytes(path, contents);
+    await localFs.writeBytes(path, contents, ctx);
   }
 
-  async function ensureDir(userId, chatId) {
+  async function ensureDir(userId, chatId, ctx) {
     const run = invoke();
-    if (typeof run !== "function") return;
+    if (typeof run !== "function") return null;
     const base = await baseDir();
     const dir = joinPath(
       base,
@@ -190,10 +201,21 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
       safeSegment(chatId),
       "attachments"
     );
-    await run("plugin:fs|mkdir", { path: dir, recursive: true });
+    if (typeof localFs.mkdirSafe === "function") {
+      await localFs.mkdirSafe(dir, ctx);
+    } else {
+      logMedia(ctx, "store.mkdir.start", { dir, base });
+      try {
+        await run("plugin:fs|mkdir", { path: dir, recursive: true });
+        logMedia(ctx, "store.mkdir.done", { dir });
+      } catch (error) {
+        throw mediaError(ctx, "store.mkdir", error, { dir, base });
+      }
+    }
+    return dir;
   }
 
-  async function save({ userId, chatId, bytes, ext, mimeType, sizeBytes, originalName, kind }) {
+  async function save({ userId, chatId, bytes, ext, mimeType, sizeBytes, originalName, kind, ctx }) {
     const owner = userId || getUserId?.();
     if (!owner || !chatId) throw new Error("Abra uma conversa antes de anexar arquivos.");
 
@@ -209,7 +231,7 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
       throw new Error("Cache local cheio. Remova anexos antigos para liberar espaço.");
     }
 
-    await ensureDir(owner, chatId);
+    await ensureDir(owner, chatId, ctx);
 
     const id = `att_${uid()}`;
     const storagePath = `users/${safeSegment(owner)}/chats/${safeSegment(chatId)}/attachments/${id}.${ext}`;
@@ -229,13 +251,30 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
 
     const run = invoke();
     const base = await baseDir();
+    logMedia(ctx, "store.paths", {
+      baseDir: base,
+      storagePath,
+      absolutePath: joinPath(base, "nomande", storagePath),
+    });
     const absolutePath = joinPath(base, "nomande", storagePath);
     if (typeof run === "function") {
-      await localFs.writeBytes(absolutePath, data);
+      try {
+        logMedia(ctx, "store.write.start", { path: absolutePath, byteLength: data.byteLength, mimeType });
+        await localFs.writeBytes(absolutePath, data, ctx);
+        logMedia(ctx, "store.write.done", { path: absolutePath, byteLength: data.byteLength });
+      } catch (error) {
+        throw mediaError(ctx, "store.write", error, { path: absolutePath, byteLength: data.byteLength });
+      }
     }
     fileMemory.set(absolutePath, data);
     records.push(record);
-    await writeManifest(owner, chatId, records);
+    try {
+      logMedia(ctx, "store.manifest.start", { count: records.length });
+      await writeManifest(owner, chatId, records, ctx);
+      logMedia(ctx, "store.manifest.done", { count: records.length });
+    } catch (error) {
+      throw mediaError(ctx, "store.manifest", error, { count: records.length });
+    }
     return record;
   }
 
@@ -322,6 +361,27 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     return next;
   }
 
+  async function debugBaseDir() {
+    return baseDir();
+  }
+
+  async function debugProbePath(userId, chatId, name = "probe") {
+    const base = await baseDir();
+    return joinPath(base, "nomande", "users", safeSegment(userId), "chats", safeSegment(chatId), "attachments", `${safeSegment(name)}.bin`);
+  }
+
+  async function debugWriteReadRemove(path, bytes, ctx) {
+    const data = toBytes(bytes);
+    await localFs.mkdirSafe(joinPath(String(path).replace(/\\/g, "/").split("/").slice(0, -1).join("/")), ctx);
+    await localFs.writeBytes(path, data, ctx);
+    const back = toBytes(await localFs.readBytes(path, ctx));
+    const same = back.byteLength === data.byteLength && Array.from(back).every((v, i) => v === data[i]);
+    logMedia(ctx, "store.probe.compare", { path, wrote: data.byteLength, read: back.byteLength, same });
+    if (!same) throw new Error(`Leitura diferente da escrita (wrote=${data.byteLength} read=${back.byteLength}).`);
+    try { await localFs.removeSafe?.(path, ctx); } catch { /* best effort */ }
+    return { same, byteLength: data.byteLength };
+  }
+
   return {
     save,
     list,
@@ -330,5 +390,8 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     readBytes,
     getAppearance,
     saveAppearance,
+    debugBaseDir,
+    debugProbePath,
+    debugWriteReadRemove,
   };
 }

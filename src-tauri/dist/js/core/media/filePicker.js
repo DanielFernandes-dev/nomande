@@ -3,6 +3,7 @@
 // arquivo escolhido é apenas a origem da cópia privada.
 
 import { createLocalFs, toBytes } from "./localFs.js";
+import { logMedia, mediaError } from "./mediaDebug.js";
 
 export const PICKER_FILTERS = Object.freeze({
   image: [
@@ -51,7 +52,7 @@ function mimeFromName(name) {
   return "";
 }
 
-function pickWithInput(kind) {
+function pickWithInput(kind, ctx) {
   return new Promise(resolve => {
     const input = document.createElement("input");
     input.type = "file";
@@ -69,25 +70,50 @@ function pickWithInput(kind) {
 
     input.addEventListener("change", () => {
       const file = input.files?.[0];
-      if (!file) return finish(null);
-      finish({
+      if (!file) {
+        logMedia(ctx, "picker.cancelled", { source: "input" });
+        return finish(null);
+      }
+      const result = {
         source: "file",
         file,
         name: file.name,
         mimeType: file.type || mimeFromName(file.name),
         size: file.size,
         path: null,
-      });
+      };
+      logMedia(ctx, "picker.selected", { source: "file", name: result.name, mimeType: result.mimeType, size: result.size });
+      finish(result);
     });
     input.click();
   });
+}
+
+function selectionShape(selected) {
+  if (selected == null) return { type: "null" };
+  if (Array.isArray(selected)) return { type: "array", length: selected.length, first: selectionShape(selected[0]) };
+  if (typeof selected === "string") return { type: "string", prefix: selected.slice(0, 32), length: selected.length };
+  if (typeof selected === "object") {
+    return {
+      type: "object",
+      keys: Object.keys(selected).slice(0, 20),
+      pathType: typeof selected.path,
+      fileType: typeof selected.file,
+      uriType: typeof selected.uri,
+      urlType: typeof selected.url,
+      name: selected.name ?? null,
+      mimeType: selected.mimeType ?? selected.mime_type ?? null,
+      size: selected.size ?? null,
+    };
+  }
+  return { type: typeof selected };
 }
 
 function normalizeNativeSelection(selected) {
   if (selected == null) return null;
   const value = Array.isArray(selected) ? selected[0] : selected;
   if (value == null) return null;
-  if (typeof value === "string") return { path: value, name: baseName(value) };
+  if (typeof value === "string") return { path: value, name: baseName(value), raw: value };
   if (typeof value === "object") {
     const path = value.path || value.file || value.uri || value.url || "";
     if (!path) return null;
@@ -96,9 +122,17 @@ function normalizeNativeSelection(selected) {
       name: String(value.name || baseName(path)),
       mimeType: String(value.mimeType || value.mime_type || ""),
       size: Number.isFinite(Number(value.size)) ? Number(value.size) : null,
+      rawKeys: Object.keys(value).slice(0, 20),
     };
   }
   return null;
+}
+
+function pathPrefix(value) {
+  const s = String(value || "");
+  const idx = s.indexOf(":");
+  if (idx > 0 && idx < 20) return s.slice(0, idx + 1);
+  return s.slice(0, 1) === "/" ? "/" : "";
 }
 
 export function createFilePicker({ store, fs } = {}) {
@@ -108,40 +142,76 @@ export function createFilePicker({ store, fs } = {}) {
     return globalThis.__TAURI__?.core?.invoke;
   }
 
-  async function pick(kind) {
+  async function pick(kind, ctx) {
     const run = invoke();
-    if (typeof run !== "function") return pickWithInput(kind);
+    if (typeof run !== "function") {
+      logMedia(ctx, "picker.mode", { mode: "html-input" });
+      return pickWithInput(kind, ctx);
+    }
 
-    const selected = await run("plugin:dialog|open", {
-      options: {
-        title: kind === "pdf" ? "Selecionar documento PDF" : "Selecionar imagem",
-        multiple: false,
-        directory: false,
-        filters: PICKER_FILTERS[kind] || [],
-      },
-    });
+    logMedia(ctx, "picker.open", { mode: "tauri-dialog", kind });
+    let selected;
+    try {
+      selected = await run("plugin:dialog|open", {
+        options: {
+          title: kind === "pdf" ? "Selecionar documento PDF" : "Selecionar imagem",
+          multiple: false,
+          directory: false,
+          filters: PICKER_FILTERS[kind] || [],
+        },
+      });
+    } catch (error) {
+      throw mediaError(ctx, "picker.open", error, { kind });
+    }
+
+    logMedia(ctx, "picker.result", { shape: selectionShape(selected) });
     const normalized = normalizeNativeSelection(selected);
-    if (!normalized) return null;
+    if (!normalized) {
+      logMedia(ctx, "picker.cancelled", { reason: "empty-or-unrecognized" });
+      return null;
+    }
     const name = normalized.name || (kind === "pdf" ? "documento.pdf" : "imagem");
-    return {
+    const result = {
       source: "native",
       path: normalized.path,
       name,
       mimeType: normalized.mimeType || mimeFromName(name),
       size: normalized.size ?? null,
     };
+    logMedia(ctx, "picker.normalized", {
+      source: result.source,
+      pathPrefix: pathPrefix(result.path),
+      hasContentUri: String(result.path).startsWith("content://"),
+      name: result.name,
+      mimeType: result.mimeType,
+      size: result.size,
+      rawKeys: normalized.rawKeys || null,
+    });
+    return result;
   }
 
-  async function read(picked) {
+  async function read(picked, ctx) {
     if (!picked) return new Uint8Array(0);
     if (picked.source === "file" && picked.file) {
-      return new Uint8Array(await picked.file.arrayBuffer());
+      try {
+        const bytes = new Uint8Array(await picked.file.arrayBuffer());
+        logMedia(ctx, "read.done", { api: "File.arrayBuffer", byteLength: bytes.byteLength, head: Array.from(bytes.slice(0, 8)) });
+        return bytes;
+      } catch (error) {
+        throw mediaError(ctx, "read.file", error, { name: picked.name });
+      }
     }
-    if (typeof localFs?.readBytes === "function") {
-      return toBytes(await localFs.readBytes(picked.path));
+    const path = String(picked.path || "");
+    logMedia(ctx, "read.start", { pathPrefix: pathPrefix(path), hasContentUri: path.startsWith("content://") });
+    try {
+      const bytes = toBytes(await localFs.readBytes(path, ctx));
+      logMedia(ctx, "read.done", { api: "localFs.readBytes", byteLength: bytes.byteLength, head: Array.from(bytes.slice(0, 8)) });
+      if (!bytes.byteLength) throw new Error("Leitura retornou 0 bytes.");
+      return bytes;
+    } catch (error) {
+      if (error?.mediaStage) throw error;
+      throw mediaError(ctx, "read.failed", error, { pathPrefix: pathPrefix(path) });
     }
-    if (typeof store?.readBytes === "function") return toBytes(await store.readBytes(picked.path));
-    return new Uint8Array(0);
   }
 
   return { pick, read };

@@ -2849,7 +2849,7 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 
 #### F7.14 — Correção do caminho absoluto do armazenamento privado (importação falha em todas as funções)
 
-**Status:** 📋 planejado; implementação pendente.
+**Status:** ✅ correção de path aplicada + instrumentação F7.15 instalada; importação de avatar/fundo confirmada no aparelho, mas anexos (foto/PDF como nota) ainda não aparecem no chat.
 **Sintoma (2026-12-22):** depois do APK `177fd8a`, nenhuma foto/PDF é importada em **nenhuma** função nova (foto de perfil, fundo, anexo imagem, anexo PDF). O seletor abre e retorna, mas a cópia privada falha.
 **Diagnóstico principal:** `localFileStore.joinPath()` remove a barra inicial de todos os segmentos; ao receber `baseDir()` absoluto (`/data/user/0/com.nomande.app/files` no Android), o path final perde o `/` inicial e vira relativo (`data/user/0/...`). Isso quebra `mkdir/read_file/write_file` para manifesto, `appearance.json` e binários. As permissões de FS estão escopadas em `$APPLOCALDATA/nomande/**/*`, então o path precisa resolver dentro do app-local-data real.
 
@@ -2860,32 +2860,36 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [x] Atualizar testes headless para exigir caminho absoluto esperado no mock Android (`/data/user/0/com.nomande.app/files/nomande/users/...`) em vez de aceitar sufixo relativo.
 - [x] Adicionar regressão cobrindo escrita de `manifest.json` com base absoluta no fluxo de importação.
 - [x] (Defensivo) melhorar feedback de erro na importação para não esconder a causa real atrás de toast curto (`console.error` com contexto).
-- [x] Rodar `npm test` (**104/104**) e `npm run check:imports` (**83 arquivos, 0 violações**).
+- [x] Rodar `npm test` (**104/104**) e `npm run check:imports` (**84 arquivos, 0 violações**).
 - [x] Buildar APK release e instalar no Galaxy A05 via ADB (`192.168.0.6:41011`, `install -r`, Success); app aberto.
-- [ ] Validar no aparelho: foto de perfil, fundo, anexo imagem, anexo PDF, biblioteca, cancelamento, original movido/apagado e reinício.
+- [x] Validação parcial no aparelho (2026-12-22): **mudar fundo e foto de perfil do chat funcionam** (confirma picker + leitura `content://` + validação + mkdir/write + manifesto no armazenamento privado).
+- [ ] **Pendente:** fotos/PDFs importados como anexos **não aparecem no chat como notas/cartões** na timeline (importação pode estar ok, mas exibição/refresh/listagem do anexo na conversa falha ou não é disparada). Investigar com logs `[nomande][media]`/diagnóstico.
+- [ ] Validar no aparelho: anexo imagem, anexo PDF visíveis na timeline/biblioteca, cancelamento, original movido/apagado e reinício.
 - [ ] Atualizar F7.1/F7.2/F7.11/F7.13 com o resultado físico real.
-- [ ] Commit/push somente com pedido explícito. Nenhuma migration (`0003`/`0004`) aplicada.
+- [x] Commit/push do código de diagnóstico/correção (pedido explícito). Nenhuma migration (`0003`/`0004`) aplicada.
 
 #### F7.15 — Plano de diagnóstico/correção da importação no Android real (foto/PDF)
 
-**Status:** 📋 planejado (aguardando execução).
+**Status:** 🚧 instrumentação/diagnóstico implementado localmente; aguardando validação física no Galaxy A05.
 **Objetivo:** encontrar a etapa exata da falha (seleção → normalização → leitura de bytes → validação → mkdir/escrita → manifesto → UI) e corrigir a causa comprovada, sem refatorar mídia/sync antes da importação básica funcionar.
 **Regra:** preservar alterações locais da F7.14 (não descartar/resetar/checkout destrutivo); não criar commit de código sem autorização; não aplicar `0003`/`0004`.
 
 ##### Fase 1 — Preparar ambiente (estado conhecido)
-- [ ] Registrar estado: `git status --short`, `git branch --show-current`, `git log -1 --oneline`, `git diff --check`.
-- [ ] Confirmar que F7.14 local está presente (não descartar).
-- [ ] Rodar baseline: `npm test` e `npm run check:imports`; registrar resultado.
-- [ ] Conferir versões dos plugins Tauri instalados (dialog/fs/path).
+- [x] Registrar estado: branch `main` @ `56e79f9`; alterações locais F7.14 preservadas (`chatAttachments.js`, `localFileStore.js`, `tests/ui-flows.test.mjs`).
+- [x] Confirmar que F7.14 local está presente (não descartada).
+- [x] Rodar baseline/check: `npm test` **104/104** e `npm run check:imports` **84 arquivos, 0 violações** (após instrumentação).
+- [ ] Conferir versões dos plugins Tauri instalados (dialog/fs/path) no runtime/device (pacotes npm JS não estão no `package.json`; plugins são Rust/Tauri).
 
 ##### Fase 2 — Instrumentar fluxo (1 id por tentativa)
-- [ ] Logar seleção: tipo (imagem/PDF), retorno bruto do dialog, cancelamento, campos presentes.
-- [ ] Logar normalização: tipo JS, campo usado como path/URI, prefixo (`content://`?), nome, MIME, tamanho.
-- [ ] Logar leitura: API usada (`__TAURI__.fs.readFile` vs `plugin:fs|read_file`), bytes/tipo retornado, erro+stack.
-- [ ] Logar validação: extensão, assinatura, MIME normalizado, motivo de rejeição.
-- [ ] Logar armazenamento: `appLocalDataDir()`, caminho absoluto, mkdir, escrita, tamanho escrito.
-- [ ] Logar persistência/UI: manifesto, id do anexo, caminho interno, refresh da UI.
-- [ ] Não esconder erro com `catch` vazio; propagar de forma controlada com etapa que falhou. Não logar binários/tokens/dados pessoais.
+- [x] Logar seleção: tipo (imagem/PDF), retorno bruto do dialog (shape), cancelamento, campos presentes.
+- [x] Logar normalização: tipo JS, campo usado como path/URI, prefixo (`content://`?), nome, MIME, tamanho.
+- [x] Logar leitura: API usada (`__TAURI__.fs.readFile` vs `plugin:fs|read_file`), bytes/tipo retornado, head (8 bytes), erro+stack.
+- [x] Logar validação: extensão, assinatura, MIME normalizado, motivo de rejeição.
+- [x] Logar armazenamento: `appLocalDataDir()`, caminho absoluto, mkdir, escrita, tamanho escrito.
+- [x] Logar persistência/UI: manifesto, id do anexo, caminho interno, refresh da UI.
+- [x] Não esconder erro com `catch` vazio; propagar de forma controlada com etapa que falhou. Não logar binários/tokens/dados pessoais.
+- [x] Diagnóstico no aparelho: ação “Diagnosticar armazenamento (teste)” (probe write/read/remove em `$APPLOCALDATA/nomande/...`) e “Ver último erro de importação”; toast de falha mostra etapa + mensagem (8s); logs em `globalThis.__nomandeMediaDebug`/console `[nomande][media]`.
+- [x] Hardening de FS: `localFs` tenta `__TAURI__.fs.*` e fallback `plugin:fs|*` (read/write/mkdir/exists/remove); `mkdir` tenta forma com `options` e forma flat; missing-file tratado como aviso normal no manifesto.
 
 ##### Fase 3 — Isolar seletor nativo (Photo Picker/SAF)
 - [ ] Testar JPEG, PNG, PDF, cancelamento e provedor alternativo.
@@ -2909,8 +2913,12 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 ##### Fase 7 — Corrigir causa comprovada (uma variável por vez)
 - [ ] Reproduzir falha → evidência → teste/regressão → correção mínima no componente responsável → suíte → teste físico.
 - [ ] Hipóteses a confirmar com evidência: retorno do dialog, leitura `content://`, mkdir, escrita, incompatibilidade API FS oficial vs invoke, validação, erro oculto.
+- [x] Correção preventiva aplicada (baseada em diagnóstico anterior, ainda sem evidência de runtime): `joinPath()` preserva raiz absoluta (`/data/...`, `C:/...`) para não gravar fora do app-local-data.
 
 ##### Fase 8 — Teste físico completo (Galaxy A05, porta ADB confirmada antes)
+- [x] Buildar APK release e instalar no Galaxy A05 (`192.168.0.6:41011`, `SM_A055M`) com `adb install -r` (Success); app aberto. (repetir após cada correção)
+- [ ] Rodar “Diagnosticar armazenamento (teste)” no aparelho e registrar resultado/etapa.
+- [ ] Tentar importar foto e PDF; capturar etapa/mensagem do toast e logs `[nomande][media]`/`__nomandeMediaDebug`.
 - [ ] Foto: importar, ver na biblioteca, reiniciar app, confirmar persistência.
 - [ ] PDF: importar, ver na biblioteca, reiniciar app, confirmar persistência.
 - [ ] Personalização: usar imagem como avatar/fundo/reutilizar; sem cópia física desnecessária.

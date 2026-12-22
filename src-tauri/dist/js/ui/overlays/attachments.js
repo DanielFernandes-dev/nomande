@@ -61,6 +61,27 @@ export function attachmentOverlays({ actions, nav, overlays }) {
         });
       }
 
+      if (actions.chatAttachments.diagnoseStorage) {
+        entries.push({
+          label: "Diagnosticar armazenamento (teste)",
+          onClick: () => {
+            Promise.resolve(actions.chatAttachments.diagnoseStorage()).finally(() => nav.dispatch("dismiss"));
+          },
+        });
+      }
+      entries.push({
+        label: "Ver último erro de importação",
+        onClick: () => {
+          const dbg = globalThis.__nomandeMediaDebug;
+          const last = dbg?.lastError || dbg?.lastImport;
+          const msg = last ? `[${last.stage}] ${last.details?.message || JSON.stringify(last.details).slice(0,180)}` : "Nenhum log de importação nesta sessão.";
+          console.info("[nomande][media][debug]", dbg);
+          const toast = document.querySelector("#toast");
+          if (toast) { toast.textContent = msg; toast.classList.remove("hidden"); setTimeout(()=>toast.classList.add("hidden"), 10000); }
+          nav.dispatch("dismiss");
+        },
+      });
+
       overlays.menu({
         title: `Arquivos da conversa · ${
           filter === "image" ? "Fotos" : filter === "pdf" ? "PDFs" : "Todos"
@@ -113,6 +134,24 @@ export function attachmentOverlays({ actions, nav, overlays }) {
             {
               label: "Selecionar documento PDF",
               onClick: () => choose("pdf", "importPdf", attachChatId),
+            },
+            {
+              label: "Diagnosticar armazenamento (teste)",
+              onClick: () => {
+                Promise.resolve(actions.chatAttachments.diagnoseStorage?.()).finally(() => nav.dispatch("dismiss", { chatId: attachChatId }));
+              },
+            },
+            {
+              label: "Ver último erro de importação",
+              onClick: () => {
+                const dbg = globalThis.__nomandeMediaDebug;
+                const last = dbg?.lastError || dbg?.lastImport;
+                const msg = last ? `[${last.stage}] ${last.details?.message || JSON.stringify(last.details).slice(0,180)}` : "Nenhum log de importação nesta sessão.";
+                console.info("[nomande][media][debug]", dbg);
+                const toast = document.querySelector("#toast");
+                if (toast) { toast.textContent = msg; toast.classList.remove("hidden"); setTimeout(()=>toast.classList.add("hidden"), 10000); }
+                nav.dispatch("dismiss", { chatId: attachChatId });
+              },
             },
           ],
         });
