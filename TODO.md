@@ -2932,6 +2932,62 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 - [ ] Seletor abre; foto e PDF importam; leitura/escrita privada ok; metadados persistem; sobrevive a reinício; biblioteca/perfil/fundo ok; erros claros; suíte verde; validação física Galaxy A05 aprovada.
 - [ ] Entregar: causa raiz, arquivo/função, evidência, correção, arquivos modificados, resultados automatizados/físicos, pendências.
 
+#### F7.16 — Visualização de fotos e PDFs como anexos na timeline do chat
+
+**Status:** 🚧 em implementação.
+**Contexto (evidência física 2026-12-22, Galaxy A05 / APK `3770cb5`):** foto de perfil e fundo funcionam (picker + leitura `content://` + validação + gravação privada + manifesto ok). Fotos/PDFs importados como anexos **não aparecem no chat como itens da conversa**. O pipeline de armazenamento já foi corrigido; foco em recuperação/listagem/renderização/abertura.
+**Regras:** não desfazer F7.13/F7.14; não remover instrumentação de diagnóstico antes do fim; não pôr bytes/path em `messages[].content` (Markdown puro); não quebrar notas/fixadas/encaminhamento/perfil/fundo; sem refatoração ampla; sem commit/push sem pedido explícito; sem migrations `0003`/`0004`.
+
+##### Fase 1 — Auditar carregamento/listagem
+- [ ] Confirmar `importSelected()` salva e `onImported()`/`refreshAttachments()` executam (logs `[nomande][media]`).
+- [ ] Confirmar que `store.list(userId, chatId)` retorna o registro salvo (mesmo chat/user) após importação e após reinício.
+- [ ] Verificar race de navegação `attachMenu -> chat`: `nav.dispatch` no finally vs `onImported` refresh; garantir atualização sem sair/reentrar.
+- [ ] Confirmar que `getChatId()` no import e na tela aponta para a mesma conversa.
+
+##### Fase 2 — Padronizar contrato de metadados
+- [ ] Definir contrato único do registro local (`id, chatId, kind, originalName/displayName, mimeType, sizeBytes, storagePath, createdAt/created_at, ext`).
+- [ ] Normalizar leitura de campos camelCase/snake_case onde necessário (compatibilidade defensiva).
+- [ ] Corrigir `sameAttachments()` em `chatScreen.js` para comparar campos reais (`sizeBytes/size_bytes`, `createdAt/created_at`).
+- [ ] Garantir que `messagesView` e biblioteca usem o mesmo formato.
+
+##### Fase 3 — Recuperar bytes/URL para exibição
+- [ ] Expor leitura de anexo por id/chat (`readAttachment`/bytes) de forma segura (validar user/chat/registro).
+- [ ] Definir estratégia WebView Android: ler bytes via FS e criar URL temporária `blob:` (com revogação) para imagem/PDF; não usar path interno direto.
+- [ ] Não carregar todos os anexos da conversa de uma vez; carregar sob demanda.
+- [ ] Controlar cache/cleanup de object URLs ao re-render/fechar visualizador.
+
+##### Fase 4 — Imagem na timeline
+- [ ] Renderizar miniatura real da imagem na bolha/card (não só ícone genérico).
+- [ ] Preservar proporção, limite de tamanho, horário, alinhamento; estado carregando/erro.
+- [ ] Abrir visualizador ampliado ao tocar; fechar retorna ao chat preservando rolagem.
+- [ ] Liberar recursos temporários da visualização.
+
+##### Fase 5 — PDF na timeline e abertura
+- [ ] Exibir cartão PDF (ícone, nome, tamanho, horário, ação abrir).
+- [ ] Abrir PDF de forma funcional no Android (visualizador interno compatível ou mecanismo nativo seguro via Tauri; avaliar dependências antes de adicionar).
+- [ ] Tratar erro de leitura/arquivo ausente sem cartão silenciosamente quebrado.
+
+##### Fase 6 — Integração timeline
+- [ ] Misturar notas Markdown e anexos por ordem cronológica estável; anexos não entram em `messages[].content`.
+- [ ] Atualizar timeline após importação sem sair da conversa; preservar rolagem/paginação.
+- [ ] Não alterar ordem original das notas quando não há anexos.
+
+##### Fase 7 — Ações/biblioteca/regressão
+- [ ] Ações por ID de anexo (abrir/compartilhar quando compatível), sem confiar em nome/path.
+- [ ] Biblioteca, perfil e fundo continuam usando a mesma fonte de metadados.
+- [ ] Erros: carregando/disponível/falha/ausente.
+
+##### Fase 8 — Testes e validação física
+- [ ] Atualizar/expandir testes headless (contrato metadados, listagem, render de anexo, refresh após importação).
+- [ ] `npm test` e `npm run check:imports` verdes.
+- [ ] Build/install Galaxy A05 (porta ADB confirmada) e validar: imagem aparece, amplia, fecha, rolagem preservada; PDF aparece, abre, fecha; persistência após reiniciar; biblioteca/perfil/fundo intactos; Markdown/fixadas/encaminhamento/teclado intactos.
+
+##### Critérios de aceite
+- [ ] Foto importada aparece na timeline, abre ampliada e persiste após reinício.
+- [ ] PDF importado aparece como cartão, abre e persiste após reinício.
+- [ ] Notas Markdown + anexos em ordem cronológica; sem bytes em `messages[]`.
+- [ ] Perfil/fundo/biblioteca/fixadas/encaminhamento/teclado sem regressão; testes automatizados verdes; validação física Galaxy A05 aprovada.
+
 ### 7.6 Critérios de aceite
 
 **Foto de perfil**
