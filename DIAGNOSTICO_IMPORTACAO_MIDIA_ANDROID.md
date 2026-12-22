@@ -1,400 +1,77 @@
 # Diagnóstico — importação de fotos/PDFs no Android (Feature 7)
 
 Data: 2026-12-22  
-Branch: `main` (local com alterações não commitadas da F7.14)  
-Dispositivo de teste: Samsung Galaxy A05 (`SM_A055M`, Android 15), pacote `com.nomande.app`.
+Branch: `main`  
+Último commit: `3770cb5` (`fix: instrumentar importacao de midia e endurecer FS no Android`)  
+Dispositivo de teste: Samsung Galaxy A05 (`SM_A055M`, Android 15), pacote `com.nomande.app`, ADB `192.168.0.6:41011`.
 
-## Resumo
+## Resumo (estado atual)
 
-As funções novas de mídia **ainda não importam arquivos no aparelho**:
+**O pipeline de importação/cópia privada funciona no aparelho real.**  
+**O que ainda não funciona:** fotos e PDFs importados como anexos **não aparecem no chat como notas/cartões** na timeline.
 
-- foto de perfil da conversa;
-- fundo da conversa;
-- anexo de imagem;
-- anexo de PDF.
+Evidência nova (validação física, 2026-12-22, APK instrumentado):
 
-O seletor nativo (Photo Picker/SAF) abre e o usuário consegue selecionar o arquivo, mas ao confirmar a seleção nada é importado. A folha volta ao estado anterior/vazio.
+- ✅ **Mudar fundo do chat funciona** (imagem do aparelho).
+- ✅ **Mudar foto de perfil do chat funciona** (imagem do aparelho).
+- ❌ **Fotos e PDFs importados como anexos não ficam à mostra no chat** (usuário: “não ficam amostra no chat, me refiro elas enquanto notas”).
 
-Isso afeta todas as funções que dependem de copiar um arquivo externo para o armazenamento privado do app.
+Isso separa o problema em duas camadas:
 
-## Histórico
+1. **Pipeline de importação/armazenamento local (OK para imagem):** seleção nativa → leitura do `content://` → validação por assinatura → mkdir/write no armazenamento privado → manifesto/appearance atualizados.
+2. **Exibição de anexos como “notas” na timeline do chat (quebrada/pendente):** o registro salvo não aparece como card na conversa após a importação (ou não é lido/renderizado no fluxo esperado).
 
-### Estado observado antes da F7.13
+## O que essa evidência elimina (hipóteses improváveis)
 
-- Build com F7 instalada abria os botões de foto/fundo/arquivos.
-- Photo Picker/SAF abria.
-- Após selecionar 1 foto e tocar “Concluir”, a folha voltava com:
-  - avatar/fundo vazio (`K`, “Nenhuma imagem importada nesta conversa.”);
-  - botão “Remover foto” desabilitado.
-- O toast de erro some rápido (~2,5 s), o que dificulta ver a causa no aparelho.
+Como avatar/fundo funcionam no mesmo aparelho/build, fica improvável que a causa principal seja:
 
-### F7.13 (`177fd8a`, commitado/push)
+- `plugin:dialog|open` não retornar referência utilizável.
+- falha geral ao ler URI `content://` do Photo Picker/SAF.
+- falha geral de permissão/escopo do FS para `$APPLOCALDATA/nomande/**/*`.
+- `joinPath()` gerando caminho relativo (corrigido na F7.14 e agora validado indiretamente pelo fluxo de aparência).
+- validação por assinatura rejeitando imagem válida.
+- `mkdir`/`write_file`/manifesto inviáveis no armazenamento privado.
 
-Correções aplicadas:
+Observação: avatar/fundo validaram **imagem**. PDF como anexo ainda precisa confirmação específica de leitura/validação/exibição; mas o sintoma reportado inclui “fotos e os pdfs”.
 
-- leitura binária via `plugin:fs|read_file` passou a aceitar `ArrayBuffer` (Tauri 2);
-- escrita passou a usar `plugin:fs|write_file` com body binário + header `path`;
-- validação passou a inferir tipo por assinatura quando o URI/nome não tem extensão;
-- normalização do retorno do dialog.
+## O que permanece em aberto (foco atual)
 
-Resultado: **ainda falhou no aparelho**.
+O problema provável está após o `store.save()` do anexo, no contrato entre:
 
-### F7.14 (local, não commitado)
+- `actions.chatAttachments.importSelected()` (salva e dispara refresh)
+- `chatScreen.refreshAttachments()/loadAttachments()` (lê e decide re-render)
+- `messagesView.render()` / `renderAttachment()` (desenha o card)
+- navegação/overlay (`attachMenu` → `chat`) e timing de refresh
 
-Diagnóstico adicional:
+## Fluxo relevante
 
-- `joinPath()` removia a barra inicial de todos os segmentos.
-- `baseDir()` retorna caminho absoluto no Android (`/data/user/0/com.nomande.app/files`).
-- O path final virava relativo (`data/user/0/.../nomande/...`), quebrando `mkdir/read_file/write_file`.
+### Importação (action) — salva e tenta atualizar UI
 
-Correção aplicada localmente:
-
-- `joinPath()` passou a preservar a raiz absoluta do primeiro segmento (`/data/...`, `C:/...`).
-- teste headless passou a exigir caminho absoluto no mock Android.
-- action passou a logar `console.error("[nomande] Falha ao importar arquivo:", error)`.
-
-Build release gerado e instalado via `adb install -r` no `SM_A055M` (porta `192.168.0.6:41011`).  
-Resultado: **ainda não importa fotos/PDFs**.
-
-## O que já foi validado em testes
-
-- `npm test`: 104/104 passando.
-- `npm run check:imports`: 83 arquivos, 0 violações.
-
-Importante: os testes são headless e usam mock de `__TAURI__`. Eles **não validam** o comportamento real do Photo Picker/SAF/FS no Android.
-
-## Fluxo atual (código)
-
-### 1) UI dispara importação
-
-`src-tauri/dist/js/ui/overlays/attachments.js` (anexos do chat):
+`src-tauri/dist/js/actions/chatAttachments.js`
 
 ```js
-function choose(kind, event, chatId) {
-  Promise.resolve(actions.chatAttachments.importSelected(kind))
-    .catch(() => {
-      // A action já mostra o erro ao usuário; aqui só garantimos o retorno.
-    })
-    .finally(() => nav.dispatch(event, { chatId }));
+const record = await store.save({ userId, chatId, bytes, originalName: picked.name, ...validated, ctx });
+logMedia(ctx, "store.saved", { id: record?.id, storagePath: record?.storagePath, sizeBytes: record?.sizeBytes });
+showToast(kind === "pdf" ? "PDF importado." : "Imagem importada.");
+try {
+  await onImported?.(record);
+  logMedia(ctx, "ui.refreshed", { id: record?.id });
+} catch (error) {
+  logMedia(ctx, "ui.refresh_failed", { message: error?.message || String(error) }, "error");
+  // A importação já foi persistida; a UI será atualizada no próximo refresh.
 }
 ```
 
-`src-tauri/dist/js/ui/appearanceSheet.js` (foto/fundo):
+Pontos:
+- Se o usuário viu toast de importado, o save provavelmente concluiu.
+- Mesmo que o refresh falhe, o registro deveria existir no manifesto e aparecer em reentrada/listagem.
+- Com a instrumentação nova, o log `store.saved` / `ui.refreshed` / `ui.refresh_failed` confirma essa etapa.
+
+### Wiring (main)
+
+`src-tauri/dist/js/main.js`
 
 ```js
-sheet.querySelector("[data-device]")?.addEventListener("click", async () => {
-  sheet.innerHTML = `<div class="appearance-busy">Abrindo seletor de arquivos…</div>`;
-  try {
-    const record = await state.onDevice?.();
-    if (record?.id) state.draft = { type: "attachment", attachmentId: record.id };
-  } catch {
-    // A action de importação já mostrou o motivo ao usuário.
-  }
-  await render();
-});
-```
-
-`src-tauri/dist/js/ui/overlays/appearance.js`:
-
-```js
-onDevice: () => actions.chatAttachments.importSelected("image"),
-```
-
-### 2) Action importa
-
-`src-tauri/dist/js/actions/chatAttachments.js`:
-
-```js
-async function importSelected(kind) {
-  const chatId = getChatId?.();
-  const userId = getUserId?.();
-  if (!chatId || !userId) {
-    showToast("Abra uma conversa antes de anexar arquivos.");
-    return null;
-  }
-
-  let picked;
-  try {
-    picked = await picker.pick(kind);
-  } catch {
-    showToast("Não foi possível abrir o seletor de arquivos.");
-    return null;
-  }
-  if (!picked) return null;
-
-  try {
-    const bytes = await picker.read(picked);
-    const validated = validator.validate({
-      name: picked.name,
-      mimeType: picked.mimeType,
-      size: picked.size,
-      bytes,
-    });
-    const record = await store.save({
-      userId,
-      chatId,
-      bytes,
-      originalName: picked.name,
-      ...validated,
-    });
-    showToast(kind === "pdf" ? "PDF importado." : "Imagem importada.");
-    try {
-      await onImported?.(record);
-    } catch {
-      // A importação já foi persistida; a UI será atualizada no próximo refresh.
-    }
-    return record;
-  } catch (error) {
-    console.error("[nomande] Falha ao importar arquivo:", error);
-    showToast(error?.message || "Não foi possível importar o arquivo.");
-    return null;
-  }
-}
-```
-
-Observação: a causa real depende do `error.message`/console. No aparelho, o toast some rápido e não temos o console webview capturado nesse fluxo.
-
-### 3) Picker (dialog + leitura)
-
-`src-tauri/dist/js/core/media/filePicker.js`:
-
-```js
-const ACCEPT = Object.freeze({
-  image: "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp",
-  pdf: "application/pdf,.pdf",
-});
-
-function normalizeNativeSelection(selected) {
-  if (selected == null) return null;
-  const value = Array.isArray(selected) ? selected[0] : selected;
-  if (value == null) return null;
-  if (typeof value === "string") return { path: value, name: baseName(value) };
-  if (typeof value === "object") {
-    const path = value.path || value.file || value.uri || value.url || "";
-    if (!path) return null;
-    return {
-      path: String(path),
-      name: String(value.name || baseName(path)),
-      mimeType: String(value.mimeType || value.mime_type || ""),
-      size: Number.isFinite(Number(value.size)) ? Number(value.size) : null,
-    };
-  }
-  return null;
-}
-
-async function pick(kind) {
-  const run = invoke();
-  if (typeof run !== "function") return pickWithInput(kind);
-
-  const selected = await run("plugin:dialog|open", {
-    options: {
-      title: kind === "pdf" ? "Selecionar documento PDF" : "Selecionar imagem",
-      multiple: false,
-      directory: false,
-      filters: PICKER_FILTERS[kind] || [],
-    },
-  });
-  const normalized = normalizeNativeSelection(selected);
-  if (!normalized) return null;
-  const name = normalized.name || (kind === "pdf" ? "documento.pdf" : "imagem");
-  return {
-    source: "native",
-    path: normalized.path,
-    name,
-    mimeType: normalized.mimeType || mimeFromName(name),
-    size: normalized.size ?? null,
-  };
-}
-
-async function read(picked) {
-  if (!picked) return new Uint8Array(0);
-  if (picked.source === "file" && picked.file) {
-    return new Uint8Array(await picked.file.arrayBuffer());
-  }
-  if (typeof localFs?.readBytes === "function") {
-    return toBytes(await localFs.readBytes(picked.path));
-  }
-  if (typeof store?.readBytes === "function") return toBytes(await store.readBytes(picked.path));
-  return new Uint8Array(0);
-}
-```
-
-Pontos em aberto:
-
-- O formato real retornado pelo `plugin:dialog|open` no Android pode não ser o esperado.
-- `fileAccessMode: "copy"` foi removido no código atual (era ignorado no Android segundo docs do plugin), mas isso não resolve o problema por si só.
-- A leitura depende de `localFs.readBytes(path)` aceitar o caminho/URI retornado.
-
-### 4) Leitura/escrita FS
-
-`src-tauri/dist/js/core/media/localFs.js`:
-
-```js
-export function toBytes(value) {
-  if (value instanceof Uint8Array) return value;
-  if (Array.isArray(value)) return Uint8Array.from(value);
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  return new Uint8Array(0);
-}
-
-export function createLocalFs() {
-  async function readBytes(path) {
-    const fs = globalThis.__TAURI__?.fs;
-    if (typeof fs?.readFile === "function") {
-      return toBytes(await fs.readFile(String(path)));
-    }
-    const run = invoke();
-    if (typeof run !== "function") return new Uint8Array(0);
-    return toBytes(await run("plugin:fs|read_file", { path: String(path) }));
-  }
-
-  async function writeBytes(path, bytes) {
-    const data = toBytes(bytes);
-    const fs = globalThis.__TAURI__?.fs;
-    if (typeof fs?.writeFile === "function") {
-      return fs.writeFile(String(path), data);
-    }
-    const run = invoke();
-    if (typeof run !== "function") return;
-    return run("plugin:fs|write_file", data, {
-      headers: { path: encodeURIComponent(String(path)) },
-    });
-  }
-
-  return { readBytes, writeBytes };
-}
-```
-
-Pontos em aberto:
-
-- No device real, `__TAURI__.fs` pode existir mas ter comportamento diferente do esperado.
-- `readFile` do plugin FS no Android suporta `content://` via implementação nativa, mas isso depende do formato exato do path/URI e de como o WebView/Tauri passa o argumento.
-- O fallback de `writeBytes` usa header `path` (formato esperado pelo plugin FS v2).
-
-### 5) Store local (destino privado)
-
-`src-tauri/dist/js/core/media/localFileStore.js` (partes relevantes):
-
-```js
-function joinPath(...parts) {
-  const clean = parts
-    .map(part => String(part ?? "").replace(/\\/g, "/"))
-    .filter(part => part.length > 0);
-  if (clean.length === 0) return "";
-  // Preserva raiz absoluta do primeiro segmento (/data/... no Android, C:/... no Windows).
-  const first = clean[0].replace(/\/+$/g, "");
-  const rest = clean.slice(1).map(part => part.replace(/^\/+|\/+$/g, "")).filter(Boolean);
-  return [first, ...rest].join("/");
-}
-
-async function baseDir() {
-  const pathApi = globalThis.__TAURI__?.path;
-  if (typeof pathApi?.appLocalDataDir === "function") {
-    return pathApi.appLocalDataDir();
-  }
-  return "nomande-local";
-}
-
-async function ensureDir(userId, chatId) {
-  const run = invoke();
-  if (typeof run !== "function") return;
-  const base = await baseDir();
-  const dir = joinPath(
-    base,
-    "nomande",
-    "users",
-    safeSegment(userId),
-    "chats",
-    safeSegment(chatId),
-    "attachments"
-  );
-  await run("plugin:fs|mkdir", { path: dir, recursive: true });
-}
-
-async function save({ userId, chatId, bytes, ext, mimeType, sizeBytes, originalName, kind }) {
-  // ... valida limites ...
-  await ensureDir(owner, chatId);
-
-  const id = `att_${uid()}`;
-  const storagePath = `users/${safeSegment(owner)}/chats/${safeSegment(chatId)}/attachments/${id}.${ext}`;
-  // ...
-  const base = await baseDir();
-  const absolutePath = joinPath(base, "nomande", storagePath);
-  if (typeof run === "function") {
-    await localFs.writeBytes(absolutePath, data);
-  }
-  fileMemory.set(absolutePath, data);
-  records.push(record);
-  await writeManifest(owner, chatId, records);
-  return record;
-}
-```
-
-Pontos em aberto:
-
-- `appLocalDataDir()` pode retornar path com trailing slash ou formato inesperado.
-- `mkdir`/`write_file` podem falhar por permissão/caminho no device real.
-- `localFs.writeBytes()` usa `__TAURI__.fs.writeFile` quando disponível; esse caminho pode se comportar diferente do fallback de invoke.
-
-### 6) Validação
-
-`src-tauri/dist/js/core/media/mediaValidator.js` (partes relevantes):
-
-```js
-const TYPES = Object.freeze({
-  jpg: { kind: "image", signature: "jpeg", mime: "image/jpeg", limit: MEDIA_LIMITS.imageBytes },
-  jpeg: { kind: "image", signature: "jpeg", mime: "image/jpeg", limit: MEDIA_LIMITS.imageBytes },
-  png: { kind: "image", signature: "png", mime: "image/png", limit: MEDIA_LIMITS.imageBytes },
-  webp: { kind: "image", signature: "webp", mime: "image/webp", limit: MEDIA_LIMITS.imageBytes },
-  pdf: { kind: "pdf", signature: "pdf", mime: "application/pdf", limit: MEDIA_LIMITS.pdfBytes },
-});
-
-export function validateMedia({ name = "", mimeType = "", size = null, bytes = null } = {}) {
-  const ext = extensionFromName(name);
-  const typeByExt = ext ? TYPES[ext] : null;
-  if (ext && !typeByExt) {
-    throw new Error("Tipo não suportado. Use JPEG, PNG, WebP ou PDF.");
-  }
-
-  const data = byteArray(bytes);
-  const signature = detectSignature(data);
-  if (!signature) {
-    throw new Error("O conteúdo do arquivo não corresponde a uma imagem ou PDF suportado.");
-  }
-
-  if (typeByExt && signature !== typeByExt.signature) {
-    throw new Error("O conteúdo do arquivo não corresponde ao tipo informado.");
-  }
-
-  const resolved = typeByExt
-    ? { ...typeByExt, ext }
-    : SIGNATURE_TO_TYPE[signature];
-  if (!resolved) {
-    throw new Error("Tipo não suportado. Use JPEG, PNG, WebP ou PDF.");
-  }
-
-  const declaredMime = normalizeMime(mimeType);
-  if (declaredMime && declaredMime !== resolved.mime) {
-    throw new Error("O tipo informado pelo aparelho não corresponde ao arquivo.");
-  }
-  // ... limite de tamanho ...
-}
-```
-
-Pontos em aberto:
-
-- Se a leitura retornar bytes vazios/errados, cai aqui.
-- Se o picker retornar MIME incompatível, cai aqui.
-- Para nome sem extensão, a assinatura deveria salvar (foi a intenção da F7.13).
-
-## Wiring/composição
-
-`src-tauri/dist/js/main.js`:
-
-```js
-const localFs = createLocalFs();
-const localFileStore = createLocalFileStore({ getUserId: () => currentUid, fs: localFs });
-const filePicker = createFilePicker({ store: localFileStore, fs: localFs });
 actions.chatAttachments = createAttachmentActions({
   picker: filePicker,
   validator: { validate: validateMedia },
@@ -406,125 +83,158 @@ actions.chatAttachments = createAttachmentActions({
     await screens.chats?.refreshAppearance?.(record?.chatId);
   },
 });
-actions.chatAppearance = createChatAppearanceActions({
-  store: localFileStore,
-  getUserId: () => currentUid,
-  onChanged: () => {
-    const chatId = nav.current().params?.chatId || null;
-    screens.chat?.refreshAppearance?.();
-    screens.chats?.refreshAppearance?.(chatId);
-  },
-  importImage: () => actions.chatAttachments.importSelected("image"),
+```
+
+Risco a confirmar: `getChatId()` depende de `nav.current().params?.chatId` no momento da importação.
+
+### UI do menu de anexos
+
+`src-tauri/dist/js/ui/overlays/attachments.js`
+
+```js
+function choose(kind, event, chatId) {
+  Promise.resolve(actions.chatAttachments.importSelected(kind))
+    .catch(() => {
+      // A action já mostra o erro ao usuário; aqui só garantimos o retorno.
+    })
+    .finally(() => nav.dispatch(event, { chatId }));
+}
+```
+
+- O import é disparado e, ao final, navega com `importImage/importPdf` para o estado `chat`.
+- `chatId` é capturado no `onEnter` (`attachChatId`), mas `importSelected()` usa `getChatId()` interno (não recebe o `chatId` capturado).
+
+### Carregamento/renderização no chat
+
+`src-tauri/dist/js/screens/chatScreen.js`
+
+```js
+async function loadAttachments() {
+  let loaded = [];
+  if (chatId) {
+    try {
+      loaded = await actions.chatAttachments.list(chatId);
+    } catch {
+      loaded = [];
+    }
+  }
+  if (!Array.isArray(loaded)) loaded = [];
+  const changed = !sameAttachments(attachments, loaded);
+  attachments = loaded;
+  return changed;
+}
+
+async function refreshAttachments(options = {}) {
+  const changed = await loadAttachments();
+  // Evita redesenhar sem necessidade...
+  if (changed) renderMessages(options);
+}
+```
+
+Observações:
+- `sameAttachments()` compara `size_bytes/created_at` (snake_case), mas o store salva `sizeBytes/createdAt` (camelCase). Isso não impede o primeiro render (mudança de length), mas é inconsistência de contrato.
+- `onEnter()` chama `renderMessages()` e depois `refreshAttachments({ preserveScroll: true })`.
+- O chat usa `attachments` em memória; não há persistência dos anexos no storage de mensagens.
+
+### Render da timeline
+
+`src-tauri/dist/js/screens/chat/messagesView.js`
+
+```js
+const attachments = Array.isArray(input?.attachments) ? input.attachments : [];
+const merged = [...messages.map(...), ...attachments.map((attachment, index) => ({ ...attachment, type: "attachment", _order: messages.length + index }))];
+// Sem anexos, mantém a ordem original das notas...
+if (attachments.length === 0) return merged;
+merged.sort((a, b) => {
+  const ta = Date.parse(itemTime(a)) || 0;
+  const tb = Date.parse(itemTime(b)) || 0;
+  if (ta !== tb) return ta - tb;
+  return a._order - b._order;
 });
 ```
 
-## Configuração Tauri relevante
+E o card:
 
-`src-tauri/tauri.conf.json`:
-
-```json
-"app": {
-  "withGlobalTauri": true,
-  "security": {
-    "csp": "default-src 'self'; img-src 'self' data: blob: asset: https:; media-src 'self' blob: asset:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co"
-  }
+```js
+function renderAttachment(item) {
+  const kind = item.kind === "image" ? "image" : "pdf";
+  return `
+    <div class="message-bubble own attachment-bubble" data-attachment-id="..." data-attachment-kind="...">
+      <div class="attachment-card"> ... ${name} ... ${label} ${size} ... </div>
+      <div class="message-meta"><span class="message-time">${formatTime(itemTime(item))}</span></div>
+    </div>`;
 }
 ```
 
-`src-tauri/capabilities/default.json`:
+Observações:
+- A timeline só mostra anexos se `list()` retornar itens e `renderMessages()` receber `attachments`.
+- O anexo é renderizado como bolha/card (não como texto Markdown em `messages[]`), o que é compatível com a regra “`messages[].content` permanece Markdown puro”.
+- Para o usuário isso equivale a “aparecer no chat como nota/item”, mas tecnicamente é um card de anexo separado.
 
-```json
-{
-  "identifier": "default",
-  "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "core:path:default",
-    "dialog:default",
-    "deep-link:default",
-    "opener:default",
-    "keyring-store:default",
-    "share:default",
-    "fs:default",
-    "fs:allow-read-file",
-    {
-      "identifier": "fs:allow-write-file",
-      "allow": [{ "path": "$APPLOCALDATA/nomande/**/*" }]
-    },
-    {
-      "identifier": "fs:allow-mkdir",
-      "allow": [{ "path": "$APPLOCALDATA/nomande/**/*" }]
-    }
-  ]
-}
-```
+## Hipóteses principais (ordenadas pelo novo sintoma)
 
-`src-tauri/src/lib.rs`:
+1. **A importação do anexo salva, mas o refresh da timeline não exibe o item.**
+   - `onImported` chama `refreshAttachments`, mas pode haver condição de corrida com a navegação `attachMenu -> chat` (`onEnter` também carrega). Precisa confirmar pelos logs `store.saved` / `ui.refreshed`.
 
-```rust
-pub fn run() {
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_share::init())
-        .plugin(tauri_plugin_keyring_store::init());
-    ...
-}
-```
+2. **`list()` não retorna o anexo recém-salvo no contexto do chat.**
+   - Diferença de `chatId`/`userId` entre save e list; ou leitura de manifesto falhando após escrita (menos provável porque aparência funciona e save atualiza memória).
 
-`src-tauri/Cargo.toml` inclui `tauri-plugin-dialog = "2"` e `tauri-plugin-fs = "2"`.
+3. **Anexo é salvo com metadados em formato que não bate com a renderização/filtro.**
+   - Campos esperados pela UI: `id`, `kind`, `originalName`, `sizeBytes`, `createdAt/created_at`. O store salva esses campos; parece ok. `sameAttachments` usa campos snake_case (inconsistência menor).
 
-## Hipóteses principais (para investigar separadamente)
+4. **O item entra na lista mas não aparece visualmente.**
+   - CSS/posição/overflow/ordenação; improvável, mas verificável com contagem de `.attachment-bubble` no DOM.
 
-1. **`plugin:dialog|open` retorna formato não tratado no Android real**  
-   Ex.: objeto/shape diferente, array em algum caso, URI em campo inesperado, ou string vazia.
+5. **PDF específico falha antes do save, imagem salva mas não renderiza.**
+   - Usuário reportou fotos e PDFs; avatar/fundo confirmam imagem. É preciso separar: toast “PDF importado.” apareceu? há log `store.saved` para PDF?
 
-2. **Leitura do URI `content://` falha no device**  
-   `__TAURI__.fs.readFile(path)` pode não aceitar o URI retornado pelo picker; ou o invoke cru de `plugin:fs|read_file` pode falhar para esse URI específico. O plugin FS Android suporta content URI internamente, mas o formato/encoding do argumento pode estar incompatível.
+## Instrumentação disponível (build já instalada)
 
-3. **`mkdir`/`write_file` no destino privado falha no device**  
-   Mesmo com `joinPath` corrigido, pode haver problema de permissão/escopo/path real (`appLocalDataDir()` retornando valor com formato inesperado), ou o plugin exigindo caminho em formato específico.
+A build `3770cb5` instalada no aparelho inclui diagnóstico:
 
-4. **`__TAURI__.fs.writeFile`/`readFile` existe mas falha silenciosamente/lança erro diferente**  
-   O código prefere a API oficial (`__TAURI__.fs`) antes do fallback invoke. Pode valer testar forçando só invoke ou só API oficial.
+- Console/log: `[nomande][media][<id>][<etapa>] ...`
+- Estado global: `globalThis.__nomandeMediaDebug` (`lastImport`, `lastError`, `logs`)
+- Menu de anexos:
+  - **Diagnosticar armazenamento (teste)**: probe write/read/remove em `$APPLOCALDATA/nomande/...`
+  - **Ver último erro de importação**: mostra etapa/mensagem do último erro
+- Toast de falha: `Importação falhou (<etapa>): <mensagem>` (8s)
 
-5. **Validação rejeita por MIME declarado vazio/conflitante**  
-   Pouco provável após F7.13, mas possível se o picker fornecer MIME inesperado.
+Etapas esperadas no sucesso de anexo:
+`start -> precondition.ok -> picker.open/result/normalized -> read.start/done -> validate.start/ok -> store.paths/mkdir/write/manifest -> store.saved -> ui.refreshed -> done`
 
-6. **O erro real está sendo engolido pelo toast curto**  
-   Hoje só há `console.error` + toast de 2,5s. Sem capturar console/webview logs, a causa exata fica invisível.
+## O que coletar no próximo teste físico (mínimo)
 
-## Pontos práticos para depurar no aparelho
+1. Abrir conversa de teste.
+2. Importar **uma foto** pelo menu de anexos.
+3. Observar se apareceu toast “Imagem importada.”.
+4. Se não aparecer card no chat, abrir menu de anexos → **Ver último erro de importação**.
+5. Capturar `globalThis.__nomandeMediaDebug.lastImport`/`lastError` (via inspeção WebView) e/ou `adb logcat` filtrando `nomande`.
+6. Repetir com **um PDF**.
+7. Abrir **Arquivos da conversa** (biblioteca) e verificar se o item está listado.
+8. Reabrir a conversa/app e verificar persistência.
 
-- Capturar console da WebView (Chrome inspect / `adb logcat` com mensagens JS) para ver `[nomande] Falha ao importar arquivo: ...`.
-- Exibir temporariamente `error.message + error.stack` na UI (toast longo ou modal de debug).
-- Testar isoladamente:
-  - retorno do `plugin:dialog|open` (logar JSON do valor selecionado);
-  - leitura de bytes do URI selecionado (tamanho/primeiros bytes);
-  - `appLocalDataDir()` real;
-  - `mkdir` + `write_file` de um arquivo pequeno em `$APPLOCALDATA/nomande/...`.
-- Confirmar se o URI selecionado começa com `content://` e se o plugin FS consegue lê-lo diretamente.
-- Testar com `__TAURI__.fs.readFile` desabilitado (forçar fallback invoke) e vice-versa.
+Isso responde rapidamente:
+- save aconteceu? (`store.saved`)
+- refresh rodou? (`ui.refreshed`/`ui.refresh_failed`)
+- item está no manifesto/lista? (biblioteca)
+- falha é de exibição na timeline ou de persistência/listagem.
 
-## Arquivos mais relevantes
+## Arquivos relevantes
 
-- `src-tauri/dist/js/core/media/filePicker.js`
-- `src-tauri/dist/js/core/media/localFs.js`
-- `src-tauri/dist/js/core/media/localFileStore.js`
-- `src-tauri/dist/js/core/media/mediaValidator.js`
-- `src-tauri/dist/js/actions/chatAttachments.js`
-- `src-tauri/dist/js/ui/appearanceSheet.js`
-- `src-tauri/dist/js/ui/overlays/appearance.js`
-- `src-tauri/dist/js/ui/overlays/attachments.js`
-- `src-tauri/dist/js/main.js`
-- `src-tauri/capabilities/default.json`
-- `src-tauri/tauri.conf.json`
-- `src-tauri/src/lib.rs`
-- `src-tauri/Cargo.toml`
-- `tests/ui-flows.test.mjs`
+- `src-tauri/dist/js/actions/chatAttachments.js` — importação, toast, refresh, diagnóstico
+- `src-tauri/dist/js/core/media/filePicker.js` — picker SAF/dialog + leitura
+- `src-tauri/dist/js/core/media/localFs.js` — read/write/mkdir/exists/remove com fallback
+- `src-tauri/dist/js/core/media/localFileStore.js` — baseDir/joinPath/manifest/save/list
+- `src-tauri/dist/js/core/media/mediaValidator.js` — validação por assinatura
+- `src-tauri/dist/js/core/media/mediaDebug.js` — logs por tentativa
+- `src-tauri/dist/js/ui/overlays/attachments.js` — menu anexos/biblioteca/diagnóstico
+- `src-tauri/dist/js/screens/chatScreen.js` — load/refresh/render de anexos
+- `src-tauri/dist/js/screens/chat/messagesView.js` — merge/render de cards de anexo
+- `src-tauri/dist/js/main.js` — wiring de actions/screens
+- `src-tauri/dist/js/flows/appFlow.js` — transição `attachMenu -> chat`
+- `src-tauri/capabilities/default.json` — permissões FS/dialog
+- `tests/ui-flows.test.mjs` — cobertura headless (não reproduz Android real)
 
-## Observação importante
+## Conclusão prática
 
-O ambiente de teste headless passou, mas ele não reproduz o Android real. O problema atual precisa de diagnóstico com o runtime Tauri/Android real (Photo Picker + `content://` + FS plugin + permissões + path real do app).
+A falha original de importação no Android (path/protocolo FS/SAF) foi mitigada para o fluxo de imagem: **perfil/fundo funcionam no aparelho**. O problema remanescente está no **caminho de anexos como itens da conversa** (não aparecem na timeline). O próximo passo é usar a instrumentação já instalada para confirmar se o anexo foi salvo (`store.saved`) e se a UI foi atualizada (`ui.refreshed`), então corrigir a causa comprovada (listagem, refresh, render ou navegação).
