@@ -2853,20 +2853,76 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 **Sintoma (2026-12-22):** depois do APK `177fd8a`, nenhuma foto/PDF é importada em **nenhuma** função nova (foto de perfil, fundo, anexo imagem, anexo PDF). O seletor abre e retorna, mas a cópia privada falha.
 **Diagnóstico principal:** `localFileStore.joinPath()` remove a barra inicial de todos os segmentos; ao receber `baseDir()` absoluto (`/data/user/0/com.nomande.app/files` no Android), o path final perde o `/` inicial e vira relativo (`data/user/0/...`). Isso quebra `mkdir/read_file/write_file` para manifesto, `appearance.json` e binários. As permissões de FS estão escopadas em `$APPLOCALDATA/nomande/**/*`, então o path precisa resolver dentro do app-local-data real.
 
-- [ ] Confirmar o diagnóstico no código: revisar `joinPath()`/`baseDir()`/`manifestPath()`/`appearancePath()`/`ensureDir()`/`save()`/`readAttachment()` em `src-tauri/dist/js/core/media/localFileStore.js`.
-- [ ] Corrigir `joinPath()` para preservar raiz absoluta (Unix `/...`; Windows drive `C:\...`), sem remover o prefixo do primeiro segmento.
-- [ ] Garantir que os paths gerados para `manifest.json`, `appearance.json` e binários permaneçam dentro de `$APPLOCALDATA/nomande/...` e passem no escopo de capabilities.
-- [ ] Revisar `localFs.readBytes()`/`writeBytes()` apenas para compatibilidade de path (sem mudar protocolo FS correto da F7.13).
-- [ ] Atualizar testes headless para exigir caminho absoluto esperado no mock Android (`/data/user/0/com.nomande.app/files/nomande/users/...`) em vez de aceitar sufixo relativo.
-- [ ] Adicionar regressão cobrindo escrita/leitura de `manifest.json` e `appearance.json` com base absoluta.
-- [ ] (Defensivo) melhorar feedback de erro na importação para não esconder a causa real atrás de toast curto (log/console + mensagem acionável).
-- [ ] Rodar `npm test` e `npm run check:imports`.
-- [ ] Buildar APK release e instalar no Galaxy A05 via ADB (`adb install -r`), somente com porta confirmada.
+- [x] Confirmar o diagnóstico no código: revisar `joinPath()`/`baseDir()`/`manifestPath()`/`appearancePath()`/`ensureDir()`/`save()`/`readAttachment()` em `src-tauri/dist/js/core/media/localFileStore.js`.
+- [x] Corrigir `joinPath()` para preservar raiz absoluta (Unix `/...`; Windows drive `C:\...`), sem remover o prefixo do primeiro segmento.
+- [x] Garantir que os paths gerados para `manifest.json`, `appearance.json` e binários permaneçam dentro de `$APPLOCALDATA/nomande/...` e passem no escopo de capabilities.
+- [x] Revisar `localFs.readBytes()`/`writeBytes()` apenas para compatibilidade de path (sem mudar protocolo FS correto da F7.13).
+- [x] Atualizar testes headless para exigir caminho absoluto esperado no mock Android (`/data/user/0/com.nomande.app/files/nomande/users/...`) em vez de aceitar sufixo relativo.
+- [x] Adicionar regressão cobrindo escrita de `manifest.json` com base absoluta no fluxo de importação.
+- [x] (Defensivo) melhorar feedback de erro na importação para não esconder a causa real atrás de toast curto (`console.error` com contexto).
+- [x] Rodar `npm test` (**104/104**) e `npm run check:imports` (**83 arquivos, 0 violações**).
+- [x] Buildar APK release e instalar no Galaxy A05 via ADB (`192.168.0.6:41011`, `install -r`, Success); app aberto.
 - [ ] Validar no aparelho: foto de perfil, fundo, anexo imagem, anexo PDF, biblioteca, cancelamento, original movido/apagado e reinício.
 - [ ] Atualizar F7.1/F7.2/F7.11/F7.13 com o resultado físico real.
 - [ ] Commit/push somente com pedido explícito. Nenhuma migration (`0003`/`0004`) aplicada.
 
-### 7.6 Critérios de aceite
+#### F7.15 — Plano de diagnóstico/correção da importação no Android real (foto/PDF)
+
+**Status:** 📋 planejado (aguardando execução).
+**Objetivo:** encontrar a etapa exata da falha (seleção → normalização → leitura de bytes → validação → mkdir/escrita → manifesto → UI) e corrigir a causa comprovada, sem refatorar mídia/sync antes da importação básica funcionar.
+**Regra:** preservar alterações locais da F7.14 (não descartar/resetar/checkout destrutivo); não criar commit de código sem autorização; não aplicar `0003`/`0004`.
+
+##### Fase 1 — Preparar ambiente (estado conhecido)
+- [ ] Registrar estado: `git status --short`, `git branch --show-current`, `git log -1 --oneline`, `git diff --check`.
+- [ ] Confirmar que F7.14 local está presente (não descartar).
+- [ ] Rodar baseline: `npm test` e `npm run check:imports`; registrar resultado.
+- [ ] Conferir versões dos plugins Tauri instalados (dialog/fs/path).
+
+##### Fase 2 — Instrumentar fluxo (1 id por tentativa)
+- [ ] Logar seleção: tipo (imagem/PDF), retorno bruto do dialog, cancelamento, campos presentes.
+- [ ] Logar normalização: tipo JS, campo usado como path/URI, prefixo (`content://`?), nome, MIME, tamanho.
+- [ ] Logar leitura: API usada (`__TAURI__.fs.readFile` vs `plugin:fs|read_file`), bytes/tipo retornado, erro+stack.
+- [ ] Logar validação: extensão, assinatura, MIME normalizado, motivo de rejeição.
+- [ ] Logar armazenamento: `appLocalDataDir()`, caminho absoluto, mkdir, escrita, tamanho escrito.
+- [ ] Logar persistência/UI: manifesto, id do anexo, caminho interno, refresh da UI.
+- [ ] Não esconder erro com `catch` vazio; propagar de forma controlada com etapa que falhou. Não logar binários/tokens/dados pessoais.
+
+##### Fase 3 — Isolar seletor nativo (Photo Picker/SAF)
+- [ ] Testar JPEG, PNG, PDF, cancelamento e provedor alternativo.
+- [ ] Confirmar forma real do retorno (string/objeto), campo (`path/uri/file`), `content://`, nome/MIME/tamanho.
+- [ ] Corrigir normalização só se a referência não for compatível com leitura.
+
+##### Fase 4 — Isolar leitura de bytes
+- [ ] Testar isoladamente `__TAURI__.fs.readFile` e `plugin:fs|read_file` (um por vez).
+- [ ] Confirmar bytes válidos (tamanho, `Uint8Array`/`ArrayBuffer`, assinatura JPEG/PNG/PDF).
+- [ ] Se falhar, investigar tratamento de `content://`, permissões e implementação nativa (sem mudar validação antes).
+
+##### Fase 5 — Isolar escrita no armazenamento privado
+- [ ] Teste independente (sem picker): criar bytes pequenos em memória, `appLocalDataDir()`, mkdir, write, read-back, comparar, remover.
+- [ ] Comparar `__TAURI__.fs.writeFile` vs `plugin:fs|write_file`.
+- [ ] Confirmar caminho absoluto, capability `$APPLOCALDATA/nomande/**/*`, existência real e conteúdo idêntico.
+
+##### Fase 6 — Isolar validação
+- [ ] Testar JPEG/PNG/WebP/PDF válidos; extensão incompatível; MIME vazio/incorreto; vazio; acima do limite.
+- [ ] Aceitar arquivo válido pela assinatura real; rejeitar inválido com mensagem específica (sem afrouxar segurança).
+
+##### Fase 7 — Corrigir causa comprovada (uma variável por vez)
+- [ ] Reproduzir falha → evidência → teste/regressão → correção mínima no componente responsável → suíte → teste físico.
+- [ ] Hipóteses a confirmar com evidência: retorno do dialog, leitura `content://`, mkdir, escrita, incompatibilidade API FS oficial vs invoke, validação, erro oculto.
+
+##### Fase 8 — Teste físico completo (Galaxy A05, porta ADB confirmada antes)
+- [ ] Foto: importar, ver na biblioteca, reiniciar app, confirmar persistência.
+- [ ] PDF: importar, ver na biblioteca, reiniciar app, confirmar persistência.
+- [ ] Personalização: usar imagem como avatar/fundo/reutilizar; sem cópia física desnecessária.
+- [ ] Erros: cancelar, arquivo inválido, grande demais, falha de escrita; nenhuma operação incompleta aparece como concluída.
+
+##### Fase 9 — Regressão
+- [ ] `npm test`, `npm run check:imports`, `git diff --check`.
+- [ ] Confirmar intactos: notas Markdown, fixadas, encaminhamento, teclado, offline, isolamento entre contas, backup/export/import.
+
+##### Critérios de encerramento / entregáveis
+- [ ] Seletor abre; foto e PDF importam; leitura/escrita privada ok; metadados persistem; sobrevive a reinício; biblioteca/perfil/fundo ok; erros claros; suíte verde; validação física Galaxy A05 aprovada.
+- [ ] Entregar: causa raiz, arquivo/função, evidência, correção, arquivos modificados, resultados automatizados/físicos, pendências.
 
 ### 7.6 Critérios de aceite
 
