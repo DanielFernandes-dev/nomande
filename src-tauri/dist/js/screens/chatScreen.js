@@ -3,6 +3,7 @@ import { openExternal } from "../core/openExternal.js";
 import { shareText } from "../core/share.js";
 import { showToast } from "../core/toast.js";
 import { createViewportManager } from "../core/viewportManager.js";
+import { logMedia } from "../core/media/mediaDebug.js";
 import { createComposer } from "./chat/composer.js";
 import { createMessagesView } from "./chat/messagesView.js";
 import { createPinnedBar } from "./chat/pinnedBar.js";
@@ -54,6 +55,17 @@ export function chatScreen({ storage, actions, nav }) {
     beforeOverlay: () => composer.blur(),
     getPinnedIds: () =>
       new Set(actions.pins.list(chatId).map(pin => pin.message_id)),
+    getAttachmentUrl: attachment =>
+      actions.chatAttachments.getUrl(chatId, attachment),
+    onOpenAttachment: ({ attachmentId, kind }) => {
+      if (!chatId || !attachmentId) return;
+      composer.blur();
+      if (kind === "pdf") {
+        void actions.chatAttachments.openPdf(chatId, attachmentId);
+        return;
+      }
+      nav.dispatch("openAttachmentViewer", { chatId, attachmentId, kind: "image" });
+    },
   });
 
   const pinnedBar = createPinnedBar({
@@ -140,9 +152,11 @@ export function chatScreen({ storage, actions, nav }) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     return a.every((item, index) => {
       const other = b[index];
-      return item?.id === other?.id &&
-        item?.size_bytes === other?.size_bytes &&
-        item?.created_at === other?.created_at;
+      const sizeA = item?.sizeBytes ?? item?.size_bytes;
+      const sizeB = other?.sizeBytes ?? other?.size_bytes;
+      const timeA = item?.createdAt ?? item?.created_at ?? item?.updatedAt ?? item?.updated_at;
+      const timeB = other?.createdAt ?? other?.created_at ?? other?.updatedAt ?? other?.updated_at;
+      return item?.id === other?.id && sizeA === sizeB && timeA === timeB && item?.kind === other?.kind;
     });
   }
 
@@ -170,7 +184,10 @@ export function chatScreen({ storage, actions, nav }) {
     const changed = await loadAttachments();
     // Evita redesenhar sem necessidade: isso apagaria o destaque de "ir para
     // nota" e disputaria a rolagem preservada pelo fluxo de paginação.
-    if (changed) renderMessages(options);
+    if (changed) {
+      logMedia(null, "ui.render", { chatId, attachments: attachments.length, messages: storage.getMessages(chatId).length });
+      renderMessages(options);
+    }
   }
 
   function updateSelectionBar(ids = messages.selectedIds()) {
@@ -452,6 +469,7 @@ export function chatScreen({ storage, actions, nav }) {
       headerAvatar.style.backgroundImage = "";
       headerAvatar.classList.remove("has-image");
       headerAvatar.textContent = "";
+      actions.chatAttachments.revokeUrls?.();
       chatId = null;
       chatName = "";
       detail.classList.add("hidden");

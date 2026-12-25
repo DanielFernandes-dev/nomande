@@ -1,6 +1,7 @@
 import { formatTime, escapeHtml } from "../../core/dom.js";
 import { render } from "../../core/markdown/markdownRenderer.js";
 import { attachLongPress } from "../../ui/longPress.js";
+import { getAttachmentUrlGeneration } from "../../core/media/attachmentUrls.js";
 
 function escapeAttr(value) {
   return String(value ?? "")
@@ -51,6 +52,8 @@ export function createMessagesView({
   onSelectionChange = () => {},
   beforeOverlay = () => {},
   getPinnedIds = () => new Set(),
+  getAttachmentUrl = null,
+  onOpenAttachment = null,
 }) {
   const windows = new Map();
   let windowSize = pageSize;
@@ -59,6 +62,7 @@ export function createMessagesView({
   let selectionMode = "share";
   const selected = new Set();
   let highlightTimer = null;
+  let previewGeneration = 0;
 
   function emitSelection() {
     onSelectionChange([...selected]);
@@ -93,6 +97,14 @@ export function createMessagesView({
           chatId: getChatId(),
           messageId: button.dataset.msgId,
         });
+      });
+    });
+
+    container.querySelectorAll("[data-open-attachment]").forEach(button => {
+      button.addEventListener("click", () => {
+        const id = button.dataset.openAttachment;
+        const kind = button.dataset.attachmentKind || "file";
+        onOpenAttachment?.({ chatId: getChatId(), attachmentId: id, kind });
       });
     });
 
@@ -152,28 +164,99 @@ export function createMessagesView({
     return merged;
   }
 
-  function renderAttachment(item, { pinnedIds }) {
-    const name = escapeHtml(item.originalName || "Arquivo");
-    const size = escapeHtml(formatBytes(item.sizeBytes));
+  function renderAttachment(item) {
+    const name = escapeHtml(item.originalName || item.original_name || "Arquivo");
+    const size = escapeHtml(formatBytes(item.sizeBytes ?? item.size_bytes));
     const time = formatTime(itemTime(item));
     const kind = item.kind === "image" ? "image" : "pdf";
     const icon = kind === "image"
       ? `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>`
       : `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`;
     const label = kind === "image" ? "Imagem" : "PDF";
+    const media = kind === "image"
+      ? `<button type="button" class="attachment-media-btn" data-open-attachment="${escapeAttr(item.id)}" data-attachment-kind="image" aria-label="Abrir imagem ${name}">
+           <div class="attachment-preview-loading" data-attachment-preview="${escapeAttr(item.id)}">Carregando imagem…</div>
+           <img class="attachment-preview hidden" data-attachment-img="${escapeAttr(item.id)}" alt="${name}" decoding="async" />
+         </button>`
+      : `<button type="button" class="attachment-doc-btn" data-open-attachment="${escapeAttr(item.id)}" data-attachment-kind="pdf" aria-label="Abrir PDF ${name}">
+           <div class="attachment-card">
+             <div class="attachment-icon" aria-hidden="true">${icon}</div>
+             <div class="attachment-body">
+               <div class="attachment-name">${name}</div>
+               <div class="attachment-kind">${label}${size ? ` • ${size}` : ""}</div>
+             </div>
+             <div class="attachment-open-label">Abrir</div>
+           </div>
+         </button>`;
     return `
-        <div class="message-bubble own attachment-bubble" data-attachment-id="${escapeAttr(item.id)}" data-attachment-kind="${escapeAttr(kind)}">
-          <div class="attachment-card">
+        <div class="message-bubble own attachment-bubble ${kind === "image" ? "attachment-image" : "attachment-doc"}" data-attachment-id="${escapeAttr(item.id)}" data-attachment-kind="${escapeAttr(kind)}">
+          ${kind === "image" ? `
+          <div class="attachment-card attachment-card-compact">
             <div class="attachment-icon" aria-hidden="true">${icon}</div>
             <div class="attachment-body">
               <div class="attachment-name">${name}</div>
               <div class="attachment-kind">${label}${size ? ` • ${size}` : ""}</div>
             </div>
-          </div>
+          </div>` : ""}
+          ${media}
           <div class="message-meta">
-            <span class="message-time">${formatTime(itemTime(item))}</span>
+            <span class="message-time">${time}</span>
           </div>
         </div>`;
+  }
+
+  async function hydrateAttachmentPreviews(items) {
+    if (typeof getAttachmentUrl !== "function") return;
+    const token = ++previewGeneration;
+    for (const item of items) {
+      if (item?.kind !== "image" || !item?.id) continue;
+      const img = container.querySelector(`[data-attachment-img="${CSS.escape(item.id)}"]`);
+      const loading = container.querySelector(`[data-attachment-preview="${CSS.escape(item.id)}"]`);
+      if (!img || img.dataset.loaded === "1") continue;
+      img.dataset.loaded = "1";
+      const urlGeneration = getAttachmentUrlGeneration();
+      try {
+        const url = await getAttachmentUrl(item);
+        if (
+          token !== previewGeneration ||
+          urlGeneration !== getAttachmentUrlGeneration() ||
+          !img.isConnected
+        ) continue;
+        if (!url) {
+          img.dataset.loaded = "";
+          if (loading) {
+            loading.textContent = "Arquivo indisponível.";
+            loading.classList.remove("hidden");
+          }
+          continue;
+        }
+        img.onload = () => {
+          if (token !== previewGeneration || !img.isConnected) return;
+          img.classList.remove("hidden");
+          loading?.classList.add("hidden");
+        };
+        img.onerror = () => {
+          if (token !== previewGeneration || !img.isConnected) return;
+          img.dataset.loaded = "";
+          if (loading) {
+            loading.textContent = "Não foi possível abrir esta imagem.";
+            loading.classList.remove("hidden");
+          }
+        };
+        img.src = url;
+        if (img.complete && img.naturalWidth > 0) {
+          img.classList.remove("hidden");
+          loading?.classList.add("hidden");
+        }
+      } catch {
+        if (token !== previewGeneration || !img.isConnected) continue;
+        img.dataset.loaded = "";
+        if (loading) {
+          loading.textContent = "Não foi possível carregar esta imagem.";
+          loading.classList.remove("hidden");
+        }
+      }
+    }
   }
 
   function renderMessages(
@@ -203,7 +286,7 @@ export function createMessagesView({
       older +
       visible
         .map(item => {
-          if (isAttachment(item)) return renderAttachment(item, { pinnedIds });
+          if (isAttachment(item)) return renderAttachment(item);
           const message = item;
           const isPinned = pinnedIds.has(message.id);
           const isSelected =
@@ -259,6 +342,7 @@ export function createMessagesView({
     }
 
     bindActions();
+    hydrateAttachmentPreviews(visible.filter(isAttachment));
 
     if (preserveScroll) {
       container.scrollTop = previousTop + (container.scrollHeight - previousHeight);

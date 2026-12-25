@@ -88,7 +88,11 @@ actions.chatAttachments = createAttachmentActions({
   validator: { validate: validateMedia },
   store: localFileStore,
   getUserId: () => currentUid,
-  getChatId: () => nav.current().params?.chatId || null,
+  getChatId: () =>
+    nav.current().params?.chatId ||
+    [...nav.current().history].reverse().find(frame => frame.node === "chat")?.params?.chatId ||
+    null,
+  nav,
   onImported: async record => {
     await screens.chat?.refreshAttachments?.({ preserveScroll: true });
     await screens.chats?.refreshAppearance?.(record?.chatId);
@@ -234,6 +238,7 @@ async function logout({ discardPending = false } = {}) {
     }
   }
 
+  actions.chatAttachments.revokeUrls?.();
   currentUid = null;
   storage.setNamespace(null);
   sync = null;

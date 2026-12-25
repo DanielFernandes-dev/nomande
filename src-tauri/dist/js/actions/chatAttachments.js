@@ -1,9 +1,10 @@
 import { showToast } from "../core/toast.js";
 import { createMediaAttempt, logMedia, mediaError } from "../core/media/mediaDebug.js";
+import { getAttachmentObjectUrl, revokeAttachmentUrls } from "../core/media/attachmentUrls.js";
 
-// F7.1/F7.3: selecionar, validar e copiar para o armazenamento privado.
-// Metadados ficam em manifesto local (fora do localStorage/outbox); os bytes
-// ficam só no armazenamento privado do app.
+// F7.1/F7.3/F7.16: selecionar, validar, copiar para o armazenamento privado e
+// recuperar bytes/URLs para exibir anexos na timeline. Metadados ficam em
+// manifesto local (fora do localStorage/outbox); os bytes ficam só no privado.
 
 function shortMessage(error) {
   const msg = error?.message || String(error || "Erro desconhecido");
@@ -17,27 +18,31 @@ export function createAttachmentActions({
   getUserId,
   getChatId,
   onImported,
+  nav,
 }) {
   async function list(chatId = getChatId?.()) {
     const userId = getUserId?.();
     if (!userId || !chatId) return [];
     try {
-      return await store.list(userId, chatId);
-    } catch {
+      const records = await store.list(userId, chatId);
+      logMedia(null, "ui.list", { chatId, count: Array.isArray(records) ? records.length : 0 });
+      return records;
+    } catch (error) {
+      logMedia(null, "ui.list.failed", { chatId, message: error?.message || String(error) }, "warn");
       return [];
     }
   }
 
-  async function importSelected(kind) {
+  async function importSelected(kind, explicitChatId = null) {
     const ctx = createMediaAttempt(kind);
-    const chatId = getChatId?.();
+    const chatId = explicitChatId || getChatId?.();
     const userId = getUserId?.();
     if (!chatId || !userId) {
       logMedia(ctx, "precondition.missing_context", { hasChatId: !!chatId, hasUserId: !!userId }, "error");
       showToast("Abra uma conversa antes de anexar arquivos.");
       return null;
     }
-    logMedia(ctx, "precondition.ok", { chatId, kind });
+    logMedia(ctx, "precondition.ok", { chatId, explicitChatId: !!explicitChatId, kind });
 
     let picked;
     try {
@@ -72,11 +77,11 @@ export function createAttachmentActions({
         ...validated,
         ctx,
       });
-      logMedia(ctx, "store.saved", { id: record?.id, storagePath: record?.storagePath, sizeBytes: record?.sizeBytes });
+      logMedia(ctx, "store.saved", { id: record?.id, chatId: record?.chatId, storagePath: record?.storagePath, sizeBytes: record?.sizeBytes });
       showToast(kind === "pdf" ? "PDF importado." : "Imagem importada.");
       try {
         await onImported?.(record);
-        logMedia(ctx, "ui.refreshed", { id: record?.id });
+        logMedia(ctx, "ui.refreshed", { id: record?.id, chatId: record?.chatId });
       } catch (error) {
         logMedia(ctx, "ui.refresh_failed", { message: error?.message || String(error) }, "error");
         // A importação já foi persistida; a UI será atualizada no próximo refresh.
@@ -126,5 +131,68 @@ export function createAttachmentActions({
     }
   }
 
-  return { importSelected, list, diagnoseStorage };
+  async function getRecord(chatId, attachmentId) {
+    const userId = getUserId?.();
+    if (!userId || !chatId || !attachmentId) return null;
+    return store.getAttachment(userId, chatId, attachmentId);
+  }
+
+  async function readAttachment(chatId, attachmentId) {
+    const userId = getUserId?.();
+    if (!userId || !chatId || !attachmentId) return null;
+    return store.readAttachment(userId, chatId, attachmentId);
+  }
+
+  async function resolvePath(chatId, attachmentId) {
+    const userId = getUserId?.();
+    if (!userId || !chatId || !attachmentId) return null;
+    return store.resolvePath(userId, chatId, attachmentId);
+  }
+
+  async function getUrl(chatId, attachment) {
+    const userId = getUserId?.();
+    if (!userId || !chatId || !attachment?.id) return null;
+    return getAttachmentObjectUrl({ store, userId, chatId, attachment });
+  }
+
+  async function openPdf(chatId, attachmentId) {
+    const resolved = await resolvePath(chatId, attachmentId);
+    if (!resolved?.relativePath) {
+      logMedia(null, "pdf.open_failed", { chatId, attachmentId, reason: "missing_record" }, "error");
+      showToast("PDF não encontrado no armazenamento local.");
+      return false;
+    }
+    const invoke = globalThis.__TAURI__?.core?.invoke;
+    if (typeof invoke !== "function") {
+      logMedia(null, "pdf.open_failed", { chatId, attachmentId, reason: "no_native_host" }, "warn");
+      showToast("Abertura de PDF disponível no Android.");
+      return false;
+    }
+    try {
+      logMedia(null, "pdf.open", { chatId, attachmentId, relativePath: resolved.relativePath });
+      await invoke("plugin:nomande-files|open_pdf", { relativePath: resolved.relativePath });
+      logMedia(null, "pdf.opened", { chatId, attachmentId });
+      return true;
+    } catch (error) {
+      logMedia(null, "pdf.open_failed", { chatId, attachmentId, message: error?.message || String(error) }, "error");
+      showToast(`Não foi possível abrir o PDF: ${shortMessage(error)}`, 8000);
+      return false;
+    }
+  }
+
+  function revokeUrls() {
+    revokeAttachmentUrls();
+  }
+
+  return {
+    importSelected,
+    list,
+    diagnoseStorage,
+    getRecord,
+    readAttachment,
+    resolvePath,
+    getUrl,
+    openPdf,
+    revokeUrls,
+  };
 }

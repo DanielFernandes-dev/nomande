@@ -828,3 +828,143 @@
 #chat-detail.has-custom-bg .chat-selection-bar {
   backdrop-filter: none;
 }
+
+/* Anexos na timeline (F7.16): miniatura real, card PDF e visualizador ampliado. */
+.attachment-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+
+.attachment-card-compact {
+  padding: 2px 2px 0;
+}
+
+.attachment-media-btn,
+.attachment-doc-btn {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  display: block;
+}
+
+.attachment-media-btn:focus-visible,
+.attachment-doc-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.attachment-preview {
+  display: block;
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.18);
+}
+
+.attachment-preview-loading,
+.attachment-viewer-status {
+  font-size: 13px;
+  color: var(--on-surface-variant);
+  padding: 18px 10px;
+  text-align: center;
+}
+
+.attachment-preview-loading {
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.attachment-open-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.attachment-viewer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  background: rgba(8, 10, 11, 0.96);
+  display: flex;
+  flex-direction: column;
+  color: #f5f5f5;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.attachment-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.attachment-viewer-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.attachment-viewer-info strong {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-viewer-info small {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.attachment-viewer-close {
+  appearance: none;
+  border: 0;
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.attachment-viewer-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: auto;
+}
+
+.attachment-viewer-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.attachment-viewer-error {
+  color: #ffb4ab;
+}

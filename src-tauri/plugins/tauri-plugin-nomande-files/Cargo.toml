@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-nomande-files"
+version = "0.1.0"
+edition = "2021"
+description = "Abertura segura de anexos PDF privados do Nômade no Android"
+license = "MIT"
+links = "tauri-plugin-nomande-files"
+
+[lib]
+name = "tauri_plugin_nomande_files"
+path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

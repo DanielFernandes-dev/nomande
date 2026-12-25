@@ -42,6 +42,7 @@ export const appFlow = {
         openPinned: "pinnedNotes",
         openAttach: "attachMenu",
         openAttachments: "attachmentLibrary",
+        openAttachmentViewer: "attachmentViewer",
         openProfile: "chatProfile",
         openBackground: "chatBackground",
       },
@@ -107,6 +108,14 @@ export const appFlow = {
       },
     },
     attachmentLibrary: {
+      type: "overlay",
+      parent: "chat",
+      on: {
+        openAttachmentViewer: "attachmentViewer",
+        dismiss: "chat",
+      },
+    },
+    attachmentViewer: {
       type: "overlay",
       parent: "chat",
       on: {

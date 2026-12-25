@@ -82,6 +82,41 @@ function displayName(originalName, ext, kind) {
   return (name || (kind === "pdf" ? "documento.pdf" : "imagem")).slice(0, 180);
 }
 
+function normalizeRecord(value) {
+  if (!value || typeof value !== "object") return null;
+  const id = typeof value.id === "string" ? value.id : null;
+  if (!id) return null;
+  const kind = value.kind === "pdf" ? "pdf" : value.kind === "image" ? "image" : null;
+  const mimeType = typeof value.mimeType === "string" ? value.mimeType : (typeof value.mime_type === "string" ? value.mime_type : "");
+  const ext = typeof value.ext === "string" ? value.ext : (kind === "pdf" ? "pdf" : "jpg");
+  const chatId = typeof value.chatId === "string" ? value.chatId : (typeof value.chat_id === "string" ? value.chat_id : "");
+  const createdAt = typeof value.createdAt === "string" ? value.createdAt : (typeof value.created_at === "string" ? value.created_at : null);
+  const updatedAt = typeof value.updatedAt === "string" ? value.updatedAt : (typeof value.updated_at === "string" ? value.updated_at : createdAt);
+  const sizeBytes = Number.isFinite(Number(value.sizeBytes)) ? Number(value.sizeBytes)
+    : Number.isFinite(Number(value.size_bytes)) ? Number(value.size_bytes) : 0;
+  const storagePath = typeof value.storagePath === "string" ? value.storagePath : (typeof value.storage_path === "string" ? value.storage_path : "");
+  const originalName = typeof value.originalName === "string" ? value.originalName
+    : (typeof value.original_name === "string" ? value.original_name : displayName("", ext, kind || "image"));
+  return {
+    id,
+    chatId,
+    originalName,
+    mimeType,
+    kind: kind || (mimeType === "application/pdf" ? "pdf" : "image"),
+    ext,
+    sizeBytes,
+    storagePath,
+    createdAt,
+    updatedAt,
+    // aliases defensivos para consumidores legados
+    created_at: createdAt,
+    size_bytes: sizeBytes,
+    original_name: originalName,
+    mime_type: mimeType,
+    storage_path: storagePath,
+  };
+}
+
 export function createLocalFileStore({ getUserId, fs } = {}) {
   const localFs = fs || createLocalFs();
   const memory = new Map();
@@ -165,7 +200,7 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
       const raw = await localFs.readBytes(path);
       const text = new TextDecoder().decode(toBytes(raw));
       const parsed = JSON.parse(text || "[]");
-      const records = Array.isArray(parsed) ? parsed : [];
+      const records = (Array.isArray(parsed) ? parsed : []).map(normalizeRecord).filter(Boolean);
       memory.set(key, records);
       return records;
     } catch (error) {
@@ -236,7 +271,7 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     const id = `att_${uid()}`;
     const storagePath = `users/${safeSegment(owner)}/chats/${safeSegment(chatId)}/attachments/${id}.${ext}`;
     const now = new Date().toISOString();
-    const record = {
+    const record = normalizeRecord({
       id,
       chatId: safeSegment(chatId),
       originalName: displayName(originalName, ext, kind),
@@ -247,7 +282,7 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
       storagePath,
       createdAt: now,
       updatedAt: now,
-    };
+    });
 
     const run = invoke();
     const base = await baseDir();
@@ -304,11 +339,30 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     return bytes || new Uint8Array(0);
   }
 
-  async function readAttachment(owner, chatId, attachmentId) {
-    const record = await getAttachment(owner, chatId, attachmentId);
+  function safeStoragePath(owner, chatId, record) {
     if (!record?.storagePath) return null;
+    const expected = `users/${safeSegment(owner)}/chats/${safeSegment(chatId)}/attachments/`;
+    const relative = String(record.storagePath).replace(/\\/g, "/");
+    if (!relative.startsWith(expected)) return null;
+    const file = relative.slice(expected.length);
+    if (!/^att_[A-Za-z0-9_-]+\.(png|jpe?g|webp|gif|pdf)$/i.test(file)) return null;
+    return relative;
+  }
+
+  async function resolvePath(userId, chatId, attachmentId) {
+    const owner = userId || getUserId?.();
+    if (!owner || !chatId || !attachmentId) return null;
+    const record = await getAttachment(owner, chatId, attachmentId);
+    const relative = safeStoragePath(owner, chatId, record);
+    if (!relative) return null;
     const base = await baseDir();
-    const path = joinPath(base, "nomande", record.storagePath);
+    return { record, path: joinPath(base, "nomande", relative), relativePath: relative };
+  }
+
+  async function readAttachment(owner, chatId, attachmentId) {
+    const resolved = await resolvePath(owner, chatId, attachmentId);
+    if (!resolved) return null;
+    const { record, path } = resolved;
     let bytes = fileMemory.get(path);
     if (!bytes) {
       const run = invoke();
@@ -386,6 +440,7 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     save,
     list,
     getAttachment,
+    resolvePath,
     readAttachment,
     readBytes,
     getAppearance,

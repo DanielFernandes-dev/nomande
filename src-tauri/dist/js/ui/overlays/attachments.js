@@ -2,7 +2,7 @@
 // O picker é assíncrono; a folha fecha antes da chamada para que o SAF/Android
 // não fique atrás da action sheet.
 
-function formatBytes(size) {
+export function formatBytes(size) {
   const n = Number(size);
   if (!Number.isFinite(n) || n <= 0) return "";
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
@@ -14,7 +14,7 @@ export function attachmentOverlays({ actions, nav, overlays }) {
   let attachChatId = null;
 
   function choose(kind, event, chatId) {
-    Promise.resolve(actions.chatAttachments.importSelected(kind))
+    Promise.resolve(actions.chatAttachments.importSelected(kind, chatId))
       .catch(() => {
         // A action já mostra o erro ao usuário; aqui só garantimos o retorno.
       })
@@ -53,10 +53,14 @@ export function attachmentOverlays({ actions, nav, overlays }) {
       } else {
         items.forEach(item => {
           const kind = item.kind === "image" ? "Imagem" : "PDF";
-          const size = formatBytes(item.sizeBytes);
+          const size = formatBytes(item.sizeBytes ?? item.size_bytes);
           entries.push({
-            label: `${kind} · ${item.originalName || "Arquivo"}${size ? ` · ${size}` : ""}`,
-            onClick: () => nav.dispatch("dismiss"),
+            label: `${kind} · ${item.originalName || item.original_name || "Arquivo"}${size ? ` · ${size}` : ""}`,
+            onClick: () => nav.dispatch("openAttachmentViewer", {
+              chatId,
+              attachmentId: item.id,
+              kind: item.kind,
+            }),
           });
         });
       }

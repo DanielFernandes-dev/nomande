@@ -1,0 +1,152 @@
+import { logMedia } from "../../core/media/mediaDebug.js";
+
+function formatBytes(size) {
+  const n = Number(size);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// Visualizador ampliado de imagem (e destino de abertura de PDF) para anexos
+// da conversa. Os bytes vêm do armazenamento privado via id do anexo; a URL
+// blob: é temporária e liberada ao fechar.
+
+function escapeText(value) {
+  return String(value ?? "");
+}
+
+export function attachmentViewerOverlay({ actions, nav }) {
+  const overlay = document.querySelector("#attachment-viewer-overlay");
+  const img = document.querySelector("#attachment-viewer-img");
+  const title = document.querySelector("#attachment-viewer-title");
+  const meta = document.querySelector("#attachment-viewer-meta");
+  const loading = document.querySelector("#attachment-viewer-loading");
+  const errorBox = document.querySelector("#attachment-viewer-error");
+  const closeBtn = document.querySelector("#attachment-viewer-close");
+
+  let currentChatId = null;
+  let generation = 0;
+
+  function showError(message) {
+    if (loading) loading.classList.add("hidden");
+    if (img) img.classList.add("hidden");
+    if (errorBox) {
+      errorBox.textContent = message;
+      errorBox.classList.remove("hidden");
+    }
+  }
+
+  function dismiss(reason) {
+    logMedia(null, "ui.viewer.dismiss", { reason, chatId: currentChatId });
+    nav.dispatch("dismiss", { chatId: currentChatId });
+  }
+
+  function handleKey(event) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    dismiss("escape");
+  }
+
+  function close() {
+    generation += 1;
+    overlay?.classList.add("hidden");
+    document.removeEventListener("keydown", handleKey);
+    if (img) {
+      img.onload = null;
+      img.onerror = null;
+      img.removeAttribute("src");
+      img.classList.add("hidden");
+    }
+    currentChatId = null;
+  }
+
+  closeBtn?.addEventListener("click", () => {
+    dismiss("closeBtn");
+  });
+  overlay?.addEventListener("click", event => {
+    if (event.target === overlay) dismiss(`overlayClick:${event.target.id || event.target.className}`);
+  });
+
+  async function open({ chatId, attachmentId, kind = "image" }) {
+    const token = ++generation;
+    currentChatId = chatId || null;
+    overlay?.classList.remove("hidden");
+    document.addEventListener("keydown", handleKey);
+    if (title) title.textContent = "Carregando arquivo…";
+    if (meta) meta.textContent = "";
+    if (errorBox) errorBox.classList.add("hidden");
+    if (img) img.classList.add("hidden");
+    if (loading) loading.classList.remove("hidden");
+
+    if (!chatId || !attachmentId) {
+      showError("Anexo inválido.");
+      return;
+    }
+
+    let record;
+    try {
+      record = await actions.chatAttachments.getRecord(chatId, attachmentId);
+    } catch (error) {
+      logMedia(null, "ui.viewer.failed", { attachmentId, message: error?.message || String(error) }, "error");
+      showError("Não foi possível ler os dados do anexo.");
+      return;
+    }
+    if (token !== generation) return;
+    if (!record) {
+      logMedia(null, "ui.viewer.missing", { chatId, attachmentId }, "warn");
+      showError("Arquivo não encontrado nesta conversa.");
+      return;
+    }
+
+    const displayName = record.originalName || record.original_name || "Arquivo";
+    const size = formatBytes(record.sizeBytes ?? record.size_bytes);
+    if (title) title.textContent = escapeText(displayName);
+    if (meta) meta.textContent = `${record.kind === "pdf" ? "PDF" : "Imagem"}${size ? ` · ${size}` : ""}`;
+
+    if (kind === "pdf" || record.kind === "pdf") {
+      const opened = await actions.chatAttachments.openPdf(chatId, attachmentId);
+      if (token !== generation) return;
+      if (opened) {
+        dismiss("pdfOpened");
+      } else {
+        showError("Não foi possível abrir este PDF no aparelho.");
+      }
+      return;
+    }
+
+    let url = null;
+    try {
+      url = await actions.chatAttachments.getUrl(chatId, record);
+    } catch (error) {
+      logMedia(null, "ui.viewer.failed", { attachmentId, message: error?.message || String(error) }, "error");
+    }
+    if (token !== generation) return;
+    if (!url || !img) {
+      showError("Não foi possível carregar esta imagem.");
+      return;
+    }
+
+    img.onload = () => {
+      if (token !== generation) return;
+      if (loading) loading.classList.add("hidden");
+      if (errorBox) errorBox.classList.add("hidden");
+      img.classList.remove("hidden");
+      logMedia(null, "ui.viewer.image", { attachmentId });
+    };
+    img.onerror = () => {
+      if (token !== generation) return;
+      showError("Não foi possível exibir esta imagem.");
+    };
+    img.src = url;
+    if (img.complete && img.naturalWidth > 0) img.onload();
+  }
+
+  return {
+    attachmentViewer: {
+      onEnter(params = {}) {
+        void open(params);
+      },
+      onExit: close,
+    },
+  };
+}

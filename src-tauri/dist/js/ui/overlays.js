@@ -4,6 +4,7 @@ import { noteOverlays } from "./overlays/notes.js";
 import { pinOverlays } from "./overlays/pins.js";
 import { shareOverlays } from "./overlays/share.js";
 import { attachmentOverlays } from "./overlays/attachments.js";
+import { attachmentViewerOverlay } from "./overlays/attachmentViewer.js";
 import { appearanceOverlays } from "./overlays/appearance.js";
 import { sidebarOverlay } from "./overlays/sidebar.js";
 
@@ -18,6 +19,7 @@ export function createOverlays({ storage, actions, screens, ui, nav }) {
     ...noteOverlays({ storage, actions, nav, overlays }),
     ...shareOverlays({ storage, actions, screens, ui, nav, overlays }),
     ...attachmentOverlays({ actions, nav, overlays }),
+    ...attachmentViewerOverlay({ actions, nav }),
     ...appearanceOverlays({ storage, actions, ui, nav, overlays }),
     ...pinOverlays({ storage, actions, screens, nav, overlays }),
   };
