@@ -52,6 +52,7 @@ export function createMessagesView({
   onSelectionChange = () => {},
   beforeOverlay = () => {},
   getPinnedIds = () => new Set(),
+  getPinnedAttachmentIds = () => new Set(),
   getAttachmentUrl = null,
   onOpenAttachment = null,
 }) {
@@ -60,12 +61,17 @@ export function createMessagesView({
   let lastMessages = [];
   let selecting = false;
   let selectionMode = "share";
+  let selectionTarget = "notes";
   const selected = new Set();
+  const selectedAttachments = new Set();
   let highlightTimer = null;
   let previewGeneration = 0;
 
   function emitSelection() {
-    onSelectionChange([...selected]);
+    onSelectionChange([...selected], [...selectedAttachments], {
+      target: selectionTarget,
+      mode: selectionMode,
+    });
   }
 
   function isNearBottom(threshold = 48) {
@@ -102,6 +108,7 @@ export function createMessagesView({
 
     container.querySelectorAll("[data-open-attachment]").forEach(button => {
       button.addEventListener("click", () => {
+        if (selecting && selectionTarget === "attachments") return;
         const id = button.dataset.openAttachment;
         const kind = button.dataset.attachmentKind || "file";
         onOpenAttachment?.({ chatId: getChatId(), attachmentId: id, kind });
@@ -109,7 +116,7 @@ export function createMessagesView({
     });
 
     container.querySelectorAll(".message-bubble[data-msg-id]").forEach(bubble => {
-      if (selecting) {
+      if (selecting && selectionTarget === "notes") {
         bubble.addEventListener("click", () => {
           toggleSelection(bubble.dataset.msgId);
         });
@@ -128,6 +135,32 @@ export function createMessagesView({
           messageId: bubble.dataset.msgId,
         });
       });
+    });
+
+    container.querySelectorAll(".attachment-bubble[data-attachment-id]").forEach(bubble => {
+      const id = bubble.dataset.attachmentId;
+      if (selecting && selectionTarget === "attachments") {
+        bubble.addEventListener("click", () => toggleAttachmentSelection(id));
+        bubble.addEventListener("keydown", event => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          toggleAttachmentSelection(id);
+        });
+        return;
+      }
+
+      attachLongPress(
+        bubble,
+        () => {
+          beforeOverlay();
+          nav.dispatch("openAttachmentMenu", {
+            chatId: getChatId(),
+            attachmentId: id,
+            origin: "chat",
+          });
+        },
+        { allowButtons: true }
+      );
     });
   }
 
@@ -165,41 +198,51 @@ export function createMessagesView({
   }
 
   function renderAttachment(item) {
-    const name = escapeHtml(item.originalName || item.original_name || "Arquivo");
     const size = escapeHtml(formatBytes(item.sizeBytes ?? item.size_bytes));
     const time = formatTime(itemTime(item));
     const kind = item.kind === "image" ? "image" : "pdf";
     const icon = kind === "image"
       ? `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>`
       : `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`;
-    const label = kind === "image" ? "Imagem" : "PDF";
+    const label = kind === "image" ? "Foto" : "PDF";
     const media = kind === "image"
-      ? `<button type="button" class="attachment-media-btn" data-open-attachment="${escapeAttr(item.id)}" data-attachment-kind="image" aria-label="Abrir imagem ${name}">
+      ? `<button type="button" class="attachment-media-btn" data-open-attachment="${escapeAttr(item.id)}" data-attachment-kind="image" aria-label="Abrir foto">
            <div class="attachment-preview-loading" data-attachment-preview="${escapeAttr(item.id)}">Carregando imagem…</div>
-           <img class="attachment-preview hidden" data-attachment-img="${escapeAttr(item.id)}" alt="${name}" decoding="async" />
+           <img class="attachment-preview hidden" data-attachment-img="${escapeAttr(item.id)}" alt="Foto" decoding="async" />
          </button>`
-      : `<button type="button" class="attachment-doc-btn" data-open-attachment="${escapeAttr(item.id)}" data-attachment-kind="pdf" aria-label="Abrir PDF ${name}">
+      : `<button type="button" class="attachment-doc-btn" data-open-attachment="${escapeAttr(item.id)}" data-attachment-kind="pdf" aria-label="Abrir PDF">
            <div class="attachment-card">
              <div class="attachment-icon" aria-hidden="true">${icon}</div>
              <div class="attachment-body">
-               <div class="attachment-name">${name}</div>
                <div class="attachment-kind">${label}${size ? ` • ${size}` : ""}</div>
              </div>
              <div class="attachment-open-label">Abrir</div>
            </div>
          </button>`;
+    const selectingFiles = selecting && selectionTarget === "attachments";
+    const isSelected = selectingFiles && selectedAttachments.has(item.id);
+    const isPinned = getPinnedAttachmentIds().has(item.id);
     return `
-        <div class="message-bubble own attachment-bubble ${kind === "image" ? "attachment-image" : "attachment-doc"}" data-attachment-id="${escapeAttr(item.id)}" data-attachment-kind="${escapeAttr(kind)}">
-          ${kind === "image" ? `
-          <div class="attachment-card attachment-card-compact">
-            <div class="attachment-icon" aria-hidden="true">${icon}</div>
-            <div class="attachment-body">
-              <div class="attachment-name">${name}</div>
-              <div class="attachment-kind">${label}${size ? ` • ${size}` : ""}</div>
-            </div>
-          </div>` : ""}
+        <div class="message-bubble own attachment-bubble ${kind === "image" ? "attachment-image" : "attachment-doc"}${
+          selectingFiles ? " selectable" : ""
+        }${isSelected ? " selected" : ""}" data-attachment-id="${escapeAttr(item.id)}" data-attachment-kind="${escapeAttr(kind)}"${
+          selectingFiles
+            ? ` role="checkbox" aria-checked="${isSelected}" tabindex="0"`
+            : ""
+        }>
+          ${
+            selectingFiles
+              ? `<span class="message-select-mark" aria-hidden="true">
+                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                     <polyline points="20 6 9 17 4 12"></polyline>
+                   </svg>
+                 </span>`
+              : ""
+          }
           ${media}
           <div class="message-meta">
+            ${isSelected ? `<span class="attachment-pin-badge">Selecionado</span>` : ""}
+            ${isPinned ? `<span class="message-pin-badge">Fixada</span>` : ""}
             <span class="message-time">${time}</span>
           </div>
         </div>`;
@@ -352,7 +395,9 @@ export function createMessagesView({
 
     if (scrollToMessage) {
       const target = [...container.querySelectorAll(".message-bubble")].find(
-        bubble => bubble.dataset.msgId === scrollToMessage
+        bubble =>
+          bubble.dataset.msgId === scrollToMessage ||
+          bubble.dataset.attachmentId === scrollToMessage
       );
       if (target) {
         target.scrollIntoView({ block: "center", inline: "nearest" });
@@ -367,13 +412,35 @@ export function createMessagesView({
   }
 
   function toggleSelection(messageId) {
-    if (!selecting || !messageId) return;
+    if (!selecting || selectionTarget !== "notes" || !messageId) return;
     // No modo de fixar, uma nota já fixada aparece travada e não alterna.
     if (selectionMode === "pin" && getPinnedIds().has(messageId)) return;
     if (selected.has(messageId)) selected.delete(messageId);
     else selected.add(messageId);
     emitSelection();
     renderMessages(lastMessages, { preserveScroll: true });
+  }
+
+  function toggleAttachmentSelection(attachmentId) {
+    if (!selecting || selectionTarget !== "attachments" || !attachmentId) return;
+    if (selectedAttachments.has(attachmentId)) selectedAttachments.delete(attachmentId);
+    else selectedAttachments.add(attachmentId);
+    emitSelection();
+    renderMessages(lastMessages, { preserveScroll: true });
+  }
+
+  function goToItem(itemId, kind) {
+    if (!itemId) return false;
+    const index = lastMessages.findIndex(item =>
+      kind === "attachment" ? isAttachment(item) && item.id === itemId
+        : isMessage(item) && item.id === itemId
+    );
+    if (index < 0) return false;
+
+    const needed = lastMessages.length - index;
+    if (needed > windowSize) windowSize = needed;
+    renderMessages(lastMessages, { scrollToMessage: itemId });
+    return true;
   }
 
   return {
@@ -384,6 +451,7 @@ export function createMessagesView({
       lastMessages = [];
       selecting = false;
       selected.clear();
+      selectedAttachments.clear();
       emitSelection();
     },
 
@@ -406,44 +474,53 @@ export function createMessagesView({
       return selecting;
     },
 
-    setSelectionMode(enabled, mode = "share") {
+    setSelectionMode(enabled, mode = "share", target = "notes") {
       selecting = Boolean(enabled);
       selectionMode = mode;
+      selectionTarget = target;
+      if (!selecting || target !== "notes") selected.clear();
+      if (!selecting || target !== "attachments") selectedAttachments.clear();
       renderMessages(lastMessages, { preserveScroll: true });
       emitSelection();
     },
 
     clearSelection() {
       selected.clear();
+      selectedAttachments.clear();
       emitSelection();
       if (selecting) renderMessages(lastMessages, { preserveScroll: true });
     },
 
     selectAll() {
-      const pinnedIds =
-        selecting && selectionMode === "pin" ? getPinnedIds() : new Set();
-      lastMessages.forEach(item => {
-        if (!isMessage(item)) return;
-        if (!pinnedIds.has(item.id)) selected.add(item.id);
-      });
+      if (selectionTarget === "attachments") {
+        lastMessages.forEach(item => {
+          if (isAttachment(item)) selectedAttachments.add(item.id);
+        });
+      } else {
+        const pinnedIds =
+          selecting && selectionMode === "pin" ? getPinnedIds() : new Set();
+        lastMessages.forEach(item => {
+          if (!isMessage(item)) return;
+          if (!pinnedIds.has(item.id)) selected.add(item.id);
+        });
+      }
       emitSelection();
       if (selecting) renderMessages(lastMessages, { preserveScroll: true });
     },
 
     toggleSelection,
     selectedIds() {
-      return [...selected];
+      return selectionTarget === "attachments"
+        ? [...selectedAttachments]
+        : [...selected];
     },
 
     goToMessage(messageId) {
-      if (!messageId) return false;
-      const index = lastMessages.findIndex(item => isMessage(item) && item.id === messageId);
-      if (index < 0) return false;
+      return goToItem(messageId, "message");
+    },
 
-      const needed = lastMessages.length - index;
-      if (needed > windowSize) windowSize = needed;
-      renderMessages(lastMessages, { scrollToMessage: messageId });
-      return true;
+    goToAttachment(attachmentId) {
+      return goToItem(attachmentId, "attachment");
     },
 
     render: renderMessages,

@@ -7,7 +7,7 @@ export function chatsScreen({ storage, actions, nav }) {
 
   let searchQuery = "";
   let scrollTop = 0;
-  let urls = new Map();
+  const appearances = new Map();
 
   function initial(name) {
     const text = String(name || "?").trim();
@@ -15,15 +15,17 @@ export function chatsScreen({ storage, actions, nav }) {
   }
 
   async function avatarMarkup(chat) {
-    const id = storage.getChatAppearance?.(chat.id)?.avatarAttachmentId;
-    if (!id) return `<span class="chat-avatar-fallback" aria-hidden="true">${escapeHtml(initial(chat.name))}</span>`;
-    let url = urls.get(id);
-    if (!url) {
-      url = await actions.chatAppearance?.imageUrl?.(chat.id, id);
-      if (url) urls.set(id, url);
+    const id = appearances.get(chat.id)?.avatarAttachmentId;
+    const fallback = `<span class="chat-avatar-fallback" aria-hidden="true">${escapeHtml(initial(chat.name))}</span>`;
+    if (!id) return fallback;
+    try {
+      const url = await actions.chatAppearance?.imageUrl?.(chat.id, id);
+      if (!url) return fallback;
+      return `<img class="chat-avatar-image" src="${escapeHtml(url)}" alt="">`;
+    } catch (error) {
+      console.warn("[nomande] Falha ao carregar foto de perfil na lista:", error);
+      return fallback;
     }
-    if (!url) return `<span class="chat-avatar-fallback" aria-hidden="true">${escapeHtml(initial(chat.name))}</span>`;
-    return `<img class="chat-avatar-image" src="${escapeHtml(url)}" alt="">`;
   }
 
   async function render() {
@@ -117,8 +119,11 @@ export function chatsScreen({ storage, actions, nav }) {
     await Promise.all(chats.map(async chat => {
       try {
         const appearance = await actions.chatAppearance?.get?.(chat.id);
-        storage.setChatAppearance?.(chat.id, appearance);
-      } catch {}
+        appearances.set(chat.id, appearance || null);
+      } catch (error) {
+        console.warn("[nomande] Falha ao carregar aparência da conversa:", error);
+        appearances.set(chat.id, null);
+      }
     }));
   }
 
@@ -141,13 +146,22 @@ export function chatsScreen({ storage, actions, nav }) {
 
     async refreshAppearance(chatId) {
       if (!chatId) return;
+      const previousId = appearances.get(chatId)?.avatarAttachmentId;
       try {
         const appearance = await actions.chatAppearance?.get?.(chatId);
-        appearances.set(chatId, appearance);
-        if (appearance?.avatarAttachmentId) urls.delete(appearance.avatarAttachmentId);
-      } catch {}
+        appearances.set(chatId, appearance || null);
+        if (previousId && previousId !== appearance?.avatarAttachmentId) {
+          actions.chatAppearance?.revokeUrl?.(chatId, previousId);
+        }
+      } catch (error) {
+        console.warn("[nomande] Falha ao atualizar aparência da conversa:", error);
+      }
       // Se a lista estiver visível, atualiza para refletir avatar novo.
       if (nav.current().screen === "chats") await render();
+    },
+
+    clearAppearanceUrls() {
+      appearances.clear();
     },
   };
 }

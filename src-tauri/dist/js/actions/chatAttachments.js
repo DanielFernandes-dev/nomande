@@ -1,6 +1,10 @@
 import { showToast } from "../core/toast.js";
 import { createMediaAttempt, logMedia, mediaError } from "../core/media/mediaDebug.js";
-import { getAttachmentObjectUrl, revokeAttachmentUrls } from "../core/media/attachmentUrls.js";
+import {
+  getAttachmentObjectUrl,
+  revokeAttachmentUrl,
+  revokeAttachmentUrls,
+} from "../core/media/attachmentUrls.js";
 
 // F7.1/F7.3/F7.16: selecionar, validar, copiar para o armazenamento privado e
 // recuperar bytes/URLs para exibir anexos na timeline. Metadados ficam em
@@ -18,6 +22,7 @@ export function createAttachmentActions({
   getUserId,
   getChatId,
   onImported,
+  onChanged,
   nav,
 }) {
   async function list(chatId = getChatId?.()) {
@@ -180,6 +185,48 @@ export function createAttachmentActions({
     }
   }
 
+  async function rename(chatId, attachmentId, name) {
+    const userId = getUserId?.();
+    if (!userId || !chatId || !attachmentId) return null;
+    try {
+      const record = await store.renameAttachment(userId, chatId, attachmentId, name);
+      if (!record) {
+        showToast("Arquivo não encontrado nesta conversa.");
+        return null;
+      }
+      revokeAttachmentUrl({ userId, chatId, attachmentId });
+      logMedia(null, "ui.rename", { chatId, attachmentId, originalName: record.originalName });
+      await onChanged?.({ type: "rename", chatId, attachmentId, record });
+      showToast("Nome atualizado.");
+      return record;
+    } catch (error) {
+      logMedia(null, "ui.rename.failed", { chatId, attachmentId, message: error?.message || String(error) }, "warn");
+      showToast(shortMessage(error));
+      return null;
+    }
+  }
+
+  async function remove(chatId, attachmentId) {
+    const userId = getUserId?.();
+    if (!userId || !chatId || !attachmentId) return false;
+    try {
+      const result = await store.deleteAttachment(userId, chatId, attachmentId);
+      if (!result) {
+        showToast("Arquivo não encontrado nesta conversa.");
+        return false;
+      }
+      revokeAttachmentUrl({ userId, chatId, attachmentId, invalidate: true });
+      logMedia(null, "ui.delete", { chatId, attachmentId, fileRemoved: result.fileRemoved });
+      await onChanged?.({ type: "delete", chatId, attachmentId, record: result.record });
+      showToast("Arquivo excluído.");
+      return true;
+    } catch (error) {
+      logMedia(null, "ui.delete.failed", { chatId, attachmentId, message: error?.message || String(error) }, "error");
+      showToast(`Não foi possível excluir o arquivo: ${shortMessage(error)}`, 8000);
+      return false;
+    }
+  }
+
   function revokeUrls() {
     revokeAttachmentUrls();
   }
@@ -193,6 +240,8 @@ export function createAttachmentActions({
     resolvePath,
     getUrl,
     openPdf,
+    rename,
+    remove,
     revokeUrls,
   };
 }

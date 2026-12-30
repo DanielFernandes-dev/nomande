@@ -993,8 +993,9 @@ test("fluxos de interface e navegação", async t => {
     await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 1);
 
     assert.equal(await page.locator(".attachment-bubble").count(), 1);
-    assert.match(await page.locator(".attachment-bubble").first().innerText(), /foto\.png/);
-    assert.match(await page.locator(".attachment-bubble").first().innerText(), /Imagem/);
+    assert.equal(await page.locator(".attachment-card-compact").count(), 0);
+    assert.equal(await page.locator(".attachment-media-btn").getAttribute("aria-label"), "Abrir foto");
+    assert.doesNotMatch(await page.locator(".attachment-bubble").first().innerText(), /Foto|foto\.png/);
 
     await page.click("#attach-btn");
     await page.getByRole("button", { name: "Selecionar documento PDF" }).click();
@@ -1002,8 +1003,7 @@ test("fluxos de interface e navegação", async t => {
     await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 2);
 
     const texts = await page.locator(".attachment-bubble").allInnerTexts();
-    assert.match(texts.join("\n"), /foto\.png/);
-    assert.match(texts.join("\n"), /contrato\.pdf/);
+    assert.doesNotMatch(texts.join("\n"), /foto\.png|contrato\.pdf/);
     assert.match(texts.join("\n"), /PDF/);
 
     // Biblioteca da conversa: filtros e itens vêm somente do chat atual.
@@ -1012,14 +1012,15 @@ test("fluxos de interface e navegação", async t => {
     await page.getByRole("button", { name: "Fotos (1)" }).waitFor();
     const library = await page.locator("#action-sheet").innerText();
     assert.match(library, /Arquivos da conversa/);
-    assert.match(library, /Imagem · foto\.png/);
-    assert.match(library, /PDF · contrato\.pdf/);
+    assert.match(library, /Foto ·/);
+    assert.match(library, /PDF ·/);
+    assert.doesNotMatch(library, /foto\.png|contrato\.pdf/);
 
     await page.getByRole("button", { name: "PDFs (1)" }).click();
-    await page.getByRole("button", { name: /PDF · contrato\.pdf/ }).waitFor();
+    await page.getByRole("button", { name: /^PDF ·/ }).waitFor();
     const pdfOnly = await page.locator("#action-sheet").innerText();
-    assert.match(pdfOnly, /contrato\.pdf/);
-    assert.doesNotMatch(pdfOnly, /foto\.png/);
+    assert.match(pdfOnly, /PDF ·/);
+    assert.doesNotMatch(pdfOnly, /foto\.png|contrato\.pdf/);
     await page.keyboard.press("Escape");
     await page.waitForSelector("#action-sheet-overlay", { state: "hidden" });
 
@@ -1085,8 +1086,9 @@ test("fluxos de interface e navegação", async t => {
     await page.waitForFunction(() => document.querySelectorAll(".attachment-bubble").length === 2);
 
     const texts = await page.locator(".attachment-bubble").allInnerTexts();
-    assert.match(texts.join("\n"), /imagem\.png|imagem\.jpg/i);
-    assert.match(texts.join("\n"), /documento\.pdf/i);
+    assert.equal(await page.locator('.attachment-bubble[data-attachment-kind="image"] .attachment-preview').getAttribute("alt"), "Foto");
+    assert.match(texts.join("\n"), /PDF/);
+    assert.doesNotMatch(texts.join("\n"), /Foto|imagem\.png|imagem\.jpg|documento\.pdf/i);
     assert.deepEqual(errors, []);
     await context.close();
   });

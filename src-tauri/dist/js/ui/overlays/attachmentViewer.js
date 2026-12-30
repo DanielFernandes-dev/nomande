@@ -11,10 +11,6 @@ function formatBytes(size) {
 // da conversa. Os bytes vêm do armazenamento privado via id do anexo; a URL
 // blob: é temporária e liberada ao fechar.
 
-function escapeText(value) {
-  return String(value ?? "");
-}
-
 export function attachmentViewerOverlay({ actions, nav }) {
   const overlay = document.querySelector("#attachment-viewer-overlay");
   const img = document.querySelector("#attachment-viewer-img");
@@ -23,9 +19,25 @@ export function attachmentViewerOverlay({ actions, nav }) {
   const loading = document.querySelector("#attachment-viewer-loading");
   const errorBox = document.querySelector("#attachment-viewer-error");
   const closeBtn = document.querySelector("#attachment-viewer-close");
+  const actionsBar = document.querySelector("#attachment-viewer-actions");
+  const renameBtn = document.querySelector("#attachment-viewer-rename");
+  const pinBtn = document.querySelector("#attachment-viewer-pin");
+  const deleteBtn = document.querySelector("#attachment-viewer-delete");
+  const menuBtn = document.querySelector("#attachment-viewer-menu");
 
   let currentChatId = null;
+  let currentAttachmentId = null;
   let generation = 0;
+
+  function emitAttachmentEvent(event, extra = {}) {
+    if (!currentChatId || !currentAttachmentId) return;
+    nav.dispatch(event, {
+      chatId: currentChatId,
+      attachmentId: currentAttachmentId,
+      origin: "viewer",
+      ...extra,
+    });
+  }
 
   function showError(message) {
     if (loading) loading.classList.add("hidden");
@@ -57,7 +69,9 @@ export function attachmentViewerOverlay({ actions, nav }) {
       img.removeAttribute("src");
       img.classList.add("hidden");
     }
+    actionsBar?.classList.add("hidden");
     currentChatId = null;
+    currentAttachmentId = null;
   }
 
   closeBtn?.addEventListener("click", () => {
@@ -67,9 +81,23 @@ export function attachmentViewerOverlay({ actions, nav }) {
     if (event.target === overlay) dismiss(`overlayClick:${event.target.id || event.target.className}`);
   });
 
+  renameBtn?.addEventListener("click", () => emitAttachmentEvent("renameAttachment"));
+  deleteBtn?.addEventListener("click", () => emitAttachmentEvent("confirmDeleteAttachment"));
+  menuBtn?.addEventListener("click", () => emitAttachmentEvent("openAttachmentMenu"));
+  pinBtn?.addEventListener("click", async () => {
+    if (!currentChatId || !currentAttachmentId) return;
+    const changed = await actions.attachmentsPins?.toggle?.(currentChatId, currentAttachmentId);
+    if (typeof changed === "boolean") {
+      pinBtn.textContent = changed ? "Desafixar" : "Fixar";
+      nav.dispatch("pinChanged", { chatId: currentChatId });
+    }
+  });
+
   async function open({ chatId, attachmentId, kind = "image" }) {
     const token = ++generation;
     currentChatId = chatId || null;
+    currentAttachmentId = attachmentId || null;
+    actionsBar?.classList.add("hidden");
     overlay?.classList.remove("hidden");
     document.addEventListener("keydown", handleKey);
     if (title) title.textContent = "Carregando arquivo…";
@@ -98,10 +126,13 @@ export function attachmentViewerOverlay({ actions, nav }) {
       return;
     }
 
-    const displayName = record.originalName || record.original_name || "Arquivo";
     const size = formatBytes(record.sizeBytes ?? record.size_bytes);
-    if (title) title.textContent = escapeText(displayName);
-    if (meta) meta.textContent = `${record.kind === "pdf" ? "PDF" : "Imagem"}${size ? ` · ${size}` : ""}`;
+    if (title) title.textContent = record.kind === "pdf" ? "PDF" : "Foto";
+    if (meta) meta.textContent = `${record.kind === "pdf" ? "PDF" : "Foto"}${size ? ` · ${size}` : ""}`;
+    if (img) img.dataset.attachmentId = attachmentId;
+    actionsBar?.classList.remove("hidden");
+    const pinned = await actions.attachmentsPins?.isPinned?.(chatId, attachmentId);
+    if (token === generation && pinBtn) pinBtn.textContent = pinned ? "Desafixar" : "Fixar";
 
     if (kind === "pdf" || record.kind === "pdf") {
       const opened = await actions.chatAttachments.openPdf(chatId, attachmentId);

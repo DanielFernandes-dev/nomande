@@ -15,6 +15,7 @@ import { createMessageActions } from "./actions/messages.js";
 import { createPinActions } from "./actions/pins.js";
 import { createTagActions } from "./actions/tags.js";
 import { createAttachmentActions } from "./actions/chatAttachments.js";
+import { createAttachmentsPinActions } from "./actions/attachmentsPins.js";
 import { createChatAppearanceActions } from "./actions/chatAppearance.js";
 import { createBackupActions } from "./actions/backup.js";
 import { createFilePicker } from "./core/media/filePicker.js";
@@ -95,7 +96,19 @@ actions.chatAttachments = createAttachmentActions({
   nav,
   onImported: async record => {
     await screens.chat?.refreshAttachments?.({ preserveScroll: true });
+    await screens.chat?.refreshPinnedBar?.();
     await screens.chats?.refreshAppearance?.(record?.chatId);
+  },
+  onChanged: async change => {
+    const chatId = change?.chatId;
+    if (change?.type === "delete") {
+      await actions.chatAppearance.clearAttachmentReference(chatId, change.attachmentId);
+      await actions.attachmentsPins.unpin(chatId, change.attachmentId);
+    }
+    await screens.chat?.refreshAttachments?.({ preserveScroll: true });
+    await screens.chat?.refreshAppearance?.();
+    screens.chat?.refreshPinnedBar?.();
+    await screens.chats?.refreshAppearance?.(chatId);
   },
 });
 actions.chatAppearance = createChatAppearanceActions({
@@ -107,6 +120,13 @@ actions.chatAppearance = createChatAppearanceActions({
     screens.chats?.refreshAppearance?.(chatId);
   },
   importImage: () => actions.chatAttachments.importSelected("image"),
+});
+actions.attachmentsPins = createAttachmentsPinActions({
+  store: localFileStore,
+  getUserId: () => currentUid,
+  onChanged: () => {
+    screens.chat?.refreshPinnedBar?.();
+  },
 });
 
 function needsMigration() {
@@ -239,6 +259,8 @@ async function logout({ discardPending = false } = {}) {
   }
 
   actions.chatAttachments.revokeUrls?.();
+  actions.chatAppearance.revokeUrls?.();
+  screens.chats?.clearAppearanceUrls?.();
   currentUid = null;
   storage.setNamespace(null);
   sync = null;

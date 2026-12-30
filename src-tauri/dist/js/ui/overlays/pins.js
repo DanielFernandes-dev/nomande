@@ -42,7 +42,7 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
     },
 
     pinnedNotes: {
-      onEnter({ chatId }) {
+      async onEnter({ chatId }) {
         screens.chat?.hideKeyboard();
         const chat = storage.getChats().find(item => item.id === chatId);
         if (!chat) {
@@ -59,6 +59,17 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
           !messages.some(item => item.id === pin.message_id)
         );
         const entries = [];
+        let attachmentPins = [];
+        let attachmentRecords = [];
+        if (actions.attachmentsPins?.list) {
+          try {
+            attachmentPins = await actions.attachmentsPins.list(chatId);
+            attachmentRecords = await actions.chatAttachments.list(chatId);
+          } catch {
+            attachmentPins = [];
+            attachmentRecords = [];
+          }
+        }
 
         pins.forEach(pin => {
           const message = messages.find(item => item.id === pin.message_id);
@@ -130,7 +141,62 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
           });
         }
 
-        if (pins.length === 0) {
+        const byAttachmentId = new Map(
+          (Array.isArray(attachmentRecords) ? attachmentRecords : []).map(item => [item.id, item])
+        );
+        const visibleAttachments = (Array.isArray(attachmentPins) ? attachmentPins : [])
+          .map(pin => ({ pin, record: byAttachmentId.get(pin.attachment_id) }))
+          .filter(item => item.record);
+        const orphanAttachments = (Array.isArray(attachmentPins) ? attachmentPins : [])
+          .filter(pin => !byAttachmentId.has(pin.attachment_id));
+
+        visibleAttachments.forEach(({ pin, record }) => {
+          const label = record.kind === "pdf" ? "PDF" : "Foto";
+          entries.push({
+            label: `Ir para anexo · ${label}`,
+            onClick: () =>
+              nav.dispatch("goToAttachment", {
+                chatId,
+                attachmentId: pin.attachment_id,
+              }),
+          });
+          entries.push({
+            label: `Desafixar · ${label}`,
+            danger: true,
+            onClick: async () => {
+              if (await actions.attachmentsPins.unpin(chatId, pin.attachment_id)) {
+                showToast("Arquivo desafixado");
+                nav.dispatch("refresh", { chatId });
+              } else {
+                nav.dispatch("dismiss");
+              }
+            },
+          });
+        });
+
+        if (orphanAttachments.length > 0) {
+          entries.push({
+            label: `Remover ${orphanAttachments.length} ${
+              orphanAttachments.length === 1 ? "fixação de arquivo" : "fixações de arquivo"
+            }`,
+            danger: true,
+            onClick: () =>
+              overlays.confirm({
+                title: `Remover ${orphanAttachments.length} ${
+                  orphanAttachments.length === 1 ? "fixação de arquivo?" : "fixações de arquivo?"
+                }`,
+                label: "Remover",
+                onConfirm: async () => {
+                  for (const pin of orphanAttachments) {
+                    await actions.attachmentsPins.unpin(chatId, pin.attachment_id);
+                  }
+                  nav.dispatch("refresh", { chatId });
+                },
+              }),
+          });
+        }
+
+        if (pins.length === 0 && visibleAttachments.length === 0) {
           entries.push({
             label: "Segure uma nota e escolha “Fixar nota”",
             onClick: () => nav.dispatch("dismiss"),
@@ -146,13 +212,19 @@ export function pinOverlays({ storage, actions, screens, nav, overlays }) {
           onClick: () => quickSummary(chatId),
         });
 
+        const totalVisible = visible.length + visibleAttachments.length;
+        const title = visibleAttachments.length
+          ? `Fixadas (${visible.length} ${visible.length === 1 ? "nota" : "notas"} · ${
+              visibleAttachments.length
+            } ${visibleAttachments.length === 1 ? "arquivo" : "arquivos"})`
+          : pins.length === 0
+            ? "Notas fixadas (nenhuma)"
+            : visible.length === 0
+              ? "Notas fixadas (nenhuma visível)"
+              : `Notas fixadas (${visible.length})`;
+
         overlays.menu({
-          title:
-            pins.length === 0
-              ? "Notas fixadas (nenhuma)"
-              : visible.length === 0
-                ? "Notas fixadas (nenhuma visível)"
-                : `Notas fixadas (${visible.length})`,
+          title,
           showCancel: true,
           viewKey: `pinnedNotes:${chatId}`,
           actions: entries,

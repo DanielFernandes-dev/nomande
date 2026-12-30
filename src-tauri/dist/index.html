@@ -111,6 +111,8 @@
       <button id="selection-share-btn" class="selection-action" type="button" disabled>Compartilhar</button>
       <button id="selection-forward-btn" class="selection-action primary" type="button" disabled>Encaminhar</button>
       <button id="selection-pin-btn" class="selection-action primary hidden" type="button" disabled>Fixar</button>
+      <button id="selection-unpin-btn" class="selection-action hidden" type="button" disabled>Desafixar</button>
+      <button id="selection-delete-btn" class="selection-action danger hidden" type="button" disabled>Excluir</button>
     </div>
     <footer class="chat-input-footer">
       <div class="note-editor" id="composer-editor">
@@ -216,6 +218,12 @@
       <div id="attachment-viewer-loading" class="attachment-viewer-status hidden">Carregando imagem…</div>
       <div id="attachment-viewer-error" class="attachment-viewer-status attachment-viewer-error hidden"></div>
       <img id="attachment-viewer-img" class="attachment-viewer-img hidden" alt="Anexo da conversa" />
+      <div id="attachment-viewer-actions" class="attachment-viewer-actions hidden">
+        <button id="attachment-viewer-rename" class="attachment-viewer-action" type="button">Renomear</button>
+        <button id="attachment-viewer-pin" class="attachment-viewer-action" type="button">Fixar</button>
+        <button id="attachment-viewer-delete" class="attachment-viewer-action danger" type="button">Excluir</button>
+        <button id="attachment-viewer-menu" class="attachment-viewer-action" type="button">Mais ações</button>
+      </div>
     </div>
   </div>
 

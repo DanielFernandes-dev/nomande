@@ -37,6 +37,7 @@ export function createOverlayController({ ui, nav }) {
       confirmLabel,
       multiline = false,
       onConfirm,
+      onCancel = dismiss,
     }) {
       ui.modal.open({
         title,
@@ -45,7 +46,7 @@ export function createOverlayController({ ui, nav }) {
         confirmLabel,
         multiline,
         onConfirm,
-        onCancel: dismiss,
+        onCancel,
       });
     },
   };

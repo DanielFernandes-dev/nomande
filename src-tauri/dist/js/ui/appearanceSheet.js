@@ -85,7 +85,7 @@ export function createAppearanceSheet() {
       ? images.map(item => `
           <button type="button" class="appearance-library-item${current?.id === item.id ? " is-selected" : ""}"
             data-attachment="${escapeHtml(item.id)}">
-            <span class="appearance-library-name">${escapeHtml(item.originalName || "Imagem")}</span>
+            <span class="appearance-library-name">Foto</span>
             <span class="appearance-library-meta">${escapeHtml(formatBytes(item.sizeBytes))}</span>
           </button>`).join("")
       : `<p class="appearance-empty">Nenhuma imagem importada nesta conversa.</p>`;

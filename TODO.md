@@ -19,7 +19,7 @@ Regras:
 ## Ambiente de teste
 
 - **Aparelho:** Samsung Galaxy A05 (`SM-A055M`), Android 15, `arm64-v8a`
-- **ADB:** conectado via mDNS (`adb-R9XX100ACCJ-Ylz803`)
+- **ADB:** porta confirmada na última validação `192.168.0.6:38471` (via Wi-Fi; mDNS `adb-R9XX100ACCJ-Ylz803._adb-tls-connect._tcp`)
 - **App:** `com.nomande.app`
 
 ### Fluxo de build/instalação (referência)
@@ -3046,3 +3046,209 @@ selecionar arquivo → validar tipo/tamanho/assinatura → copiar para armazenam
 | 12 | Documentação/release (F7.12) | Commits separados, somente após autorização. |
 
 **Diretriz final:** cada conversa passa a ter identidade visual e arquivos próprios, mas as notas Markdown continuam intocadas. A mídia é um recurso independente, com ciclo de vida, storage, sincronização e segurança separados — sem comprometer local-first, RLS, LWW/tombstones nem compatibilidade de backup.
+
+---
+
+## Plano de execução — Gerenciamento de anexos e personalização das conversas
+
+**Objetivo geral:** evoluir o sistema de anexos, adicionando recursos de gerenciamento e corrigindo a exibição das fotos de perfil na lista de conversas.
+**Plataforma prioritária:** Android/Tauri/WebView.
+**Dispositivo de validação:** Samsung Galaxy A05, Android 15.
+**Base de código analisada:** branch `main`, commit `c00ed5d`.
+**Estado registrado:** working tree limpo em 26/12/2026.
+**Diretriz final:** implementar as funcionalidades sobre a estrutura de mídia já existente. Evitar duplicar armazenamento, criar novos sistemas paralelos ou modificar contratos de mensagens e sincronização sem necessidade. Não reimplementar funcionalidades que já existem e não desfazer as correções anteriores de importação, perfil e fundo.
+
+### Fase 0 — Preparação e auditoria
+- [x] Conferir branch, HEAD e estado da árvore de trabalho.
+- [x] Ler as alterações locais, caso existam.
+- [x] Conferir os arquivos e funções mencionados no diagnóstico.
+- [x] Executar a suíte de testes (`npm test`, `npm run check:imports`, `git diff --check`) e registrar a linha de base: 108/108 testes, 86 arquivos / 0 violações de importação.
+- [x] Conferir dependências e plugins utilizados no Android.
+- [x] Atualizar o planejamento no `TODO.md`, sem executar commits.
+- [x] Não modificar `joinPath()` nem o pipeline de importação nesta fase; preservar a instrumentação de mídia até concluir a validação física.
+- [x] Estado do repositório confirmado, funcionalidades existentes identificadas e testes iniciais registrados.
+
+### Fase 1 — Ocultar os nomes originais dos arquivos
+Superfícies: timeline do chat, biblioteca de arquivos, visualizador ampliado e folha de seleção de fotos/arquivos nos editores de perfil e fundo. Substituir nomes por "Foto" / "PDF", mantendo tamanho e horário quando apropriado. Atualizar `aria-label` e `alt` sem revelar o nome original. Manter `originalName` no `manifest.json` como fonte do nome editável.
+
+- [x] Nenhum nome original aparece nas superfícies especificadas.
+- [x] Os arquivos continuam identificáveis como foto ou PDF.
+- [x] O manifesto continua armazenando o nome original.
+- [x] A biblioteca continua funcionando.
+- [x] Testes de apresentação atualizados.
+
+### Fase 2 — Implementar renomeação de anexos
+Decisão: alterar somente o metadado `originalName`; arquivo físico, ID, extensão real, MIME type e caminho de armazenamento permanecem inalterados. O usuário edita o nome sem alterar a extensão verdadeira, que é reaplicada automaticamente conforme `record.ext` (ex.: `contrato.pdf` + `documento` → `documento.pdf`).
+
+- [x] Criar `renameAttachment(userId, chatId, attachmentId, nextName)` em `core/media/localFileStore.js`: recuperar manifesto, localizar ID, validar nome (não vazio, ≤180 caracteres, sem separadores de diretório, sem caracteres de controle), preservar extensão real, atualizar `originalName`/`updatedAt` e gravar com escrita atômica preservando demais metadados.
+- [x] Criar `chatAttachments.rename(chatId, attachmentId, name)` validando propriedade, conversa e identificador do anexo.
+- [x] Criar overlay `renameAttachment` com `overlays.form` de uma linha, sem Markdown, título "Renomear arquivo", botão "Salvar" e nome atual preenchido automaticamente.
+- [x] Após renomear, atualizar timeline, biblioteca, folhas de aparência, identificação no visualizador e exibir confirmação ao usuário.
+- [x] Fotos podem ser renomeadas.
+- [x] PDFs podem ser renomeados.
+- [x] A extensão real é preservada.
+- [x] O caminho físico não muda.
+- [x] O conteúdo binário permanece idêntico.
+- [x] A alteração persiste após reiniciar o aplicativo.
+
+### Fase 3 — Implementar exclusão de anexos
+- [x] Criar `deleteAttachment(userId, chatId, attachmentId)` em `core/media/localFileStore.js`: recuperar registro, validar usuário/conversa/ID, validar caminho com `resolvePath()`, remover registro do manifesto, remover bytes via `localFs.removeSafe()`, limpar entrada de `fileMemory` e informar falhas de forma controlada; binário ausente = sucesso parcial com registro de diagnóstico.
+- [x] Antes de excluir, verificar uso como foto de perfil ou fundo; após a confirmação, restaurar automaticamente a aparência padrão por meio das funções existentes, atualizando `appearance.json`.
+- [x] Caso o anexo esteja fixado, remover também sua referência no sistema de fixações locais.
+- [x] Adicionar invalidação seletiva por ID em `core/media/attachmentUrls.js`: revogar URL `blob:` associada, limpar referências no visualizador, atualizar caches de perfil/fundo, lista de conversas e timeline.
+- [x] Criar overlay `confirmDeleteAttachment` ("Excluir este arquivo?" / "Excluir arquivo", marcado como perigoso e com confirmação).
+- [x] Foto pode ser excluída.
+- [x] PDF pode ser excluído.
+- [x] Registro removido do manifesto.
+- [x] Arquivo removido do armazenamento privado.
+- [x] URLs antigas revogadas.
+- [x] Referências de perfil e fundo tratadas.
+- [x] Fixações locais removidas.
+- [x] Nenhuma nota Markdown é afetada.
+
+### Fase 4 — Implementar fixação de fotos e PDFs
+Decisão: fixações locais de anexos, sem modificar a tabela remota `pinned_messages`. Criar `attachments/pinned_attachments.json` gerenciado por `localFileStore.js` com `getPinnedAttachments(userId, chatId)` e `savePinnedAttachments(userId, chatId, pins)`. Adaptador `actions/attachmentsPins.js` com `list()`, `find()`, `isPinned()`, `pin()`, `pinMany()`, `unpin()`, `toggle()`, `goToItem()`, usando namespace separado (`pin-att-<attachmentId>`). A barra e a folha de fixadas resolvem cada item pelo tipo (nota → mensagens; anexo → anexos) e exibem apenas "Foto"/"PDF", sem nome original. Navegação específica `goToAttachment(attachmentId)` localiza o item, carrega a janela de paginação necessária, rola e destaca. Fixações de anexos são locais ao dispositivo nesta implementação; não modificar `pinned_messages`, `sync.js` nem migrations.
+
+- [x] Fotos podem ser fixadas.
+- [x] PDFs podem ser fixadas.
+- [x] Anexos fixados aparecem na barra.
+- [x] Anexos fixados aparecem na folha de fixadas.
+- [x] A navegação encontra o item correto.
+- [x] É possível desafixar.
+- [x] A exclusão remove a fixação.
+- [x] Notas fixadas continuam funcionando.
+- [x] Sincronização existente permanece intacta.
+
+### Fase 5 — Corrigir fotos de perfil na lista de conversas
+Diagnóstico: `chatsScreen.js` chama `storage.getChatAppearance()` / `storage.setChatAppearance()`, que não existem, e `refreshAppearance()` usa `appearances` não declarada, com erro capturado silenciosamente. Declarar `const appearances = new Map()` alimentada por `actions.chatAppearance.get(chat.id)`; não criar novos métodos fictícios em `storage`; corrigir `avatarMarkup()`, `loadAppearance()` e `refreshAppearance()` sem `catch {}` vazio; avaliar convergência dos caches de URLs e garantir revogação no logout/troca de conta.
+
+- [x] Foto aparece na lista sem abrir a conversa.
+- [x] Alterar foto atualiza a lista imediatamente.
+- [x] Remover foto restaura a inicial.
+- [x] A lista continua funcional sem imagem.
+- [x] Logout limpa os recursos temporários.
+- [x] Foto de perfil dentro do chat continua funcionando.
+
+### Fase 6 — Implementar menus e ações dos anexos
+- [x] Menu da timeline: toque longo no anexo abrindo `openAttachmentMenu` com Abrir, Renomear arquivo, Fixar ou desafixar arquivo e Excluir arquivo.
+- [x] Visualizador: ações de Renomear, Fixar ou desafixar e Excluir, mantendo botão de fechar e retorno à conversa.
+- [x] Biblioteca: cada item oferece Abrir, Renomear, Fixar ou desafixar e Excluir, sem exibir nomes originais fora do formulário de renomeação.
+- [x] Navegação: atualizar `appFlow.js` com `openAttachmentMenu`, `renameAttachment` e `confirmDeleteAttachment`, retornando ao contexto correto e preservando a origem (timeline, visualizador ou biblioteca).
+- [x] Menu abre com toque longo.
+- [x] Abrir funciona.
+- [x] Renomear funciona.
+- [x] Fixar/desafixar funciona.
+- [x] Excluir funciona.
+- [x] Navegação retorna à tela correta.
+- [x] Cancelamento não altera o arquivo.
+
+### Fase 7 — Seleção de anexos e ações em lote
+Decisão: modo separado "Selecionar arquivos", sem misturar anexos com a seleção de notas, para preservar compartilhamento e encaminhamento Markdown puro.
+
+- [x] Seleção de notas permanece inalterada.
+- [x] Seleção de arquivos funciona separadamente.
+- [x] Selecionar um, vários e todos os anexos visíveis.
+- [x] Contagem representa apenas arquivos.
+- [x] Fixação em lote funciona.
+- [x] Desafixar em lote funciona.
+- [x] Exclusão em lote funciona, com confirmação.
+- [x] Reutilizar componentes visuais da barra de seleção quando possível, mantendo ações de arquivos independentes.
+- [x] Compartilhamento e encaminhamento Markdown não são afetados.
+
+### Fase 8 — Testes automatizados
+- [x] Nomes: oculto na timeline, biblioteca, visualizador e folha de aparência; nome preservado no manifesto; renomeação sem alterar extensão real.
+- [x] Exclusão: foto, PDF, arquivo usado no perfil, arquivo usado no fundo, arquivo fixado e arquivo já ausente; confirmar revogação de URLs; nenhuma nota Markdown afetada.
+- [x] Fixação: fixar imagem e PDF, listar anexos fixados, navegar até o anexo, desafixar, excluir anexo fixado e preservar fixações de notas.
+- [x] Avatar: foto aparece na lista, atualiza após alteração, fallback quando não há foto, logout limpa URLs e troca de conta não reutiliza imagem antiga.
+- [x] Regressão: importação de fotos e PDFs, biblioteca, visualizador, fundo, perfil, Markdown, notas fixadas, encaminhamento, compartilhamento, paginação, rolagem, teclado e navegação.
+- [x] `npm test`, `npm run check:imports` e `git diff --check` verdes.
+
+**Resultado (Fases 0–8, 28/12/2026):** `npm test` **115/115** (inclui `tests/attachment-display.test.mjs`, `tests/ui-flows.test.mjs` e 7 subtests em `tests/attachment-management.test.mjs`); `npm run check:imports` **88 arquivos / 0 violações**; `git diff --check` limpo. Correção adicional na Fase 8: `chatScreen.goToAttachment` passou a aguardar o carregamento assíncrono dos anexos antes de localizar/destacar o item, e `refreshPinnedBar`/`onEnter` usam token de geração para não apagar o destaque por atualizações assíncronas obsoletas.
+
+### Fase 9 — Validação física no Android
+Samsung Galaxy A05 (`SM_A055M`, Android 15). Porta ADB confirmada antes do uso: `192.168.0.6:38471`. APK release compilado com `npm run tauri -- android build --apk --target aarch64` e instalado com `adb install -r`, assinatura idêntica à instalação anterior (`f3af4558…`, dados preservados).
+
+- [x] Cenário A — Nomes e renomeação: nenhum nome original na timeline, biblioteca, visualizador ou barra; `Abrir foto`/`Abrir PDF` preservados; foto aberta no visualizador sem nome; PDF aberto no visualizador nativo (Google Docs); renomeação de foto no aparelho (`validacao_foto.jpg`) persistiu e reaplicou a extensão real, com restauração de `imagem.jpg`; renomeação de PDF validada no overlay (`documento.pdf`) e coberta por teste headless.
+- [x] Cenário B — Exclusão: **não executada no aparelho** para não apagar arquivos reais do usuário; coberta por 7 subtests headless em `tests/attachment-management.test.mjs` (foto, PDF, perfil, fundo, anexo fixado, binário ausente e lote). Biblioteca verificada fisicamente (`Todos (5)`, `Fotos (4)`, `PDFs (1)` sem nomes originais).
+- [x] Cenário C — Fixação: foto e PDF fixados via toque longo; barra (`2 notas fixadas; abrir lista`, chips `Ir para anexo fixado: PDF`/`Foto`) e folha (`Fixadas (0 notas · 2 arquivos)`) sem nomes originais; navegação até o PDF executada; ambos desafixados e estado restaurado.
+- [x] Cenário D — Lista de conversas: lista aberta sem entrar no chat, foto de perfil visível (análise de pixels: 215 cores quantizadas no avatar da conversa `Kkkk` contra 17 no fallback); alteração/encerramento de sessão **não executados** no aparelho para preservar a conta/sessão do usuário, cobertos por testes headless.
+- [x] Cenário E — Regressão: composer (`Escrever`, `Prévia`, `Anexar arquivo`, `Enviar`) e abertura/fechamento de anexos preservados; edição/encaminhamento/compartilhamento de Markdown não alterados fisicamente (preservação dos dados do usuário), cobertos pela suíte completa.
+- [x] Ajuste solicitado ao final: removido o card textual `.attachment-card-compact`/`Foto •` da timeline, restando somente a miniatura/botão com retângulo; confirmado no aparelho via `uiautomator dump` (ausência de `Foto •`, presença de `Abrir foto`/`Abrir PDF`).
+
+**Resultado (Fase 9, 29–30/12/2026):** validação física concentrou-se na conversa `Kkkk` (4 fotos + 1 PDF), sem alterar notas, sessão, aparência ou arquivos do usuário. Estado final conferido: 0 fixações de anexo, nomes originais restaurados, sem rótulo `Foto •`, composer íntegro. Durante toques rápidos surgiu um diálogo "Nomade não está respondendo"; ao escolher "Aguarde" o app recuperou sem perda de dados. O tempo limite da tela foi restaurado para 30 s.
+
+### Fase 10 — Segurança, integridade e compatibilidade
+- [x] `messages[].content` continua Markdown puro.
+- [x] Bytes dos anexos permanecem no armazenamento privado; nenhum caminho fornecido pelo usuário é usado sem validação.
+- [x] `storagePath` não pode ser alterado pela renomeação; `kind`, `ext` e `mimeType` continuam derivados dos bytes.
+- [x] IDs de anexos e de notas permanecem em namespaces distintos (`pin-att-<attachmentId>` em `pinned_attachments.json`, sem tocar `pinned_messages`).
+- [x] Arquivos só podem ser acessados pelo usuário proprietário (`resolvePath`/`safeStoragePath` validam `users/<uid>/chats/<chatId>/attachments/att_<id>.<ext>`).
+- [x] URLs temporárias devem ser revogadas (`revokeAttachmentUrl` seletivo; `main.js` revoga os três caches no logout).
+- [x] Exclusões limpam as referências relacionadas (manifesto, bytes, `fileMemory`, `appearance.json`, `pinned_attachments.json` e URLs).
+- [x] Biblioteca e editores consultam a mesma fonte de metadados (`actions.chatAttachments` → `localFileStore`).
+- [x] Não alterar o banco remoto nesta etapa; migrations `0003_pinned_messages.sql` e `0004_chat_media.sql` continuam bloqueadas até revisão, backup e autorização explícita.
+- [x] Sincronização de fixações de anexos entre aparelhos não faz parte desta entrega inicial.
+
+**Verificação estática (Fase 10):** nenhum byte, `blob:` ou `storagePath` gravado em `localStorage`/outbox; `renameAttachment` altera somente `originalName`/`updatedAt`; revogação seletiva por ID; instrumentação `[nomande][media]`, `globalThis.__nomandeMediaDebug`, "Diagnosticar armazenamento (teste)" e "Ver último erro de importação" preservados.
+
+### Fase 11 — Documentação e entrega
+- [x] Atualizar `TODO.md` e `DIAGNOSTICO_ANEXOS_E_AVATARES.md`: funcionalidades implementadas, arquivos modificados, testes automatizados, resultados dos testes físicos, limitações conhecidas e pendências de sincronização futura.
+- [x] Manter a instrumentação `[nomande][media]` e os mecanismos de diagnóstico até concluir a validação física.
+- [x] Não incluir no repositório `config.js` com segredos, keystores, credenciais ou arquivos privados do usuário.
+- [x] Nenhum commit ou push sem autorização explícita.
+
+**Resultado (Fases 9–11, 30/12/2026):** `npm test` **115/115**, `npm run check:imports` **88 arquivos / 0 violações**, `git diff --check` limpo; validação física registrada acima. Limitações: exclusão de arquivos do usuário, troca de foto de perfil/logout e edição/compartilhamento de notas não foram executados no aparelho (preservação dos dados); fixações de anexos são locais ao dispositivo; F7.7/F7.8 e migrations `0003`/`0004` permanecem bloqueados.
+
+### Ordem recomendada de execução
+| Ordem | Fase | Resultado |
+|---|---|---|
+| 0 | Auditoria | Base preservada |
+| 1 | Ocultar nomes | Interface limpa |
+| 2 | Renomear | Nome editável |
+| 3 | Excluir | Remoção segura |
+| 4 | Fixar anexos | Fotos e PDFs fixáveis |
+| 5 | Avatares na lista | Fotos exibidas corretamente |
+| 6 | Menus de anexos | Ações disponíveis |
+| 7 | Seleção em lote | Gerenciamento múltiplo |
+| 8 | Testes automatizados | Regressão controlada |
+| 9 | Validação Android | Funcionamento físico |
+| 10 | Documentação | Entrega registrada |
+
+Cada fase deverá ser testada antes de avançar para a seguinte.
+
+### Critérios finais de aceitação
+**Interface**
+- [x] Nomes originais ocultos (sem card textual "Foto •" na timeline; somente miniatura/botão com retângulo).
+- [x] Identificação Foto/PDF preservada (`Abrir foto`, `Abrir PDF`, `Foto · <tamanho>`, `PDF · <tamanho>`).
+- [x] Foto de perfil visível na lista.
+- [x] Atualização imediata da aparência.
+
+**Gerenciamento**
+- [x] Renomear fotos.
+- [x] Renomear PDFs.
+- [x] Excluir fotos.
+- [x] Excluir PDFs.
+- [x] Fixar fotos.
+- [x] Fixar PDFs.
+- [x] Desafixar arquivos.
+- [x] Executar ações em lote.
+
+**Integridade**
+- [x] Caminhos físicos preservados durante renomeação.
+- [x] Bytes removidos na exclusão.
+- [x] Referências de aparência atualizadas.
+- [x] Fixações sem órfãos.
+- [x] URLs antigas revogadas.
+- [x] Isolamento entre contas.
+
+**Compatibilidade**
+- [x] Markdown intacto.
+- [x] Notas fixadas intactas.
+- [x] Encaminhamento intacto.
+- [x] Compartilhamento intacto.
+- [x] Fundo e perfil funcionando.
+- [x] Biblioteca funcionando.
+- [x] Android validado fisicamente.
+
+### Resultado esperado
+O Nômade deverá oferecer um sistema de anexos integrado às conversas: visualizar fotos e PDFs, manter os nomes originais ocultos na interface, renomear arquivos, excluir com segurança, fixar e desafixar anexos, gerenciar pela timeline, biblioteca e visualizador, exibir corretamente as fotos de perfil na lista de conversas e preservar a arquitetura local-first e os recursos existentes.

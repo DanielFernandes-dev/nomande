@@ -25,35 +25,42 @@ export function createPinnedBar({
   messages,
   onOpenList,
 }) {
+  let generation = 0;
+
   function clear() {
+    generation += 1;
     container.innerHTML = "";
     container.classList.add("hidden");
   }
 
-  function render() {
-    const chatId = getChatId();
-    if (!chatId) {
-      clear();
-      return;
-    }
-
+  function noteItems(chatId) {
     const byId = new Map(
       storage.getMessages(chatId).map(message => [message.id, message])
     );
     // Pins órfãos continuam na folha para permitir desafixar, mas não entram
     // na barra porque não há nota para abrir.
-    const items = actions.pins
+    return actions.pins
       .list(chatId)
       .map(pin => ({ pin, message: byId.get(pin.message_id) }))
-      .filter(item => item.message);
+      .filter(item => item.message)
+      .map(({ message }) => ({
+        kind: "message",
+        id: message.id,
+        text: preview(message.content) || "Nota sem texto",
+        aria: `Ir para nota fixada: ${preview(message.content) || "Nota sem texto"}`,
+      }));
+  }
 
+  function paint(chatId, items) {
+    if (getChatId() !== chatId) return;
+    const previousScroll = container.scrollLeft;
     if (items.length === 0) {
-      clear();
+      container.innerHTML = "";
+      container.classList.add("hidden");
       return;
     }
 
     const count = items.length;
-    const previousScroll = container.scrollLeft;
     container.classList.remove("hidden");
     container.innerHTML = `
       <button class="pinned-bar-count" type="button" aria-label="${count} ${
@@ -63,16 +70,19 @@ export function createPinnedBar({
         <span>${count} ${count === 1 ? "fixada" : "fixadas"}</span>
       </button>
       ${items
-        .map(({ message }) => {
-          const text = preview(message.content) || "Nota sem texto";
-          return `
-            <button class="pinned-note-chip" type="button" data-msg-id="${escapeAttr(
-              message.id
-            )}" aria-label="Ir para nota fixada: ${escapeAttr(text)}">
-              <span>${escapeHtml(text)}</span>
-            </button>
-          `;
-        })
+        .map(item =>
+          item.kind === "attachment"
+            ? `<button class="pinned-note-chip" type="button" data-attachment-id="${escapeAttr(
+                item.id
+              )}" aria-label="Ir para anexo fixado: ${escapeAttr(item.text)}">
+                <span>${escapeHtml(item.text)}</span>
+              </button>`
+            : `<button class="pinned-note-chip" type="button" data-msg-id="${escapeAttr(
+                item.id
+              )}" aria-label="Ir para nota fixada: ${escapeAttr(item.text)}">
+                <span>${escapeHtml(item.text)}</span>
+              </button>`
+        )
         .join("")}
     `;
 
@@ -84,11 +94,52 @@ export function createPinnedBar({
 
     container.querySelectorAll(".pinned-note-chip").forEach(button => {
       button.addEventListener("click", () => {
-        if (!messages.goToMessage(button.dataset.msgId)) {
-          showToast("Nota não encontrada");
+        if (button.dataset.msgId) {
+          if (!messages.goToMessage(button.dataset.msgId)) {
+            showToast("Nota não encontrada");
+          }
+          return;
+        }
+        const id = button.dataset.attachmentId;
+        if (id && !messages.goToAttachment(id)) {
+          showToast("Arquivo não encontrado na janela atual");
         }
       });
     });
+  }
+
+  function render() {
+    const chatId = getChatId();
+    if (!chatId) {
+      clear();
+      return;
+    }
+    const token = ++generation;
+    const notes = noteItems(chatId);
+    paint(chatId, notes);
+    if (!actions.attachmentsPins?.list) return;
+
+    void (async () => {
+      try {
+        const pins = await actions.attachmentsPins.list(chatId);
+        if (!Array.isArray(pins) || pins.length === 0) return;
+        const records = await actions.chatAttachments.list(chatId);
+        const byId = new Map(
+          (Array.isArray(records) ? records : []).map(item => [item.id, item])
+        );
+        const attachmentItems = pins
+          .map(pin => byId.get(pin.attachment_id))
+          .filter(Boolean)
+          .map(record => ({
+            kind: "attachment",
+            id: record.id,
+            text: record.kind === "pdf" ? "PDF" : "Foto",
+          }));
+        if (token === generation) paint(chatId, [...notes, ...attachmentItems]);
+      } catch {
+        // A barra de notas permanece visível mesmo se a leitura local falhar.
+      }
+    })();
   }
 
   return { render, clear };

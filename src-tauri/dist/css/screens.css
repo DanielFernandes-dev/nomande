@@ -681,6 +681,12 @@
   color: var(--on-primary);
 }
 
+.selection-action.danger {
+  background: var(--error-container, #ffdad6);
+  border-color: var(--error-container, #ffdad6);
+  color: var(--on-error-container, #410002);
+}
+
 .selection-action:disabled {
   opacity: 0.45;
   cursor: default;
@@ -837,10 +843,6 @@
   padding: 8px;
 }
 
-.attachment-card-compact {
-  padding: 2px 2px 0;
-}
-
 .attachment-media-btn,
 .attachment-doc-btn {
   appearance: none;
@@ -949,6 +951,7 @@
 }
 
 .attachment-viewer-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -956,6 +959,44 @@
   justify-content: center;
   padding: 16px;
   overflow: auto;
+}
+
+.attachment-viewer-actions {
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  padding: 12px 8px 4px;
+}
+
+.attachment-viewer-action {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 999px;
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.attachment-viewer-action.danger {
+  background: var(--error-container, #ffdad6);
+  border-color: var(--error-container, #ffdad6);
+  color: var(--on-error-container, #410002);
+}
+
+.attachment-pin-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
 }
 
 .attachment-viewer-img {

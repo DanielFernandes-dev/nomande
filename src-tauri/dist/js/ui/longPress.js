@@ -1,7 +1,7 @@
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE = 10;
 
-export function attachLongPress(el, onLongPress) {
+export function attachLongPress(el, onLongPress, { allowButtons = false } = {}) {
   let timer = null;
   let startX = 0;
   let startY = 0;
@@ -18,7 +18,7 @@ export function attachLongPress(el, onLongPress) {
 
   el.addEventListener("pointerdown", event => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    if (event.target.closest("button, input, textarea, a")) return;
+    if (!allowButtons && event.target.closest("button, input, textarea, a")) return;
 
     cancel();
     startX = event.clientX;

@@ -30,6 +30,13 @@ export function shareOverlays({ storage, actions, screens, ui, nav, overlays }) 
               },
             },
             {
+              label: "Selecionar arquivos",
+              onClick: () => {
+                screens.chat?.clearSelection();
+                nav.dispatch("selectFiles", { chatId });
+              },
+            },
+            {
               label: "Gerenciar fixadas",
               onClick: () => nav.dispatch("openPinned", { chatId }),
             },

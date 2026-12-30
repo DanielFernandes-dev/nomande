@@ -63,6 +63,45 @@ export function revokeAttachmentUrls() {
   }
 }
 
+// Invalidação seletiva por anexo (renomear/excluir), sem revogar as demais
+// URLs da conversa. `invalidate` força novas leituras em andamento a pararem.
+export function revokeAttachmentUrl({ userId, chatId, attachmentId, invalidate = false }) {
+  if (!attachmentId) return 0;
+  let removed = 0;
+  for (const [key, entry] of cache.entries()) {
+    const [cachedUser, cachedChat, cachedId] = keyScope(key);
+    if (cachedUser === userId && cachedChat === chatId && cachedId === attachmentId) {
+      cache.delete(key);
+      release(entry);
+      removed += 1;
+    }
+  }
+  if (invalidate) {
+    generation += 1;
+    if (typeof document !== "undefined") {
+      const safeId = typeof CSS !== "undefined" && CSS.escape
+        ? CSS.escape(String(attachmentId))
+        : String(attachmentId).replace(/["\\]/g, "\\$&");
+      const selector = `[data-attachment-img="${safeId}"]`;
+      for (const img of document.querySelectorAll(selector)) {
+        img.onload = null;
+        img.onerror = null;
+        img.removeAttribute("src");
+        img.classList.add("hidden");
+        if (img.dataset) img.dataset.loaded = "";
+      }
+      const viewer = document.querySelector("#attachment-viewer-img");
+      if (viewer && viewer.dataset.attachmentId === String(attachmentId)) {
+        viewer.onload = null;
+        viewer.onerror = null;
+        viewer.removeAttribute("src");
+        viewer.classList.add("hidden");
+      }
+    }
+  }
+  return removed;
+}
+
 export async function getAttachmentObjectUrl({ store, userId, chatId, attachment }) {
   if (!attachment?.id || !userId || !chatId) return null;
   const version = attachment.updatedAt || attachment.updated_at || attachment.createdAt || attachment.created_at || attachment.sizeBytes || attachment.size_bytes || "";

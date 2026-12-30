@@ -36,6 +36,8 @@ export function chatScreen({ storage, actions, nav }) {
   const selectionShare = $("#selection-share-btn");
   const selectionForward = $("#selection-forward-btn");
   const selectionPin = $("#selection-pin-btn");
+  const selectionUnpin = $("#selection-unpin-btn");
+  const selectionDelete = $("#selection-delete-btn");
   const selectionAll = $("#selection-all-btn");
 
   let chatId = null;
@@ -45,6 +47,8 @@ export function chatScreen({ storage, actions, nav }) {
   let listenersAttached = false;
   let selectionMode = "share";
   let appearanceToken = 0;
+  let messageRenderToken = 0;
+  let suppressMessageRenderUntil = 0;
   const viewport = createViewportManager();
 
   const messages = createMessagesView({
@@ -55,6 +59,8 @@ export function chatScreen({ storage, actions, nav }) {
     beforeOverlay: () => composer.blur(),
     getPinnedIds: () =>
       new Set(actions.pins.list(chatId).map(pin => pin.message_id)),
+    getPinnedAttachmentIds: () =>
+      new Set(pinnedAttachmentIds),
     getAttachmentUrl: attachment =>
       actions.chatAttachments.getUrl(chatId, attachment),
     onOpenAttachment: ({ attachmentId, kind }) => {
@@ -94,6 +100,16 @@ export function chatScreen({ storage, actions, nav }) {
   });
 
   let attachments = [];
+  let pinnedAttachmentIds = new Set();
+
+  async function refreshPinnedAttachmentIds() {
+    try {
+      const pins = await actions.attachmentsPins?.list?.(chatId);
+      pinnedAttachmentIds = new Set((Array.isArray(pins) ? pins : []).map(pin => pin.attachment_id));
+    } catch {
+      pinnedAttachmentIds = new Set();
+    }
+  }
 
   function chatInitial() {
     const text = String(chatName || "?").trim();
@@ -181,6 +197,7 @@ export function chatScreen({ storage, actions, nav }) {
   }
 
   async function refreshAttachments(options = {}) {
+    await refreshPinnedAttachmentIds();
     const changed = await loadAttachments();
     // Evita redesenhar sem necessidade: isso apagaria o destaque de "ir para
     // nota" e disputaria a rolagem preservada pelo fluxo de paginação.
@@ -190,42 +207,66 @@ export function chatScreen({ storage, actions, nav }) {
     }
   }
 
-  function updateSelectionBar(ids = messages.selectedIds()) {
-    const count = ids.length;
+  function updateSelectionBar(ids = messages.selectedIds(), fileIds = [], info = {}) {
+    const files = (info.target || (selectionMode === "files" ? "attachments" : "notes")) === "attachments";
+    const count = files ? fileIds.length : ids.length;
     const pinning = selectionMode === "pin";
     if (selectionCount) {
       selectionCount.textContent = count
-        ? `${count} ${count === 1 ? "nota selecionada" : "notas selecionadas"}`
-        : "Selecione notas";
+        ? files
+          ? `${count} ${count === 1 ? "arquivo selecionado" : "arquivos selecionados"}`
+          : `${count} ${count === 1 ? "nota selecionada" : "notas selecionadas"}`
+        : files
+          ? "Selecione arquivos"
+          : "Selecione notas";
+    }
+    if (selectionAll) {
+      selectionAll.textContent = files ? "Todos" : "Todas";
+      selectionAll.classList.toggle("hidden", files && pinning);
     }
     if (selectionShare) {
-      selectionShare.classList.toggle("hidden", pinning);
+      selectionShare.classList.toggle("hidden", pinning || files);
       selectionShare.disabled = count === 0;
     }
     if (selectionForward) {
-      selectionForward.classList.toggle("hidden", pinning);
+      selectionForward.classList.toggle("hidden", pinning || files);
       selectionForward.disabled = count === 0;
     }
     if (selectionPin) {
-      selectionPin.classList.toggle("hidden", !pinning);
+      selectionPin.classList.toggle("hidden", files ? false : !pinning);
       selectionPin.disabled = count === 0;
-      selectionPin.textContent = `Fixar ${count} ${
-        count === 1 ? "nota" : "notas"
-      }`;
+      selectionPin.textContent = files
+        ? `Fixar ${count} ${count === 1 ? "arquivo" : "arquivos"}`
+        : `Fixar ${count} ${count === 1 ? "nota" : "notas"}`;
+    }
+    if (selectionUnpin) {
+      selectionUnpin.classList.toggle("hidden", !files);
+      selectionUnpin.disabled = count === 0;
+    }
+    if (selectionDelete) {
+      selectionDelete.classList.toggle("hidden", !files);
+      selectionDelete.disabled = count === 0;
     }
   }
 
-  function setSelectionMode(enabled, mode = "share") {
+  function setSelectionMode(enabled, mode = "share", target = null) {
+    const files = mode === "files";
     if (enabled) selectionMode = mode;
     detail.classList.toggle("is-selecting", enabled);
     selectionBar.classList.toggle("hidden", !enabled);
     title.textContent = enabled
-      ? selectionMode === "pin"
-        ? "Fixar notas"
-        : "Selecionar notas"
+      ? files
+        ? "Selecionar arquivos"
+        : selectionMode === "pin"
+          ? "Fixar notas"
+          : "Selecionar notas"
       : chatName;
     if (enabled) composer.blur();
-    messages.setSelectionMode(enabled, selectionMode);
+    messages.setSelectionMode(
+      enabled,
+      files ? "share" : selectionMode,
+      target || (files ? "attachments" : "notes")
+    );
     updateSelectionBar();
 
     // Overlay sem DOM: Escape e o botão do header precisam cancelar a seleção.
@@ -312,6 +353,54 @@ export function chatScreen({ storage, actions, nav }) {
     nav.dispatch("dismiss");
   }
 
+  async function pinSelectedFiles() {
+    if (!chatId) return;
+    const ids = messages.selectedIds();
+    if (ids.length === 0) {
+      showToast("Selecione ao menos um arquivo.");
+      return;
+    }
+    const count = await actions.attachmentsPins?.pinMany?.(chatId, ids);
+    if (count === null) return;
+    if (count === 0) {
+      showToast("Nenhum arquivo novo para fixar");
+      return;
+    }
+    showToast(`${count} ${count === 1 ? "arquivo fixado" : "arquivos fixados"}`);
+    setSelectionMode(false);
+    clearSelection();
+    nav.dispatch("dismiss");
+  }
+
+  async function unpinSelectedFiles() {
+    if (!chatId) return;
+    const ids = messages.selectedIds();
+    if (ids.length === 0) {
+      showToast("Selecione ao menos um arquivo.");
+      return;
+    }
+    let count = 0;
+    for (const id of ids) {
+      if (await actions.attachmentsPins?.unpin?.(chatId, id)) count += 1;
+    }
+    showToast(count
+      ? `${count} ${count === 1 ? "arquivo desafixado" : "arquivos desafixados"}`
+      : "Nenhum arquivo fixado na seleção");
+    setSelectionMode(false);
+    clearSelection();
+    nav.dispatch("dismiss");
+  }
+
+  function deleteSelectedFiles() {
+    if (!chatId) return;
+    const ids = messages.selectedIds();
+    if (ids.length === 0) {
+      showToast("Selecione ao menos um arquivo.");
+      return;
+    }
+    nav.dispatch("confirmDeleteAttachment", { chatId, attachmentIds: ids });
+  }
+
   function captureStick() {
     if (chatId) stickToBottom = messages.isNearBottom();
   }
@@ -384,7 +473,12 @@ export function chatScreen({ storage, actions, nav }) {
   });
   selectionShare.addEventListener("click", shareSelected);
   selectionForward.addEventListener("click", forwardSelected);
-  selectionPin.addEventListener("click", pinSelected);
+  selectionPin.addEventListener("click", () => {
+    if (selectionMode === "files") void pinSelectedFiles();
+    else pinSelected();
+  });
+  selectionUnpin.addEventListener("click", () => void unpinSelectedFiles());
+  selectionDelete.addEventListener("click", deleteSelectedFiles);
   selectionAll.addEventListener("click", () => {
     if (!messages.isSelecting()) return;
     messages.selectAll();
@@ -432,22 +526,39 @@ export function chatScreen({ storage, actions, nav }) {
       refreshAppearance();
       composer.restoreDraft();
       attachViewportListeners();
-      // Carrega anexos locais sem disputar a posição de rolagem definida abaixo.
-      refreshAttachments({ preserveScroll: true });
+      // Invalida atualizações assíncronas iniciadas antes da navegação para
+      // não apagar o destaque de "ir para anexo/nota" recém-aplicado.
+      messageRenderToken += 1;
+      const renderToken = messageRenderToken;
+      suppressMessageRenderUntil =
+        params.attachmentId || params.messageId ? Date.now() + 2000 : 0;
 
-      if (params.messageId) {
-        const found = messages.goToMessage(params.messageId);
-        if (!found) showToast("Nota não encontrada");
-      } else if (sameChat) {
-        // Reentrada por overlay (editar/encaminhar): preserva a rolagem atual.
-        messages.setScrollTop(previousTop);
-        stickToBottom = messages.isNearBottom();
-      } else if (reentering) {
-        messages.setScrollTop(scrollTop);
-        stickToBottom = messages.isNearBottom();
+      if (params.attachmentId) {
+        // Anexos são carregados do armazenamento privado; só é possível
+        // localizar e destacar o arquivo depois que a lista estiver pronta.
+        void (async () => {
+          await refreshAttachments({ preserveScroll: true });
+          if (renderToken !== messageRenderToken || !chatId) return;
+          const found = messages.goToAttachment(params.attachmentId);
+          if (!found) showToast("Arquivo não encontrado na janela atual");
+        })();
       } else {
-        messages.scrollToBottom();
-        stickToBottom = true;
+        // Carrega anexos locais sem disputar a posição de rolagem definida abaixo.
+        refreshAttachments({ preserveScroll: true });
+        if (params.messageId) {
+          const found = messages.goToMessage(params.messageId);
+          if (!found) showToast("Nota não encontrada");
+        } else if (sameChat) {
+          // Reentrada por overlay (editar/encaminhar): preserva a rolagem atual.
+          messages.setScrollTop(previousTop);
+          stickToBottom = messages.isNearBottom();
+        } else if (reentering) {
+          messages.setScrollTop(scrollTop);
+          stickToBottom = messages.isNearBottom();
+        } else {
+          messages.scrollToBottom();
+          stickToBottom = true;
+        }
       }
 
       // Sem autofoco: o teclado só abre no toque explícito no composer.
@@ -470,6 +581,7 @@ export function chatScreen({ storage, actions, nav }) {
       headerAvatar.classList.remove("has-image");
       headerAvatar.textContent = "";
       actions.chatAttachments.revokeUrls?.();
+      pinnedAttachmentIds = new Set();
       chatId = null;
       chatName = "";
       detail.classList.add("hidden");
@@ -481,7 +593,15 @@ export function chatScreen({ storage, actions, nav }) {
       composer.blur();
     },
     refreshPinnedBar() {
-      if (chatId) pinnedBar.render();
+      if (!chatId) return;
+      const token = messageRenderToken;
+      void refreshPinnedAttachmentIds().then(() => {
+        if (token !== messageRenderToken) return;
+        if (Date.now() >= suppressMessageRenderUntil) {
+          renderMessages({ preserveScroll: true });
+        }
+        pinnedBar.render();
+      });
     },
     refreshFromSync() {
       if (!chatId) return;

@@ -1,82 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { useHarness, TEST_UID, DATA_KEY } from "./helpers/harness.mjs";
+import { installMockTauri } from "./helpers/mockTauri.mjs";
 
 const { openPage, createChat, goToList, historyBack } = useHarness();
-
-const PNG_BYTES = [
-  137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
-  0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0,
-  3, 1, 1, 0, 201, 254, 146, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
-];
-const PDF_BYTES = [37, 80, 68, 70, 45, 49, 46, 52, 10, 37, 37, 69, 79, 70, 10];
-
-async function installMockTauri(page) {
-  await page.evaluate(() => {
-    const files = new Map();
-    window.__mediaCalls = [];
-    window.__nativePdfOpens = [];
-
-    function filePath(path) {
-      return path ? decodeURIComponent(String(path)) : "";
-    }
-
-    globalThis.__TAURI__ = {
-      core: {
-        async invoke(command, args, options) {
-          window.__mediaCalls.push({ command, args, options });
-          if (command === "plugin:dialog|open") {
-            const pdf = args.options?.filters?.[0]?.extensions?.includes("application/pdf");
-            return pdf
-              ? "content://com.android.providers.downloads/documents/contrato.pdf"
-              : "content://media/external/images/media/42/foto.png";
-          }
-          if (command === "plugin:fs|read_file") {
-            const path = filePath(args.path);
-            if (!files.has(path)) throw new Error("not found");
-            return Uint8Array.from(files.get(path)).buffer;
-          }
-          if (command === "plugin:fs|mkdir") return null;
-          if (command === "plugin:fs|write_file") {
-            const path = filePath(options?.headers?.path || args?.path);
-            files.set(path, Array.from(new Uint8Array(args)));
-            return null;
-          }
-          if (command === "plugin:fs|remove") {
-            files.delete(filePath(args.path));
-            return null;
-          }
-          if (command === "plugin:nomande-files|open_pdf") {
-            window.__nativePdfOpens.push(args);
-            return null;
-          }
-          throw new Error(`comando inesperado: ${command}`);
-        },
-      },
-      path: {
-        async appLocalDataDir() {
-          return "/data/user/0/com.nomande.app/files";
-        },
-      },
-    };
-  });
-
-  await page.evaluate(({ png, pdf }) => {
-    window.__sourceBytes = {
-      png: Uint8Array.from(png).buffer,
-      pdf: Uint8Array.from(pdf).buffer,
-    };
-    const originalInvoke = globalThis.__TAURI__.core.invoke;
-    globalThis.__TAURI__.core.invoke = async (command, args, options) => {
-      if (command === "plugin:fs|read_file") {
-        const path = decodeURIComponent(String(args.path));
-        if (path.includes("contrato.pdf")) return window.__sourceBytes.pdf;
-        if (path.includes("content://") || path.includes("foto.png")) return window.__sourceBytes.png;
-      }
-      return originalInvoke(command, args, options);
-    };
-  }, { png: PNG_BYTES, pdf: PDF_BYTES });
-}
 
 test("visualização de anexos na timeline", async t => {
   await t.test("imagem aparece com miniatura real, amplia e fecha preservando o chat", async () => {
@@ -94,7 +21,10 @@ test("visualização de anexos na timeline", async t => {
     });
 
     assert.equal(await page.locator(".attachment-preview").getAttribute("src").then(v => v?.startsWith("blob:")), true);
-    assert.match(await page.locator(".attachment-bubble").innerText(), /foto\.png/);
+    assert.equal(await page.locator(".attachment-card-compact").count(), 0);
+    assert.doesNotMatch(await page.locator(".attachment-bubble").innerText(), /Foto|foto\.png/);
+    assert.equal(await page.locator(".attachment-media-btn").getAttribute("aria-label"), "Abrir foto");
+    assert.equal(await page.locator(".attachment-preview").getAttribute("alt"), "Foto");
 
     // Nenhum byte nem caminho privado entra no armazenamento de mensagens.
     const stored = await page.evaluate(key => localStorage.getItem(key), DATA_KEY);
@@ -107,8 +37,8 @@ test("visualização de anexos na timeline", async t => {
       const img = document.querySelector("#attachment-viewer-img");
       return img && !img.classList.contains("hidden") && img.src.startsWith("blob:") && img.naturalWidth === 1;
     });
-    assert.equal(await page.locator("#attachment-viewer-title").innerText(), "foto.png");
-    assert.match(await page.locator("#attachment-viewer-meta").innerText(), /Imagem/);
+    assert.equal(await page.locator("#attachment-viewer-title").innerText(), "Foto");
+    assert.match(await page.locator("#attachment-viewer-meta").innerText(), /Foto/);
 
     await page.click("#attachment-viewer-close");
     await page.waitForSelector("#attachment-viewer-overlay", { state: "hidden" });
@@ -129,7 +59,7 @@ test("visualização de anexos na timeline", async t => {
     await page.waitForSelector('.attachment-bubble[data-attachment-kind="pdf"]');
 
     const card = await page.locator(".attachment-bubble").innerText();
-    assert.match(card, /contrato\.pdf/);
+    assert.doesNotMatch(card, /contrato\.pdf/);
     assert.match(card, /PDF/);
     assert.match(card, /Abrir/);
 
@@ -158,9 +88,9 @@ test("visualização de anexos na timeline", async t => {
 
     await page.click("#chat-attachments-btn");
     await page.waitForSelector("#action-sheet-overlay:not(.hidden)");
-    await page.getByRole("button", { name: /Imagem · foto\.png/ }).click();
+    await page.getByRole("button", { name: /^Foto ·/ }).click();
     await page.waitForSelector("#attachment-viewer-overlay:not(.hidden)");
-    assert.equal(await page.locator("#attachment-viewer-title").innerText(), "foto.png");
+    assert.equal(await page.locator("#attachment-viewer-title").innerText(), "Foto");
     await historyBack(page);
     await page.waitForSelector("#attachment-viewer-overlay", { state: "hidden" });
 

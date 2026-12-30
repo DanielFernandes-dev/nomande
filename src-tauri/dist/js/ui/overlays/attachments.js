@@ -9,7 +9,7 @@ export function formatBytes(size) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function attachmentOverlays({ actions, nav, overlays }) {
+export function attachmentOverlays({ actions, nav, overlays, screens }) {
   let generation = 0;
   let attachChatId = null;
 
@@ -52,16 +52,28 @@ export function attachmentOverlays({ actions, nav, overlays }) {
         });
       } else {
         items.forEach(item => {
-          const kind = item.kind === "image" ? "Imagem" : "PDF";
+          const kind = item.kind === "image" ? "Foto" : "PDF";
           const size = formatBytes(item.sizeBytes ?? item.size_bytes);
           entries.push({
-            label: `${kind} · ${item.originalName || item.original_name || "Arquivo"}${size ? ` · ${size}` : ""}`,
+            label: `${kind}${size ? ` · ${size}` : ""}`,
             onClick: () => nav.dispatch("openAttachmentViewer", {
               chatId,
               attachmentId: item.id,
               kind: item.kind,
             }),
           });
+          entries.push({
+            label: `Gerenciar · ${kind}`,
+            onClick: () => nav.dispatch("openAttachmentMenu", {
+              chatId,
+              attachmentId: item.id,
+              origin: "library",
+            }),
+          });
+        });
+        entries.push({
+          label: "Selecionar arquivos",
+          onClick: () => nav.dispatch("selectFiles", { chatId }),
         });
       }
 
@@ -169,6 +181,19 @@ export function attachmentOverlays({ actions, nav, overlays }) {
       onExit() {
         generation += 1;
         overlays.close();
+      },
+    },
+
+    // Overlay sem DOM: a barra de seleção da tela do chat assume o modo
+    // "Selecionar arquivos", separado da seleção de notas.
+    selectFiles: {
+      onEnter() {
+        screens.chat?.hideKeyboard();
+        screens.chat?.clearSelection();
+        screens.chat?.setSelectionMode(true, "files");
+      },
+      onExit() {
+        screens.chat?.setSelectionMode(false);
       },
     },
   };

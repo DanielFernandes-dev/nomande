@@ -82,6 +82,22 @@ function displayName(originalName, ext, kind) {
   return (name || (kind === "pdf" ? "documento.pdf" : "imagem")).slice(0, 180);
 }
 
+// Renomeia apenas o metadado: a extensão real (derivada dos bytes) é sempre
+// reaplicada e o storagePath/binário nunca mudam.
+function renameDisplayName(value, ext) {
+  const clean = String(value ?? "").replace(/[\x00-\x1f\x7f]/g, "").trim();
+  if (!clean) throw new Error("Digite um nome para o arquivo.");
+  if (clean.length > 180) throw new Error("Nome muito longo (máximo de 180 caracteres).");
+  if (/[\\/]/.test(clean)) throw new Error("O nome não pode conter barras.");
+  const safeExt = String(ext || "").toLowerCase();
+  // Remove apenas a última extensão digitada (real ou falsa); a extensão
+  // verdadeira derivada dos bytes é sempre reaplicada ao final.
+  let base = clean.replace(/\.[A-Za-z0-9]{1,10}$/, "").trim();
+  if (!base) throw new Error("Digite um nome para o arquivo.");
+  const maxBase = Math.max(1, 180 - safeExt.length - 1);
+  return `${base.slice(0, maxBase)}.${safeExt}`.slice(0, 180);
+}
+
 function normalizeRecord(value) {
   if (!value || typeof value !== "object") return null;
   const id = typeof value.id === "string" ? value.id : null;
@@ -121,6 +137,7 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
   const localFs = fs || createLocalFs();
   const memory = new Map();
   const appearanceMemory = new Map();
+  const pinnedMemory = new Map();
   const fileMemory = new Map();
 
   async function baseDir() {
@@ -415,6 +432,121 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     return next;
   }
 
+  async function renameAttachment(userId, chatId, attachmentId, nextName) {
+    const owner = userId || getUserId?.();
+    if (!owner || !chatId || !attachmentId) return null;
+    const records = await readManifest(owner, chatId);
+    const index = records.findIndex(item => item?.id === attachmentId);
+    if (index < 0) return null;
+
+    const current = records[index];
+    const originalName = renameDisplayName(nextName, current.ext);
+    const updatedAt = new Date().toISOString();
+    const next = normalizeRecord({
+      ...current,
+      originalName,
+      original_name: originalName,
+      updatedAt,
+      updated_at: updatedAt,
+    });
+    const updated = [...records];
+    updated[index] = next;
+    await writeManifest(owner, chatId, updated);
+    logMedia(null, "store.rename", { id: attachmentId, originalName });
+    return next;
+  }
+
+  async function deleteAttachment(userId, chatId, attachmentId) {
+    const owner = userId || getUserId?.();
+    const resolved = await resolvePath(owner, chatId, attachmentId);
+    if (!resolved) return null;
+
+    const records = await readManifest(owner, chatId);
+    const index = records.findIndex(item => item?.id === attachmentId);
+    if (index < 0) return null;
+
+    const record = records[index];
+    const updated = records.filter(item => item?.id !== attachmentId);
+    await writeManifest(owner, chatId, updated);
+
+    let fileRemoved = false;
+    try {
+      await localFs.removeSafe?.(resolved.path);
+      fileRemoved = true;
+    } catch (error) {
+      const msg = String(error?.message || error || "").toLowerCase();
+      const missing = msg.includes("not found") || msg.includes("no such file") || msg.includes("enoent") || msg.includes("does not exist") || msg.includes("os error 2");
+      if (missing) {
+        logMedia(null, "store.delete.missing_file", { id: attachmentId, path: resolved.path }, "warn");
+        fileRemoved = true;
+      } else {
+        logMedia(null, "store.delete.file_failed", { id: attachmentId, message: String(error?.message || error) }, "warn");
+      }
+    }
+    fileMemory.delete(resolved.path);
+    logMedia(null, "store.deleted", { id: attachmentId, fileRemoved, remaining: updated.length });
+    return { record, fileRemoved };
+  }
+
+  async function pinnedAttachmentsPath(userId, chatId, base) {
+    return joinPath(
+      base,
+      "nomande",
+      "users",
+      safeSegment(userId),
+      "chats",
+      safeSegment(chatId),
+      "attachments",
+      "pinned_attachments.json"
+    );
+  }
+
+  async function getPinnedAttachments(userId, chatId) {
+    const owner = userId || getUserId?.();
+    if (!owner || !chatId) return [];
+    const key = `pins:${manifestKey(owner, chatId)}`;
+    let value = pinnedMemory.get(key);
+    const run = invoke();
+    if (typeof run === "function") {
+      try {
+        const base = await baseDir();
+        const path = await pinnedAttachmentsPath(owner, chatId, base);
+        value = await readJson(path, [], pinnedMemory, key);
+      } catch {
+        value = pinnedMemory.get(key) || [];
+      }
+    }
+    if (!Array.isArray(value)) return [];
+    return value.filter(item =>
+      item && typeof item.attachment_id === "string" && item.attachment_id
+    );
+  }
+
+  async function savePinnedAttachments(userId, chatId, pins) {
+    const owner = userId || getUserId?.();
+    if (!owner || !chatId) return false;
+    const list = Array.isArray(pins)
+      ? pins.filter(item => item && typeof item.attachment_id === "string" && item.attachment_id)
+      : [];
+    const key = `pins:${manifestKey(owner, chatId)}`;
+    const previous = pinnedMemory.get(key);
+    const run = invoke();
+    pinnedMemory.set(key, list);
+    if (typeof run !== "function") return true;
+    try {
+      await ensureDir(owner, chatId);
+      const base = await baseDir();
+      const path = await pinnedAttachmentsPath(owner, chatId, base);
+      await writeJson(path, list, pinnedMemory, key);
+      return true;
+    } catch (error) {
+      if (previous) pinnedMemory.set(key, previous);
+      else pinnedMemory.delete(key);
+      logMedia(null, "store.pinned_attachments.failed", { message: String(error?.message || error) }, "error");
+      return false;
+    }
+  }
+
   async function debugBaseDir() {
     return baseDir();
   }
@@ -445,6 +577,10 @@ export function createLocalFileStore({ getUserId, fs } = {}) {
     readBytes,
     getAppearance,
     saveAppearance,
+    renameAttachment,
+    deleteAttachment,
+    getPinnedAttachments,
+    savePinnedAttachments,
     debugBaseDir,
     debugProbePath,
     debugWriteReadRemove,
