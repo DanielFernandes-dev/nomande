@@ -3252,3 +3252,136 @@ Cada fase deverá ser testada antes de avançar para a seguinte.
 
 ### Resultado esperado
 O Nômade deverá oferecer um sistema de anexos integrado às conversas: visualizar fotos e PDFs, manter os nomes originais ocultos na interface, renomear arquivos, excluir com segurança, fixar e desafixar anexos, gerenciar pela timeline, biblioteca e visualizador, exibir corretamente as fotos de perfil na lista de conversas e preservar a arquitetura local-first e os recursos existentes.
+
+---
+
+## Plano de implementação — Correção da abertura de arquivos PDF no Android
+
+**Objetivo:** corrigir definitivamente a abertura de PDFs importados, permitindo tocar no anexo na timeline, na biblioteca ou no menu de ações e abri-lo em um visualizador instalado no Android.
+**Plataforma prioritária:** Android/Tauri/WebView (desktop fora do escopo).
+**Dispositivo de referência:** Samsung Galaxy A05 (`SM-A055M`, Android 15, `com.nomande.app`).
+**Base analisada:** branch `main`, commit `d9e2b7c`, Tauri 2.13.0.
+**Diagnóstico de apoio:** `DIAGNOSTICO_ABERTURA_PDF.md`.
+**Escopo:** apenas o caminho de abertura de PDFs; **não reimplementar** seleção, importação, leitura de bytes, manifesto, listagem ou cartões de anexo (já funcionais).
+
+### Causas raiz (ambas obrigatórias antes da validação final)
+
+- **R1 — ACL sem permissão:** `src-tauri/capabilities/default.json:14` referencia `nomande-files:default`, mas o plugin não tem `permissions/default.toml` (`default_permission: null` em `gen/schemas/acl-manifests.json`). O Tauri resolve para conjunto vazio e rejeita `plugin:nomande-files|open_pdf` com `nomande-files.open_pdf not allowed` antes do Rust/Kotlin.
+- **R2 — Diretórios divergentes:** o JS grava em `appLocalDataDir()/nomande/...` = `/data/user/0/com.nomande.app/nomande/...` (`core/media/localFileStore.js:143-149`), enquanto `OpenFilePlugin.kt:42` e `gen/android/app/src/main/res/xml/file_paths.xml:5` usam `filesDir/nomande` = `/data/user/0/com.nomande.app/files/nomande`. O arquivo não é encontrado e o `FileProvider` não consegue gerar a URI.
+- **R3 (secundário) — Feedback prematuro:** `OpenFilePlugin.kt:60-61` resolve o invoke logo após `startActivity(chooser)` e `attachmentViewer.js:138-145` fecha o overlay na hora, sem saber se o chooser foi cancelado ou se o visualizador externo leu o documento.
+- **R4 (secundário) — Validação e Intent:** `.PDF` tratado de forma distinta entre JS (case-insensitive) e Rust/Kotlin (minúsculo); falta `CATEGORY_OPENABLE`; `startActivity` usa `applicationContext`; ausência de tratamento explícito de `ActivityNotFoundException`.
+
+### Ordem de implementação
+
+| Ordem | Fase | Prioridade | Resultado |
+|---|---|---|---|
+| 0 | Preparação e preservação | Alta | Base documentada |
+| 1 | Correção ACL | Crítica | IPC autorizado |
+| 2 | Alinhamento de diretórios | Crítica | Arquivo encontrado |
+| 3 | Validação de caminhos | Alta | Acesso seguro |
+| 4 | Intent Android | Alta | Abertura nativa confiável |
+| 5 | Comportamento da interface | Alta | Feedback adequado |
+| 6 | Cobertura automatizada | Alta | Causas raiz protegidas |
+| 7 | Build Android | Crítica | APK atualizado |
+| 8 | Validação física | Crítica | PDF abre no aparelho |
+| 9 | Preservação dos dados | Alta | Anexos antigos funcionam |
+| 10 | Documentação | Média | Diagnóstico e TODO atualizados |
+
+Cada fase deverá ser testada antes de avançar para a seguinte. As fases 1 e 2 são obrigatórias: corrigir só uma não resolve.
+
+### Fase 0 — Preparação e preservação
+- [ ] Confirmar branch, HEAD e ausência de modificações locais (`git status --short`, `git branch --show-current`, `git log -1 --oneline`, `git diff --check`).
+- [ ] Registrar testes de referência (`npm test`, `npm run check:imports`).
+- [ ] Conferir arquivos ACL (`capabilities/default.json`, `plugins/tauri-plugin-nomande-files/permissions/`, `gen/schemas/acl-manifests.json`, `capabilities.json`, `android-schema.json`, `mobile-schema.json`).
+- [ ] Identificar quais arquivos Android em `gen/android` são gerados e qual é a fonte versionada (especialmente `file_paths.xml` e o package ID efetivo).
+- [ ] Preservar documentos, anexos, manifestos e aparências existentes; **não desinstalar, não limpar dados, não mover arquivos**.
+
+### Fase 1 — Corrigir a permissão ACL do plugin (crítica)
+- [ ] Substituir `"nomande-files:default"` por `"nomande-files:allow-open-pdf"` em `src-tauri/capabilities/default.json:14` (correção direta; **não** criar `permissions/default.toml` ao mesmo tempo).
+- [ ] Regenerar os schemas/manifestos ACL via build do Tauri e conferir `acl-manifests.json`, `capabilities.json`, `android-schema.json` e `mobile-schema.json`.
+- [ ] Confirmar que `open_pdf` aparece como permitido e que a build não depende mais de um conjunto `default` vazio.
+- [ ] Testar a fase: `npm test`, `npm run check:imports`, `git diff --check`.
+
+### Fase 2 — Alinhar o diretório do armazenamento com o plugin nativo (crítica)
+- [ ] **Decisão arquitetural:** manter `appLocalDataDir()` no JS; adaptar o nativo aos arquivos já gravados. **Não alterar `baseDir()` nem `joinPath()`; não mover anexos.**
+- [ ] Em `OpenFilePlugin.kt:42`, trocar `File(activity.filesDir, "nomande")` por `File(activity.dataDir, "nomande")`, preservando canonicalização, `startsWith(root.path + File.separator)` e `target.isFile`.
+- [ ] Atualizar a raiz do `FileProvider` para `dataDir/nomande` na fonte apropriada (verificar se `gen/android/app/src/main/res/xml/file_paths.xml` é gerado e onde deve ser feita a alteração persistente), restringindo o acesso ao diretório de anexos do app sem expor outros arquivos privados.
+- [ ] Confirmar o package ID efetivo (`com.nomande.app`) e a autoridade `${applicationId}.fileprovider` antes da alteração.
+- [ ] Testar a fase: PDFs já existentes são localizados pelo Kotlin e aceitos pelo `FileProvider`; nenhum arquivo movido.
+
+### Fase 3 — Fortalecer a validação de caminhos
+- [ ] Exigir caminho relativo, exatamente 5 segmentos `users/{uid}/chats/{chatId}/attachments/att_{id}.pdf`, sem `..`, sem absoluto e sem saída da raiz autorizada.
+- [ ] Harmonizar a comparação de extensão entre `localFileStore.js:safeStoragePath`, `lib.rs:validate_relative_path` e `OpenFilePlugin.kt`, aceitando `.pdf`/`.PDF` sem alterar o nome físico real nem os anexos existentes.
+- [ ] Manter validação de IDs/segmentos `[A-Za-z0-9_-]+`, existência do arquivo e tipo PDF; não enfraquecer as checagens nativas.
+- [ ] Testar a fase: caminhos válidos aceitos; traversal, absolutos e extensões inválidas rejeitados.
+
+### Fase 4 — Melhorar a abertura do Intent Android
+- [ ] Em `OpenFilePlugin.kt`: manter `ACTION_VIEW`, MIME `application/pdf`, URI do `FileProvider`, `FLAG_GRANT_READ_URI_PERMISSION` e chooser; adicionar `Intent.CATEGORY_OPENABLE`.
+- [ ] Iniciar a atividade com o contexto `activity` em vez de `applicationContext` e tratar explicitamente `ActivityNotFoundException`.
+- [ ] Rejeitar a operação quando o arquivo não existir, o caminho for inválido, o `FileProvider` falhar ao gerar a URI ou o Intent não puder ser iniciado; **não retornar sucesso nesses casos**.
+- [ ] Diferenciar "chooser iniciado" de "documento efetivamente aberto no app externo"; não afirmar abertura concluída apenas pelo início do chooser.
+- [ ] Testar a fase: chooser inicia com permissão de leitura; falhas de inicialização propagam erro compreensível.
+
+### Fase 5 — Ajustar o comportamento da interface
+- [ ] Revisar `openPdf()` em `actions/chatAttachments.js`, preservando tratamento de erro e registro `[nomande][media]` (`pdf.open_failed`).
+- [ ] Em `ui/overlays/attachmentViewer.js`, não fechar o visualizador quando a abertura falhar; fechar/retornar ao chat quando o chooser for iniciado com sucesso, conforme o contrato definido.
+- [ ] Mensagens claras: falha geral `"Não foi possível abrir o PDF. Verifique o arquivo e tente novamente."`; sem app compatível `"Não foi encontrado um aplicativo para abrir este PDF."`; chooser iniciado `"Escolha um aplicativo para abrir o documento."`
+- [ ] Preservar contexto de origem (timeline, biblioteca, menu), retorno ao chat e ausência de estado de carregamento preso.
+- [ ] Testar a fase: erros exibidos, visualizador permanece aberto na falha, biblioteca e menu de ações intactos.
+
+### Fase 6 — Criar cobertura automatizada para as causas raiz
+- [ ] Teste de contrato R1: capability contém `nomande-files:allow-open-pdf`, a permissão existe no plugin, o manifesto gerado concede `open_pdf` e não há dependência de `default` vazio.
+- [ ] Teste de contrato R2: JS usa `appLocalDataDir()`, Kotlin usa `activity.dataDir`, raiz do `FileProvider` corresponde ao diretório real, `relativePath` transmitido corretamente e validação de segurança ativa.
+- [ ] Testes JS de `openPdf()`: recupera registro por ID, `resolvePath()` devolve o `relativePath` esperado, IPC recebe o argumento correto, falhas são exibidas/registradas e o visualizador permanece aberto quando necessário.
+- [ ] Não depender apenas do mock de sucesso em `tests/helpers/mockTauri.mjs:45`.
+- [ ] Testar a fase: `npm test`, `npm run check:imports`, `git diff --check`.
+
+### Fase 7 — Gerar e validar a build Android
+- [ ] Regenerar schemas ACL, compilar plugin Rust e Kotlin, gerar APK release: `npm run tauri -- android build --apk --target aarch64`.
+- [ ] Conferir no APK o manifesto Android, a raiz do `FileProvider`, o package ID e a assinatura compatível com a instalação atual.
+- [ ] Confirmar a porta ADB atual antes de instalar; instalar com `adb install -r <apk>` (sem desinstalar nem apagar dados).
+- [ ] Testar a fase: APK instalado sobre os dados existentes, sem erro de assinatura.
+
+### Fase 8 — Validação física no Galaxy A05
+- [ ] Cenário A — timeline: tocar em `Abrir PDF`, ver chooser, escolher visualizador e confirmar leitura do documento.
+- [ ] Cenário B — biblioteca (`Arquivos da conversa`): abrir PDF, escolher visualizador e confirmar leitura.
+- [ ] Cenário C — menu de ações (toque longo → `Abrir`): escolher visualizador e confirmar leitura.
+- [ ] Cenário D — cancelamento: abrir chooser, cancelar e confirmar retorno ao estado esperado sem mensagem falsa de documento aberto.
+- [ ] Cenário E — arquivo inexistente: confirmar rejeição do plugin, mensagem adequada e app estável.
+- [ ] Evidências: conferir ausência de `not allowed` e de `Arquivo não encontrado` para arquivos válidos; capturar logs `[nomande][media]`, resultado do `open_pdf`, mensagens de erro e abertura externa.
+
+### Fase 9 — Testar preservação dos dados existentes
+- [ ] PDFs importados antes da correção continuam abrindo.
+- [ ] Fotos, manifestos, aparências, fotos de perfil e fundos personalizados intactos.
+- [ ] Biblioteca, visualizador de imagens, notas Markdown e notas fixadas intactos.
+- [ ] Nenhuma migração ou movimentação de arquivos executada.
+
+### Fase 10 — Documentação e conclusão
+- [ ] Atualizar `DIAGNOSTICO_ABERTURA_PDF.md` com causas R1/R2, alterações de ACL/Kotlin/FileProvider, Intent, testes adicionados, build, validação física e limitações restantes.
+- [ ] Registrar o resultado final neste `TODO.md`.
+- [ ] Sem commit ou push sem autorização explícita.
+
+### Guardrails e invariantes
+- [ ] Não alterar `baseDir()` nem `joinPath()`; não mover anexos existentes.
+- [ ] Não desinstalar o app nem limpar dados; não ampliar permissões de armazenamento indiscriminadamente.
+- [ ] Não enfraquecer validação de caminhos no Rust/Kotlin nem aceitar caminhos livres do usuário.
+- [ ] Não alterar `messages[].content` (Markdown puro), sincronização nem migrations do Supabase.
+- [ ] Não incluir `service_role`, secrets, keystore ou arquivos de configuração privados no repositório.
+
+### Critérios finais de aceitação
+**Permissões**
+- [ ] `open_pdf` autorizado pelo ACL; manifestos Tauri regenerados; nenhum erro `not allowed`.
+
+**Armazenamento e caminhos**
+- [ ] JS e Kotlin usam a mesma raiz; `FileProvider` reconhece os arquivos; PDFs antigos acessíveis sem mover arquivos; validação contra path traversal ativa.
+
+**Android**
+- [ ] Chooser aparece; app externo recebe acesso de leitura; PDF abre corretamente; cancelamento retorna ao estado esperado; falhas apresentadas corretamente.
+
+**Compatibilidade**
+- [ ] Abertura pela timeline, biblioteca e menu funciona; visualizador de imagens, perfil/fundo, importação e notas intactos.
+
+**Testes**
+- [ ] Testes ACL, de caminhos e JavaScript aprovados; build Android e validação física no Galaxy A05 aprovadas.
+
+**Resultado esperado:** o Nômade localiza o PDF no armazenamento privado, valida o caminho com segurança, autoriza a abertura pelo Tauri, gera URI segura pelo `FileProvider`, inicia o chooser do Android e apresenta erros reais quando a operação não puder ser concluída.
