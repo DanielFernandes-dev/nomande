@@ -16,7 +16,11 @@ struct Files<R: Runtime> {
 fn validate_relative_path(relative_path: &str) -> Result<(), String> {
     // users/<uid>/chats/<chatId>/attachments/att_<id>.pdf
     let parts: Vec<&str> = relative_path.split('/').collect();
-    if parts.len() != 5 || parts[0] != "users" || parts[2] != "chats" {
+    if parts.len() != 6
+        || parts[0] != "users"
+        || parts[2] != "chats"
+        || parts[4] != "attachments"
+    {
         return Err("Caminho de anexo inválido.".into());
     }
     let safe_segment = |value: &str| {
@@ -28,10 +32,12 @@ fn validate_relative_path(relative_path: &str) -> Result<(), String> {
     if !safe_segment(parts[1]) || !safe_segment(parts[3]) {
         return Err("Caminho de anexo inválido.".into());
     }
-    let file = parts[4];
-    if !file.starts_with("att_")
-        || !file.ends_with(".pdf")
-        || !file[..file.len() - 4]
+    let file = parts[5];
+    if !file.is_ascii()
+        || file.len() <= 8
+        || !file.starts_with("att_")
+        || !file[file.len() - 4..].eq_ignore_ascii_case(".pdf")
+        || !file[4..file.len() - 4]
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
     {
@@ -98,6 +104,10 @@ mod tests {
             "users/test-user/chats/chat_1/attachments/att_abc123.pdf"
         )
         .is_ok());
+        assert!(validate_relative_path(
+            "users/test-user/chats/chat_1/attachments/att_abc123.PDF"
+        )
+        .is_ok());
     }
 
     #[test]
@@ -111,5 +121,17 @@ mod tests {
         )
         .is_err());
         assert!(validate_relative_path("att_abc123.pdf").is_err());
+        assert!(validate_relative_path(
+            "users/test-user/chats/chat_1/outros/att_abc123.pdf"
+        )
+        .is_err());
+        assert!(validate_relative_path(
+            "users/test-user/chats/chat_1/attachments/att_.pdf"
+        )
+        .is_err());
+        assert!(validate_relative_path(
+            "users/test-user/chats/chat_1/attachments/att_ábc123.pdf"
+        )
+        .is_err());
     }
 }

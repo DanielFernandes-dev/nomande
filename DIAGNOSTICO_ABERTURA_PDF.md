@@ -1,27 +1,31 @@
 # Diagnóstico — abertura de PDF no Android (Nômade)
 
 **Data:** 31/12/2026
-**Base analisada:** `main` em `d9e2b7c` (`feat: gerenciar anexos e corrigir fotos de perfil na lista de conversas`)
-**Natureza:** varredura somente leitura do código-fonte e dos artefatos gerados pelo build (Tauri 2.13.0 / Android 15, Samsung Galaxy A05); **nenhuma alteração de código foi aplicada**
+**Base analisada:** `main` em `d9e2b7c` (`feat: gerenciar anexos e corrigir fotos de perfil na lista de conversas`); correções implementadas sobre `46dfe00`
+**Natureza:** varredura somente leitura do código-fonte e dos artefatos gerados pelo build (Tauri 2.13.0 / Android 15, Samsung Galaxy A05), seguida da implementação das correções abaixo
 **Escopo:** caminho completo de abertura de anexos PDF (UI → ações → IPC Rust → plugin Kotlin → FileProvider/Intent)
-**Documentos relacionados:** `DIAGNOSTICO_ANEXOS_E_AVATARES.md`, `DIAGNOSTICO_IMPORTACAO_MIDIA_ANDROID.md`
+**Documentos relacionados:** `DIAGNOSTICO_ANEXOS_E_AVATARES.md`, `DIAGNOSTICO_IMPORTACAO_MIDIA_ANDROID.md`, `TODO.md` (Plano de implementação — Correção da abertura de arquivos PDF no Android)
 
 ---
 
 ## 1. Resumo executivo
 
-A abertura de PDF tem **duas causas raiz independentes e suficientes para bloquear a operação** no APK atual. Qualquer uma delas, sozinha, impede que o arquivo abra; corrigir apenas uma não resolve o problema.
+A abertura de PDF tinha **três causas raiz independentes e suficientes para bloquear a operação** no APK anterior. Qualquer uma delas, sozinha, impedia que o arquivo abrisse; corrigir apenas uma não resolve o problema.
 
 | # | Causa raiz | Onde | Efeito |
 |---|---|---|---|
 | **R1 (crítica)** | A permissão `nomande-files:default` **não existe** no plugin; a capability autoriza um conjunto vazio | `src-tauri/capabilities/default.json:14`, `src-tauri/plugins/tauri-plugin-nomande-files/permissions/`, `src-tauri/gen/schemas/acl-manifests.json` | `invoke("plugin:nomande-files|open_pdf")` é **rejeitado pelo ACL do Tauri antes de chegar ao Rust/Kotlin** (`nomande-files.open_pdf not allowed`) |
-| **R2 (crítica)** | O gravador e o plugin nativo usam **diretórios diferentes** | `src-tauri/dist/js/core/media/localFileStore.js:143-149` vs `src-tauri/plugins/tauri-plugin-nomande-files/android/src/main/java/OpenFilePlugin.kt:42` e `src-tauri/gen/android/app/src/main/res/xml/file_paths.xml:5` | Mesmo após R1, o plugin procura o PDF em `filesDir/nomande`, enquanto os bytes foram gravados em `dataDir/nomande` → `Arquivo não encontrado.` / `Failed to find configured root` |
+| **R2 (crítica)** | O gravador e o plugin nativo usam **diretórios diferentes** | `src-tauri/dist/js/core/media/localFileStore.js:143-149` vs `OpenFilePlugin.kt:42` e `src-tauri/gen/android/app/src/main/res/xml/file_paths.xml:5` | Mesmo após R1, o plugin procurava o PDF em `filesDir/nomande`, enquanto os bytes foram gravados em `dataDir/nomande` → `Arquivo não encontrado.` / `Failed to find configured root` |
+| **R5 (crítica)** | Validação nativa exigia **5 segmentos**, mas o `relativePath` real tem **6** | `lib.rs:validate_relative_path` e `OpenFilePlugin.kt` vs `localFileStore.js:311` | Todo caminho válido (`users/<uid>/chats/<chatId>/attachments/att_<id>.pdf`) era rejeitado com `Caminho de anexo inválido.` |
 
-**Causas agravantes (não bloqueiam sozinhas, mas mascaram ou deixam a falha sem feedback):**
-- **R3:** `invoke.resolve()` é chamado logo após `startActivity(chooser)` (`OpenFilePlugin.kt:60-61`) e o visualizador fecha imediatamente (`attachmentViewer.js:138-145`). Se o seletor de apps for cancelado ou o app escolhido falhar ao ler a URI, o usuário não recebe nenhum erro.
-- **R4:** Assimetria de validação de caminho entre JS (case-insensitive para extensão), Rust e Kotlin (`.pdf` minúsculo obrigatório) e ausência de `CATEGORY_OPENABLE` / uso de `applicationContext` no `Intent`.
+**Causas agravantes:**
+- **R3:** `invoke.resolve()` é chamado logo após `startActivity(chooser)` (`OpenFilePlugin.kt`), sem tratar cancelamento ou falha do visualizador externo; a UI não podia distinguir chooser iniciado de documento realmente lido.
+- **R4:** Assimetria de validação de caminho entre JS (case-insensitive para extensão), Rust e Kotlin (`.pdf` minúsculo obrigatório), uso de `applicationContext` no `Intent` e falta de tratamento de `ActivityNotFoundException`.
+- **R6 (descoberta na validação física):** `Intent.CATEGORY_OPENABLE` é uma categoria de `ACTION_GET_CONTENT`, não de `ACTION_VIEW`. Adicioná-la ao Intent de abertura fez o chooser do Android exibir **"Nenhum app pode realizar esta ação."** mesmo com visualizadores de PDF instalados (por exemplo `PdfViewerActivity` do Google Docs declara `ACTION_VIEW` + `CATEGORY_DEFAULT` + `application/pdf`, sem `OPENABLE`). Correção: usar `Intent.CATEGORY_DEFAULT` no `ACTION_VIEW`.
+- **R7 (descoberta ao conectar ao Google Drive):** com `targetSdk=36` e sem `<queries>` no manifest gerado, a package visibility do Android 11+ oculta outros apps das consultas do `PackageManager` feitas por `com.nomande.app` (`cmd package query-activities -p com.nomande.app -a VIEW -t application/pdf` retorna 0 atividades), embora o `intentresolver` do sistema veja o Drive. Por isso `drive.resolveActivity(packageManager) != null` era falso e o app caía no chooser. Correção: tentar `activity.startActivity(drive)` diretamente (com `setPackage("com.google.android.apps.docs")`), sem consulta prévia, tratando `ActivityNotFoundException` para o fallback.
+- **R8 (causa da não exibição do arquivo, confirmada no Drive):** `Intent(ACTION_VIEW, uri).apply { type = "application/pdf" }` atribui `type` **depois** do URI; `Intent.setType()` limpa `mData` (`getData() == null`), deixando somente `ClipData` com o `content://`. O `ActivityTaskManager` registrava `START ... typ=application/pdf ... clip={application/pdf {U(content)}}` **sem `dat=`**, e o `PdfViewerActivity` do Drive abortava em `onCreate` com `E ErrorLog: extractFileInfo: Null intent data`, exibia um toast de erro e terminava. Correção: `Intent(ACTION_VIEW).apply { setDataAndType(uri, "application/pdf") }`, que preserva URI e MIME simultaneamente.
 
-**Conclusão:** o botão "Abrir PDF", o item da biblioteca e a ação "Abrir" do toque longo convergem todos para `actions.chatAttachments.openPdf()`, que hoje não consegue concluir a abertura no Android. A correção exige **alterar ACL + alinhar raiz do FileProvider**, sem mudar `joinPath()` nem mover os arquivos já gravados do usuário.
+**Conclusão:** o botão "Abrir PDF", o item da biblioteca e a ação "Abrir" do toque longo convergem todos para `actions.chatAttachments.openPdf()`. A correção exige **alterar ACL + alinhar raiz do FileProvider + corrigir a contagem de segmentos**, sem mudar `joinPath()` nem mover os arquivos já gravados do usuário.
 
 ---
 
@@ -47,13 +51,14 @@ openPdf  src-tauri/dist/js/actions/chatAttachments.js:163-186
       → relativePath = "users/<uid>/chats/<chatId>/attachments/att_<id>.pdf"
   → invoke("plugin:nomande-files|open_pdf", { relativePath })
       ✗ R1: ACL bloqueia aqui
-      → Rust open_pdf                          plugins/.../src/lib.rs:44-68
-          → validate_relative_path()           lib.rs:16-41
+      → Rust open_pdf                          plugins/.../src/lib.rs
+          → validate_relative_path()           ✗ R5 (5 segmentos vs 6 reais)
           → run_mobile_plugin("openPdf", ...)
-          → Kotlin OpenFilePlugin.openPdf()    .../OpenFilePlugin.kt:23-65
+          → Kotlin OpenFilePlugin.openPdf()    .../OpenFilePlugin.kt
+              ✗ R5 (segments.size != 5)
               ✗ R2: File(activity.filesDir, "nomande") não contém o arquivo
-              → FileProvider.getUriForFile()   AndroidManifest.xml:43-51 + file_paths.xml:5
-              → ACTION_VIEW + createChooser → startActivity()
+              → FileProvider.getUriForFile()   AndroidManifest.xml + file_paths.xml (files-path)
+              → ACTION_VIEW + createChooser → applicationContext.startActivity()
               → invoke.resolve() (antes do usuário escolher/abrir)  [R3]
 ```
 
@@ -129,12 +134,18 @@ Após alterar, recompilar para que `gen/schemas/acl-manifests.json`, `capabiliti
 - `attachmentViewer.js:137-145`: ao receber `true`, dispara `dismiss("pdfOpened")`, fechando o overlay do app antes de o usuário escolher o app ou de o visualizador carregar o arquivo.
 - Se o chooser for cancelado, se não houver visualizador ou se o app escolhido não conseguir ler a URI, nenhum erro volta para a UI: o usuário vê o retorno ao chat e interpreta como "não abriu".
 - Observação no Galaxy A05: há múltiplos apps com `ACTION_VIEW` para `application/pdf` (`com.google.android.apps.docs.editors.docs`, `com.google.android.apps.docs`, `pdfreader.pdfviewer.free.officetool`, `pdfreader.pdfviewer.officetool.pdfscanner`), então `cmd package resolve-activity` retorna `ResolverActivity` — o chooser sempre aparece.
-- Melhoria recomendada após R1/R2: usar `activity` (em vez de `applicationContext`) para `startActivity`, adicionar `Intent.CATEGORY_OPENABLE` ao `view`, e considerar manter o overlay/estado até confirmar que a atividade externa iniciou (ou, no mínimo, tratar `ActivityNotFoundException` e `reject` com mensagem clara).
+- Melhoria recomendada após R1/R2: usar `activity` (em vez de `applicationContext`) para `startActivity`, declarar `Intent.CATEGORY_DEFAULT` no `ACTION_VIEW` (**não** `CATEGORY_OPENABLE`, ver R6), e considerar manter o overlay/estado até confirmar que a atividade externa iniciou (ou, no mínimo, tratar `ActivityNotFoundException` e `reject` com mensagem clara).
 
 ### R4 — Assimetrias e casos de borda
 
 - **Extensão:** `localFileStore.js:365` aceita `att_*.(png|jpe?g|webp|gif|pdf)` com flag `i`; `lib.rs:32-38` e `OpenFilePlugin.kt:36-38` exigem `.pdf` **minúsculo** e `att_<id>` com `[A-Za-z0-9_-]+`. Importações novas sempre gravam `pdf` minúsculo (`mediaValidator.js:16, 23, 100-103`), mas um manifesto legado com `.PDF` passaria no JS e falharia no nativo.
-- **Formato do caminho:** Rust e Kotlin exigem exatamente 5 segmentos (`users/<uid>/chats/<chatId>/attachments/<arquivo>`). `getAttachment` lê `manifest.json`; se a leitura falhar, `readManifest()` devolve `[]` (`localFileStore.js:223-228`) e `openPdf` mostra `PDF não encontrado no armazenamento local.` (`chatAttachments.js:165-169`), sem diferenciar erro de leitura de ausência de registro.
+- **Formato do caminho:** ver R5 abaixo. `getAttachment` lê `manifest.json`; se a leitura falhar, `readManifest()` devolve `[]` e `openPdf` mostra `PDF não encontrado no armazenamento local.`, sem diferenciar erro de leitura de ausência de registro.
+
+### R5 — Validação nativa esperava 5 segmentos; o caminho real tem 6
+
+- `localFileStore.js:311` gera `users/${owner}/chats/${chatId}/attachments/att_${id}.${ext}` → **6 segmentos** ao dividir por `/`: `["users", "<uid>", "chats", "<chatId>", "attachments", "att_<id>.pdf"]`.
+- A versão anterior de `lib.rs:validate_relative_path` e de `OpenFilePlugin.kt` verificava `len() != 5` / `segments.size != 5` e tratava o nome do arquivo no índice `4` — que na prática era a pasta literal `"attachments"`. Por isso **todo** `relativePath` válido era rejeitado com `Caminho de anexo inválido.` / `Arquivo de anexo inválido.`, inclusive o próprio caso de teste `aceita_caminho_de_anexo_pdf` em `lib.rs`.
+- Correção aplicada: exigir 6 segmentos, `parts[0] == "users"`, `parts[2] == "chats"`, `parts[4] == "attachments"`, `parts[1]`/`parts[3]` em `[A-Za-z0-9_-]+` e `parts[5]` no formato `att_<id>.pdf` (com `<id>` não vazio), sem `..` nem barras invertidas.
 - **Outras superfícies:** todos os caminhos de abertura (timeline, biblioteca, menu de toque longo e visualizador) usam o mesmo `openPdf`; não há divergência de lógica entre eles. O drag/drop de "Ir para anexo · PDF" (`pinnedBar.js:104`, `chatScreen.js:536-544`, `messagesView.js:522-524`) apenas rola até o item e o destaca — **não abre** o PDF; isso é comportamento esperado, mas pode ser confundido com falha de abertura.
 
 ---
@@ -142,17 +153,23 @@ Após alterar, recompilar para que `gen/schemas/acl-manifests.json`, `capabiliti
 ## 4. Validação observada e limitações
 
 - Na rodada física de 29–30/12/2026 no Galaxy A05 (`192.168.0.6:38471`), o cenário `A5` ("PDF abre em visualizador nativo") falhou: após tocar em `Abrir PDF`, o foco permaneceu em `com.nomande.app` (`/tmp/opencode/a05-validation.log`, `[FAIL] A5`). Em outra sessão foi visto `KixEditorActivity` (Google Docs) com conteúdo de PDF, porém sem confirmação de que a URI veio do `open_pdf` do APK atual — o comportamento inconsistente é compatível com R1/R2 e com o fechamento precoce do overlay (R3).
-- O aparelho `192.168.0.6:38471` ficou indisponível para nova checagem ao fim desta análise (ADB desconectado); por isso o diagnóstico é baseado em código-fonte, schemas gerados e no APK release instalado (`sha256 1443d0f7…`, idêntico ao build local).
-- A suíte automatizada (`tests/attachment-display.test.mjs`, `tests/attachment-management.test.mjs`) **mocka** `plugin:nomande-files|open_pdf` (`tests/helpers/mockTauri.mjs:45`); por isso ela valida que o `relativePath` correto é passado, mas **não detecta** R1 (ACL) nem R2 (raiz do FileProvider). Um teste de contrato para `permissions/default.toml` / capability e para a raiz do plugin evitaria regressões.
+- O aparelho `192.168.0.6:38471` ficou indisponível (`adb connect` → `Connection refused`) durante a implementação; por isso a validação física do APK corrigido ainda está pendente.
+- A suíte anterior (`tests/attachment-display.test.mjs`, `tests/attachment-management.test.mjs`) **mocka** `plugin:nomande-files|open_pdf` (`tests/helpers/mockTauri.mjs:45`); por isso ela valida que o `relativePath` correto é passado, mas **não detecta** R1, R2 nem R5. Foi adicionado `tests/pdf-android-native.test.mjs` com testes de contrato para ACL, raiz do armazenamento/FileProvider, 6 segmentos, Intent e tratamento de falha da UI.
 
 ---
 
-## 5. Plano de correção sugerido (não aplicado)
+## 5. Correções aplicadas e validação
 
-1. **ACL:** em `src-tauri/capabilities/default.json:14`, substituir `"nomande-files:default"` por `"nomande-files:allow-open-pdf"` **ou** criar `permissions/default.toml` no plugin com `allow-open-pdf`.
-2. **Raiz do arquivo:** alinhar `OpenFilePlugin.kt:42` com `activity.dataDir` e atualizar `src-tauri/gen/android/app/src/main/res/xml/file_paths.xml` para expor `dataDir/nomande`, preservando a validação de `startsWith(root + File.separator)` e `target.isFile`. **Não** alterar `baseDir()`/`joinPath()` nem mover arquivos existentes.
-3. **Intent / feedback:** usar `activity` no `startActivity`, incluir `CATEGORY_OPENABLE`, tratar `ActivityNotFoundException` e rever o `invoke.resolve()` imediato (R3).
-4. **Testes:** adicionar verificação estática da ACL e da raiz do FileProvider + teste headless do `relativePath`; recompilar o APK release com `npm run tauri -- android build --apk --target aarch64`, instalar com `adb install -r` (mesma assinatura, preservando dados) e repetir o cenário `A5`/menu `Abrir` no aparelho, capturando `toast` e `logcat` para confirmar ausência de `not allowed` e de `Arquivo não encontrado.`
+1. **R1 — ACL:** `src-tauri/capabilities/default.json:14` passou a usar `"nomande-files:allow-open-pdf"` (sem criar `permissions/default.toml`, para não duplicar estratégias).
+2. **R2 — Raiz:** `OpenFilePlugin.kt` usa `File(activity.dataDir, "nomande").canonicalFile`, preservando `startsWith(root.path + File.separator)` e `target.isFile`. `src-tauri/gen/android/app/src/main/res/xml/file_paths.xml` trocou `<files-path name="nomande_files" path="nomande/" />` por `<root-path name="nomande_data" path="data/user/0/com.nomande.app/nomande/" />`, restrito ao diretório de anexos do app (`applicationId = "com.nomande.app"`). **Nota:** `gen/android` é gerado pelo CLI Tauri (que cria `file_paths.xml` apenas com `my_images` e `my_cache_images`) e é ignorado pelo git; a entrada `nomande_data` precisa ser reaplicada se o projeto Android for regenerado com `tauri android init`. `baseDir()`/`joinPath()` não foram alterados e nenhum arquivo foi movido.
+3. **R5 — 6 segmentos:** Rust e Kotlin agora validam `users/<uid>/chats/<chatId>/attachments/att_<id>.pdf` (6 segmentos), com extensão `.pdf`/`.PDF` aceita de forma consistente e ID não vazio; `lib.rs` ganhou casos de teste adicionais.
+4. **R3/R4/R6/R7/R8 — Intent e UI:** `OpenFilePlugin.kt` usa `activity.startActivity`, `setDataAndType(uri, "application/pdf")` (R8 — preserva `getData()` e o MIME), `Intent.CATEGORY_DEFAULT` (removido `CATEGORY_OPENABLE` após R6), `FLAG_GRANT_READ_URI_PERMISSION` + `ClipData.newUri`, tenta abrir diretamente no **Google Drive** (`setPackage("com.google.android.apps.docs")` → `com.google.android.apps.viewer.PdfViewerActivity`) sem consulta prévia ao `PackageManager` (R7), com `Intent.createChooser("Escolha um aplicativo para abrir o documento")` como fallback, trata `ActivityNotFoundException` e falhas do `FileProvider`, e rejeita com mensagem clara em vez de resolver sucesso indevido. `chatAttachments.js` e `attachmentViewer.js` exibem mensagens amigáveis e não fecham o visualizador na falha, preservando `pdf.open_failed` no `mediaDebug`.
+5. **Testes:** `tests/pdf-android-native.test.mjs` cobre R1, R2, R5, R4/R6/R7/R8 e o caminho de falha da UI; `npm test`, `npm run check:imports` e `git diff --check` são executados para regressão.
+6. **Validação física (01/01/2027, Galaxy A05, `192.168.0.6:45571`):** APK release compilado e instalado com `adb install -r` sobre os dados existentes (assinatura compatível; sem desinstalação nem limpeza). Sequência observada no aparelho:
+   - Com `CATEGORY_OPENABLE`: chooser abriu com `Nenhum app pode realizar esta ação.` → **R6** confirmado (`cmd package query-activities -c OPENABLE` não retorna visualizadores; `PdfViewerActivity` declara `CATEGORY_DEFAULT`).
+   - Com `drive.resolveActivity(packageManager)`: chooser ainda aparecia, embora o Drive estivesse instalado → **R7** confirmado (`cmd package query-activities -p com.nomande.app -a VIEW -t application/pdf` retorna 0 atividades por package visibility; `targetSdk=36` sem `<queries>`).
+   - Com `startActivity(drive)` direto: `START u0 {act=VIEW cat=[DEFAULT] typ=application/pdf ... pkg=com.google.android.apps.docs cmp=.../PdfViewerActivity clip={... {U(content)}}}` sem `dat=`; o Drive exibiu toast e fechou (`E ErrorLog: extractFileInfo: Null intent data` em `PdfViewerActivity.onCreate`) → **R8** confirmado. O processo do Drive depois foi recuperado pelo LMK (`oom_score_adj 905`, cached), sem relação com a falha de abertura.
+   - Após `setDataAndType(uri, "application/pdf")`: novo APK gerado para confirmar a renderização do PDF no Drive e concluir os cenários A–E.
 
 ---
 

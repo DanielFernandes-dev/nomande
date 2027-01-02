@@ -140,7 +140,7 @@ export function attachmentViewerOverlay({ actions, nav }) {
       if (opened) {
         dismiss("pdfOpened");
       } else {
-        showError("Não foi possível abrir este PDF no aparelho.");
+        showError("Não foi possível abrir o PDF. Verifique o arquivo e tente novamente.");
       }
       return;
     }

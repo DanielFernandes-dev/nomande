@@ -11,7 +11,7 @@
     "opener:default",
     "keyring-store:default",
     "share:default",
-    "nomande-files:default",
+    "nomande-files:allow-open-pdf",
     "fs:default",
     "fs:allow-read-file",
     {

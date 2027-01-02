@@ -179,8 +179,12 @@ export function createAttachmentActions({
       logMedia(null, "pdf.opened", { chatId, attachmentId });
       return true;
     } catch (error) {
-      logMedia(null, "pdf.open_failed", { chatId, attachmentId, message: error?.message || String(error) }, "error");
-      showToast(`Não foi possível abrir o PDF: ${shortMessage(error)}`, 8000);
+      const message = error?.message || String(error);
+      logMedia(null, "pdf.open_failed", { chatId, attachmentId, message }, "error");
+      const friendly = /aplicativo para abrir/i.test(message)
+        ? "Não foi encontrado um aplicativo para abrir este PDF."
+        : "Não foi possível abrir o PDF. Verifique o arquivo e tente novamente.";
+      showToast(friendly, 8000);
       return false;
     }
   }
