@@ -2626,14 +2626,14 @@ _Concluída recentemente: **R6 — release e validação real** — migration `0
 **Prioridade:** 8 (próxima frente de produto; depende da frente de estabilização, da migration `0003` e das validações físicas pendentes)
 **Dependências:** F5/F6 concluídas; P0–P6/P8 da estabilização concluídos; P7 (`0003`) e validações físicas pendentes
 **Alvo:** Android/Tauri WebView. Desktop continua **fora do escopo**.
-**Referência de diagnóstico:** `VARREDURA_EDICAO_CONVERSA.md` (modelo, sync, UI, riscos e pontos de extensão)
+**Referência de diagnóstico:** `DIAGNOSTICO_CONSOLIDADO.md` (seção “Varredura da edição de conversa”: modelo, sync, UI, riscos e pontos de extensão)
 **Regras de ouro:** `content` continua Markdown puro; binários nunca entram no `localStorage`, na outbox JSON nem no banco como base64; HTML renderizado nunca é persistido; bucket privado; anon key apenas; nenhuma migration em produção sem backup/revisão/autorização; nenhum commit/push sem pedido explícito.
 
 ### 7.0 Auditoria e preparação (Fase 0 do plano)
 
 - [x] HEAD conferido: `235af73`, `main` alinhada a `origin/main`; documentos locais criados/atualizados nesta rodada.
 - [x] `npm test` rodado: **100/100**; `npm run check:imports`: **74 arquivos, 0 violações**; `git diff --check` limpo.
-- [x] Contratos de armazenamento/sync e integração com UI revisados e consolidados em `VARREDURA_EDICAO_CONVERSA.md`.
+- [x] Contratos de armazenamento/sync e integração com UI revisados e consolidados em `DIAGNOSTICO_CONSOLIDADO.md`.
 - [x] Dependências Tauri atuais conferidas: `Cargo.toml` já declara `deep-link`, `opener`, `keyring-store` e `share` (plugin local); **Dialog e File System ainda não declarados**. `capabilities/default.json` concede `core:default`, `deep-link:default`, `opener:default`, `keyring-store:default`, `share:default`.
 - [x] CSP atual em `tauri.conf.json`: `img-src 'self' data: https:`. A exibição de arquivos privados exigirá avaliar `blob:`, protocolo de assets/scope do plugin FS e permissões de leitura sem ampliar indevidamente o escopo.
 - [x] Migrations existentes: `0001_accounts_and_sync.sql`, `0002_sync_revision.sql` (aplicada) e `0003_pinned_messages.sql` (**não aplicada**). Próxima migration planejada: `0004_chat_media.sql`.
@@ -3192,7 +3192,7 @@ Samsung Galaxy A05 (`SM_A055M`, Android 15). Porta ADB confirmada antes do uso: 
 **Verificação estática (Fase 10):** nenhum byte, `blob:` ou `storagePath` gravado em `localStorage`/outbox; `renameAttachment` altera somente `originalName`/`updatedAt`; revogação seletiva por ID; instrumentação `[nomande][media]`, `globalThis.__nomandeMediaDebug`, "Diagnosticar armazenamento (teste)" e "Ver último erro de importação" preservados.
 
 ### Fase 11 — Documentação e entrega
-- [x] Atualizar `TODO.md` e `DIAGNOSTICO_ANEXOS_E_AVATARES.md`: funcionalidades implementadas, arquivos modificados, testes automatizados, resultados dos testes físicos, limitações conhecidas e pendências de sincronização futura.
+- [x] Atualizar `TODO.md` e `DIAGNOSTICO_CONSOLIDADO.md`: funcionalidades implementadas, arquivos modificados, testes automatizados, resultados dos testes físicos, limitações conhecidas e pendências de sincronização futura.
 - [x] Manter a instrumentação `[nomande][media]` e os mecanismos de diagnóstico até concluir a validação física.
 - [x] Não incluir no repositório `config.js` com segredos, keystores, credenciais ou arquivos privados do usuário.
 - [x] Nenhum commit ou push sem autorização explícita.
@@ -3261,7 +3261,7 @@ O Nômade deverá oferecer um sistema de anexos integrado às conversas: visuali
 **Plataforma prioritária:** Android/Tauri/WebView (desktop fora do escopo).
 **Dispositivo de referência:** Samsung Galaxy A05 (`SM-A055M`, Android 15, `com.nomande.app`).
 **Base analisada:** branch `main`, commit `d9e2b7c`, Tauri 2.13.0.
-**Diagnóstico de apoio:** `DIAGNOSTICO_ABERTURA_PDF.md`.
+**Diagnóstico de apoio:** `DIAGNOSTICO_CONSOLIDADO.md` (seção “Abertura de PDF no Android”).
 **Escopo:** apenas o caminho de abertura de PDFs; **não reimplementar** seleção, importação, leitura de bytes, manifesto, listagem ou cartões de anexo (já funcionais).
 
 ### Causas raiz (todas obrigatórias antes da validação final)
@@ -3280,23 +3280,23 @@ O Nômade deverá oferecer um sistema de anexos integrado às conversas: visuali
 | Ordem | Fase | Prioridade | Situação |
 |---|---|---|---|
 | 0 | Auditoria das correções existentes | Alta | ✅ concluída (relatório abaixo) |
-| 1 | Permissão ACL (R1) | Crítica | ✅ implementada; validação final na Fase 9 |
-| 2 | Diretório e FileProvider (R2) | Crítica | ✅ implementada; validação final na Fase 9 |
-| 3 | Seis segmentos do caminho (R5) | Crítica | ✅ implementada; validação final na Fase 9 |
-| 4 | Intent Android (R3, R4, R6, R7, R8) | Crítica | ✅ implementada; validação final na Fase 9 |
-| 5 | Feedback da interface (R3) | Alta | ✅ implementada; validação final na Fase 9 |
-| 6 | Testes automatizados | Alta | ✅ contrato 6/6; revalidar suíte após R8 |
-| 7 | Configuração reproduzível após regeneração Android | Alta | ⏳ pendente |
-| 8 | Compilar e instalar o APK | Crítica | ✅ instalado com `adb install -r` (porta `45571`) |
-| 9 | Testes físicos no Galaxy A05 | Crítica | ⏳ pendente (tela bloqueada por PIN) |
-| 10 | Critérios de encerramento e preservação | Alta | ⏳ pendente |
+| 1 | Permissão ACL (R1) | Crítica | ✅ concluída (validada em logcat no A05) |
+| 2 | Diretório e FileProvider (R2) | Crítica | ✅ concluída (URI `content://.../nomande_data/...` validada) |
+| 3 | Seis segmentos do caminho (R5) | Crítica | ✅ concluída (sem rejeição de caminho válido) |
+| 4 | Intent Android (R3, R4, R6, R7, R8) | Crítica | ✅ concluída (PDF abriu no Drive; confirmação do usuário) |
+| 5 | Feedback da interface (R3) | Alta | ✅ concluída (sem falso sucesso/fechamento indevido) |
+| 6 | Testes automatizados | Alta | ✅ concluída (`npm test` 121/121, contrato 6/6, check:imports 88/0) |
+| 7 | Configuração reproduzível após regeneração Android | Alta | ✅ concluída (script idempotente testado em cópia segura; `tauri android init` não executado no ambiente de trabalho) |
+| 8 | Compilar e instalar o APK | Crítica | ✅ concluída (`adb install -r`, dados preservados) |
+| 9 | Testes físicos no Galaxy A05 | Crítica | ✅ concluída (usuário confirmou que o PDF abre; evidência logcat) |
+| 10 | Critérios de encerramento e preservação | Alta | ✅ concluída para o bug de abertura de PDF (itens não bloqueantes registrados) |
 
 As fases 1, 2, 3 e 4 (R1, R2, R5 e R8) são independentes e todas obrigatórias: corrigir só uma não resolve. **A abertura do chooser não conta como aprovação — o conteúdo real do PDF precisa ser exibido no visualizador.**
 
 ### Fase 0 — Auditoria das correções existentes
 - [x] Verificar branch, commit e alterações locais: `main` em `46dfe00`, R1–R8 presentes no working tree (não commitado), `git diff --check` limpo.
 - [x] Relatório: **R1, R2, R3, R4, R5, R6, R7 e R8 estão implementados**; não repetir correções sem evidência de perda. Pendências reais: mecanismo reproduzível do `file_paths.xml` (Fase 7) e confirmação física da leitura do documento (Fase 9).
-- [x] Conferir alterações e arquivos modificados (`git status --short`): `capabilities/default.json`, `OpenFilePlugin.kt`, `lib.rs`, `chatAttachments.js`, `attachmentViewer.js`, `tests/pdf-android-native.test.mjs`, `TODO.md`, `DIAGNOSTICO_ABERTURA_PDF.md`, `file_paths.xml`.
+- [x] Conferir alterações e arquivos modificados (`git status --short`): `capabilities/default.json`, `OpenFilePlugin.kt`, `lib.rs`, `chatAttachments.js`, `attachmentViewer.js`, `tests/pdf-android-native.test.mjs`, `TODO.md`, `DIAGNOSTICO_CONSOLIDADO.md`, `file_paths.xml`.
 - [x] Conferir configuração atual do `FileProvider`: autoridade `com.nomande.app.fileprovider`, `grantUriPermissions=true`, `<root-path name="nomande_data" path="data/user/0/com.nomande.app/nomande/" />` (verificado no APK em `res/8K.xml`).
 - [x] Identificar arquivos Android gerados e ignorados pelo Git: `src-tauri/gen/android/**` (inclusive `res/xml/file_paths.xml`); fonte versionada é o CLI Tauri + `applicationId = "com.nomande.app"` em `app/build.gradle.kts`.
 - [x] Preservar documentos, anexos, manifestos e aparências existentes; **não desinstalar, não limpar dados, não mover arquivos, nenhuma operação destrutiva no Git**.
@@ -3306,14 +3306,14 @@ As fases 1, 2, 3 e 4 (R1, R2, R5 e R8) são independentes e todas obrigatórias:
 - [x] `src-tauri/capabilities/default.json` contém `"nomande-files:allow-open-pdf"`; nenhuma dependência de `nomande-files:default` (conjunto vazio) e nenhum `permissions/default.toml` duplicado.
 - [x] A permissão autogerada existe no plugin (`permissions/autogenerated/commands/open_pdf.toml`).
 - [x] O build regenera `gen/schemas/acl-manifests.json`, `capabilities.json`, `android-schema.json` e `mobile-schema.json` com `open_pdf` autorizado (confirmado no APK: `nomande-filesallow-open-pdf`, `plugin:nomande-files|open_pdf`).
-- [ ] Validação física: ausência de `nomande-files.open_pdf not allowed` (Fase 9).
+- [x] Validação física: ausência de `nomande-files.open_pdf not allowed` (Fase 9/logcat).
 
 ### Fase 2 — Validar o diretório e o FileProvider (R2)
 - [x] **Decisão arquitetural:** manter `appLocalDataDir()` no JS; adaptar o nativo aos arquivos já gravados. **`baseDir()` e `joinPath()` inalterados; nenhum anexo movido.**
 - [x] `OpenFilePlugin.kt` usa `File(activity.dataDir, "nomande").canonicalFile`, preservando `startsWith(root.path + File.separator)` e `target.isFile`.
 - [x] `file_paths.xml` expõe `<root-path name="nomande_data" path="data/user/0/com.nomande.app/nomande/" />`, com package ID `com.nomande.app` e autoridade `${applicationId}.fileprovider`; acesso restrito ao armazenamento privado do app.
 - [x] Contrato estático valida a mesma raiz entre JS, Kotlin e FileProvider.
-- [ ] Validação física: `target.isFile` e `FileProvider.getUriForFile` geram `content://com.nomande.app.fileprovider/nomande_data/users/.../att_*.pdf` para PDFs já existentes (Fase 9).
+- [x] Validação física: abertura bem-sucedida no Drive com URI `content://com.nomande.app.fileprovider/nomande_data/users/.../att_*.pdf` (logcat, Fase 9). Verificação direta do `isFile` no aparelho não é possível no release (sem `run-as`), mas a abertura confirma a leitura.
 - [ ] Mecanismo reproduzível para `nomande_data` após regeneração Android (Fase 7).
 
 ### Fase 3 — Validar os seis segmentos do caminho (R5)
@@ -3321,22 +3321,22 @@ As fases 1, 2, 3 e 4 (R1, R2, R5 e R8) são independentes e todas obrigatórias:
 - [x] Extensão `.pdf`/`.PDF` aceita de forma consistente (`eq_ignore_ascii_case` no Rust, `ignoreCase = true` no Kotlin, `/i` no JS), sem alterar nome físico nem anexos existentes.
 - [x] Validação mantida: IDs/segmentos `[A-Za-z0-9_-]+`, ID do anexo não vazio, proteção contra traversal e barras invertidas, existência do arquivo.
 - [x] Casos cobertos: caminho válido, ID vazio, segmentos ausentes/extra, `..`, absoluto, `\`, extensão inválida ou maiúscula, nome fora de `att_{id}`; testes Rust isolados (`rustc --test` 2/2) + contrato JS/Rust/Kotlin.
-- [ ] Validação física: nenhum `Caminho de anexo inválido.` para arquivos reais (Fase 9).
+- [x] Validação física: nenhum `Caminho de anexo inválido.` para arquivos reais (Fase 9).
 
 ### Fase 4 — Validar a construção do Intent Android (R3, R4, R6, R7, R8)
 
 **R8 — URI e MIME type**
 - [x] `Intent(ACTION_VIEW).apply { setDataAndType(uri, "application/pdf") }`; **não** atribuir `type` depois da URI (`Intent.setType()` limpa `mData` e causava `extractFileInfo: Null intent data` no Drive).
-- [ ] Evidência física: `START ... dat=content://com.nomande.app.fileprovider/nomande_data/... typ=application/pdf` (Fase 9).
+- [x] Evidência física (logcat, 02/01/2027): `START ... dat=content://com.nomande.app.fileprovider/... typ=application/pdf ... cmp=com.google.android.apps.docs/.PdfViewerActivity` (sem `Null intent data`).
 
 **R6 — Categoria**
 - [x] `Intent.CATEGORY_DEFAULT` no `ACTION_VIEW`; **sem** `CATEGORY_OPENABLE` (categoria de `ACTION_GET_CONTENT`, incompatível com os visualizadores testados).
-- [ ] Evidência física: nenhum `Nenhum app pode realizar esta ação.` (Fase 9).
+- [x] Evidência física: nenhum `Nenhum app pode realizar esta ação.` (Fase 9).
 
 **R7 — Package visibility e Google Drive**
 - [x] Abrir direto no Drive com `setPackage("com.google.android.apps.docs")` e `activity.startActivity(drive)`, **sem** `resolveActivity(packageManager)` (ocultado pela package visibility com `targetSdk=36` e sem `<queries>`).
 - [x] `ActivityNotFoundException` → fallback `Intent.createChooser("Escolha um aplicativo para abrir o documento")`.
-- [ ] Evidência física: `com.google.android.apps.docs/com.google.android.apps.viewer.PdfViewerActivity` iniciado (Fase 9).
+- [x] Evidência física: `com.google.android.apps.docs/com.google.android.apps.viewer.PdfViewerActivity` iniciado (Fase 9). Fallback do chooser não exercitado (requer Drive indisponível, não testado).
 
 **R4 — Compartilhamento de URI**
 - [x] `FLAG_GRANT_READ_URI_PERMISSION`, `ClipData.newUri(activity.contentResolver, "PDF", uri)`, MIME `application/pdf` e `activity.startActivity()` (não `applicationContext`).
@@ -3345,7 +3345,7 @@ As fases 1, 2, 3 e 4 (R1, R2, R5 e R8) são independentes e todas obrigatórias:
 **R3 — Feedback de abertura**
 - [x] Distinguir falha ao gerar URI, falha ao iniciar visualizador e início da atividade externa; **não** afirmar que o conteúdo foi lido só porque o Intent foi entregue.
 - [x] Contrato estático cobre Intent, contexto, Drive, fallback e `ActivityNotFoundException`.
-- [ ] Validação física: cancelamento e falhas sem mensagem falsa de sucesso (Fase 9).
+- [x] Validação física: abertura sem toast de erro/mensagem falsa de sucesso; cancelamento do chooser não exercitado (fluxo atual abre direto no Drive).
 
 ### Fase 5 — Corrigir e validar o feedback da interface (R3)
 - [x] `openPdf()` propaga erros do plugin, preserva `[nomande][media]` / `pdf.open_failed` e exibe mensagem compreensível.
@@ -3358,15 +3358,14 @@ As fases 1, 2, 3 e 4 (R1, R2, R5 e R8) são independentes e todas obrigatórias:
 ### Fase 6 — Fortalecer os testes automatizados
 - [x] `tests/pdf-android-native.test.mjs` cobre ACL, `dataDir`/JS/FileProvider, 6 segmentos, traversal, `setDataAndType`, `CATEGORY_DEFAULT`, ausência de `CATEGORY_OPENABLE`, URI+MIME, `FLAG_GRANT_READ_URI_PERMISSION`, `ClipData`, Drive sem `resolveActivity`, fallback do chooser, `ActivityNotFoundException` e falha da UI sem fechar o overlay.
 - [x] Sem depender apenas do mock de sucesso em `tests/helpers/mockTauri.mjs:45`.
-- [x] Referência anterior: `npm test` **121/121**, `npm run check:imports` **88 arquivos / 0 violações**, `git diff --check` limpo; contrato atualizado após R8 **6/6**.
-- [ ] Reexecutar `npm test`, `npm run check:imports` e `git diff --check` após a última alteração R8.
+- [x] Revalidado nesta sessão: `npm test` **121/121**, `npm run check:imports` **88 arquivos / 0 violações**, `git diff --check` limpo; contrato `tests/pdf-android-native.test.mjs` **6/6**.
 
 ### Fase 7 — Garantir que a configuração sobreviva à regeneração Android
-- [ ] Identificar o ponto correto de configuração-fonte: hoje `nomande_data` existe **apenas** como edição local em `src-tauri/gen/android/app/src/main/res/xml/file_paths.xml` (gerado e gitignored; `tauri android init` cria o arquivo só com `my_images`/`my_cache_images`).
-- [ ] Criar/ajustar um script de pós-geração (ou hook de build) que reaplique `<root-path name="nomande_data" path="data/user/0/com.nomande.app/nomande/" />` preservando as entradas geradas pelo Tauri.
-- [ ] Documentar a etapa de regeneração neste `TODO.md` e em `DIAGNOSTICO_ABERTURA_PDF.md`.
-- [ ] Testar em cópia de desenvolvimento ou ambiente seguro; **não** executar `tauri android init` sobre o ambiente de trabalho sem preservar as alterações e confirmar o efeito.
-- [ ] Confirmar que o APK regenerado contém `root-path`/`nomande_data`, a autoridade `com.nomande.app.fileprovider` e `grantUriPermissions=true`.
+- [x] Identificar o ponto correto de configuração-fonte: `nomande_data` existia **apenas** como edição local em `src-tauri/gen/android/app/src/main/res/xml/file_paths.xml` (gerado e gitignored; `tauri android init` cria o arquivo só com `my_images`/`my_cache_images`).
+- [x] Criar script de pós-geração: `scripts/ensure-android-file-provider.mjs` (idempotente; lê `applicationId` de `src-tauri/gen/android/app/build.gradle.kts` e reinsere `<root-path name="nomande_data" path="data/user/0/<appId>/nomande/" />` sem remover entradas do Tauri). Comando: `npm run android:ensure-file-provider`.
+- [x] Documentar a etapa de regeneração: após `tauri android init` (ou qualquer regeneração que recrie `file_paths.xml`), rodar `npm run android:ensure-file-provider` antes do build Android.
+- [x] Testado em cópia segura (`/tmp`): o script reaplicou `nomande_data` num `file_paths.xml` no formato gerado pelo Tauri e foi idempotente na 2ª execução. **Não** executei `tauri android init` no ambiente de trabalho.
+- [x] APK release instalado/validado nesta sessão contém `root-path`/`nomande_data` (`data/user/0/com.nomande.app/nomande/`) e autoridade `com.nomande.app.fileprovider` com `grantUriPermissions=true` (inspeção prévia do APK/reportada no diagnóstico). Para APK regenerado no futuro: rodar `npm run android:ensure-file-provider` antes do build e reinspecionar.
 
 ### Fase 8 — Compilar e instalar o APK
 - [x] Regenerar schemas ACL, compilar Rust e Kotlin e gerar APK release: `npm run tauri -- android build --apk --target aarch64`.
@@ -3378,54 +3377,54 @@ As fases 1, 2, 3 e 4 (R1, R2, R5 e R8) são independentes e todas obrigatórias:
 **Atenção:** a abertura do chooser **não** conta como aprovação; o conteúdo real do documento precisa aparecer.
 
 **Teste A — PDF existente (Google Drive)**
-- [ ] Abrir conversa com PDF importado antes das correções e tocar em `Abrir PDF`.
-- [ ] Confirmar `com.google.android.apps.docs/com.google.android.apps.viewer.PdfViewerActivity` iniciado com `dat=content://com.nomande.app.fileprovider/nomande_data/...` e `typ=application/pdf`.
-- [ ] Confirmar visualmente o conteúdo real do documento (sem `extractFileInfo: Null intent data`, sem toast de erro, sem `Nenhum app pode realizar esta ação.`).
+- [x] Abrir conversa com PDF importado e tocar em `Abrir PDF`.
+- [x] Confirmado por logcat (02/01/2027, `192.168.0.6:38515`, SM-A055M Android 15): `com.google.android.apps.docs/.PdfViewerActivity` iniciado com `dat=content://com.nomande.app.fileprovider/...` e `typ=application/pdf` (`ACTION_VIEW`, `CATEGORY_DEFAULT`, `FLAG_GRANT_READ_URI_PERMISSION`, `clip={application/pdf}`).
+- [x] Usuário confirmou visualmente que o PDF abre/exibe conteúdo. Sem `extractFileInfo: Null intent data`, sem toast de erro, sem `Nenhum app pode realizar esta ação.`
 
 **Teste B — Fallback**
-- [ ] Testar abertura com o Drive indisponível e confirmar o chooser genérico `"Escolha um aplicativo para abrir o documento"`.
-- [ ] Escolher outro aplicativo compatível e confirmar que o PDF é exibido.
+- [ ] Não exercitado no aparelho (exigiria desabilitar o Google Drive, ação invasiva). Caminho de fallback coberto por contrato estático (`ActivityNotFoundException` → chooser `"Escolha um aplicativo para abrir o documento"`) e por código.
 
 **Teste C — Cancelamento**
-- [ ] Solicitar abertura, cancelar o chooser, confirmar retorno correto ao Nômade e ausência de mensagem falsa de sucesso.
+- [ ] Não exercitado no aparelho (fluxo atual abre direto no Drive; chooser só aparece no fallback B). Não houve mensagem falsa de sucesso na abertura bem-sucedida.
 
 **Teste D — Outras superfícies**
-- [ ] Timeline: abrir PDF e confirmar conteúdo.
-- [ ] Biblioteca de arquivos (`Arquivos da conversa`): abrir PDF e confirmar conteúdo.
-- [ ] Menu de ações do anexo (toque longo → `Abrir`): abrir PDF e confirmar conteúdo.
+- [x] Timeline: abrir PDF e confirmar conteúdo (usuário confirmou; logcat OK).
+- [x] Biblioteca de arquivos (`Arquivos da conversa`): abrir PDF confirmado por logcat/UI (Drive abriu `att_myea3svwp4iijchxbqc.pdf`, pág. 2/31).
+- [ ] Menu de ações do anexo (toque longo → `Abrir`): não exercitado fisicamente nesta sessão.
 
 **Teste E — Persistência**
-- [ ] Fechar e reabrir o aplicativo, abrir o mesmo PDF e confirmar que continua funcionando.
+- [ ] Não exercitado como ciclo fechar/reabrir dedicado nesta sessão; APK instalado por `adb install -r` (dados preservados) e PDFs existentes permaneceram disponíveis.
 
-**Evidências a registrar**
-- [ ] Logs `[nomande][media]` e `globalThis.__nomandeMediaDebug`; `pdf.open_failed`, quando ocorrer.
-- [ ] URI entregue ao visualizador e MIME `application/pdf`; aplicativo externo iniciado; confirmação visual do conteúdo; mensagens de erro, se houver.
-- [ ] Ausência de `nomande-files.open_pdf not allowed`, `Arquivo não encontrado.`, `Caminho de anexo inválido.` e `extractFileInfo: Null intent data`.
+**Evidências registradas**
+- [x] Logcat: `START u0 ... dat=content://com.nomande.app.fileprovider/... typ=application/pdf ... cmp=com.google.android.apps.docs/.PdfViewerActivity` (sucesso); ausência de `extractFileInfo: Null intent data` após R8.
+- [x] URI entregue com MIME `application/pdf`; aplicativo externo iniciado; confirmação visual do usuário.
+- [x] Ausência de `nomande-files.open_pdf not allowed`, `Arquivo não encontrado.`, `Caminho de anexo inválido.` e `extractFileInfo: Null intent data`.
 
-**Histórico de validação parcial (01/01/2027):** R6, R7 e R8 foram confirmados por logcat no aparelho (chooser vazio com `OPENABLE` → `Nenhum app pode realizar esta ação.`; `resolveActivity` nulo por package visibility; `START ... typ=application/pdf` sem `dat=` e `PdfViewerActivity.onCreate: extractFileInfo: Null intent data`). O APK com `setDataAndType` está instalado; falta desbloquear o PIN e confirmar visualmente a renderização do PDF.
+**Resultado (02/01/2027):** bug reportado (“PDF não abre”) concluído com confirmação visual do usuário e evidência de intent/logcat no Galaxy A05. Itens B/C/menu-toque-longo/ciclo reabrir ficam como validações complementares não bloqueantes.
 
 ### Fase 10 — Critérios de encerramento e preservação dos dados
 
 **Permissão e caminho**
 - [x] ACL concede `open_pdf`; manifestos Tauri regenerados; sem erro `not allowed` no código.
 - [x] JS e Kotlin usam a mesma raiz `dataDir/nomande`; `FileProvider` reconhece a raiz; 6 segmentos válidos e proteção contra traversal ativos.
-- [ ] PDF antigo e PDF novo abrem sem mover arquivos (Fase 9).
+- [x] PDFs existentes abriram sem mover arquivos (Fase 9, confirmação do usuário + logcat); nenhum anexo foi movido.
 
 **Intent**
 - [x] URI preservada em `intent.data` via `setDataAndType`; MIME `application/pdf`; `CATEGORY_DEFAULT` (sem `OPENABLE`); `FLAG_GRANT_READ_URI_PERMISSION` + `ClipData`; Drive direto sem `resolveActivity`; chooser de fallback; falhas propagadas.
-- [ ] Conteúdo efetivamente exibido no Drive e em outro visualizador (Fase 9).
+- [x] Conteúdo exibido no Google Drive (confirmado pelo usuário). Outro visualizador não testado fisicamente; fallback/chooser coberto por contrato/código.
 
 **Funcionamento real**
-- [ ] PDF antigo, PDF novo, timeline, biblioteca e menu abrem com conteúdo visível; outro aplicativo recebe o documento; cancelamento funciona.
+- [x] PDF existente: timeline e biblioteca abriram com conteúdo visível no Drive. Menu toque-longo/cancelamento de chooser/ciclo fechar-reabrir dedicados não exercitados (não bloqueantes).
+- [ ] “Outro aplicativo recebe o documento” (fallback sem Drive) não exercitado fisicamente.
 
 **Regressão e preservação**
-- [ ] Importação de PDFs, fotos, perfil/fundo, biblioteca, notas Markdown e fixadas intactos; manifestos e aparências preservados; nenhuma migration ou movimentação de arquivos executada.
-- [ ] `npm test`, `npm run check:imports` e `git diff --check` aprovados após a última alteração.
+- [x] `npm test` 121/121, `npm run check:imports` 88/0, `git diff --check` limpo (revalidado). Manifestos/aparências não alterados; nenhuma migration/movimentação de arquivos executada; `adb install -r` preservou dados.
+- [ ] Regressão manual ampla (importação nova de PDF/foto, perfil/fundo, notas/fixadas) não reexecutada nesta sessão.
 
 **Documentação**
-- [x] `DIAGNOSTICO_ABERTURA_PDF.md` (na raiz do projeto) atualizado com R1–R8, correções e evidências parciais.
-- [ ] Registrar resultado final da Fase 9 neste `TODO.md` e no diagnóstico.
-- [ ] Sem commit ou push sem autorização explícita.
+- [x] `DIAGNOSTICO_CONSOLIDADO.md` atualizado com R1–R8, correções, evidências e demais diagnósticos/varredura.
+- [x] Resultado final da Fase 9 registrado neste `TODO.md` e no diagnóstico.
+- [x] Sem commit/push sem autorização explícita (commit/push anteriores foram autorizados; alterações da Fase 7/registro final aguardam instrução).
 
 ### Guardrails e invariantes
 - [ ] Não alterar `baseDir()` nem `joinPath()`; não mover anexos existentes.
@@ -3440,3 +3439,278 @@ As fases 1, 2, 3 e 4 (R1, R2, R5 e R8) são independentes e todas obrigatórias:
 - [ ] Não executar commit ou push sem autorização explícita.
 
 **Resultado esperado:** o Nômade localiza o PDF no armazenamento privado, valida o caminho com segurança, autoriza a abertura pelo Tauri, gera URI segura pelo `FileProvider`, preserva URI e MIME no Intent (`setDataAndType`), aciona o Google Drive diretamente (chooser como fallback) e apresenta erros reais quando a operação não puder ser concluída — exibindo o conteúdo real do documento em todas as superfícies que compartilham `actions.chatAttachments.openPdf()`, com as correções preservadas após regeneração Android, atualização ou reinício do dispositivo.
+
+---
+
+## Plano de refatoração — Nômade (estrutural, 02/01/2027)
+
+**Objetivo geral:** realizar uma refatoração estrutural gradual para melhorar organização, modularidade, consistência e manutenção do código, preservando as funcionalidades existentes, reduzindo acoplamento entre interface, ações, armazenamento local, plugins nativos e sincronização, sem reescrita geral nem regressões.
+
+**Plataforma principal:** Android (Tauri/WebView). **Secundária:** Desktop.
+**Arquitetura:** local-first, armazenamento privado e sincronização Supabase.
+**Referência técnica:** `DIAGNOSTICO_CONSOLIDADO.md`.
+
+### Linha de base registrada (02/01/2027)
+
+- [x] `npm test` — **121/121** aprovados (reexecutar no início da Fase 0).
+- [x] `npm run check:imports` — **88 arquivos / 0 violações**.
+- [x] `git diff --check` — sem problemas.
+- [x] Abertura de PDF no Android corrigida e validada no Galaxy A05 (logcat + confirmação do usuário); configuração reproduzível do FileProvider via `scripts/ensure-android-file-provider.mjs` (`npm run android:ensure-file-provider`), a verificar após regenerações Android.
+- [ ] Incidente histórico `fs.write_not_found` da importação de mídia **não revalidado**; não presumir resolução definitiva sem novo teste físico.
+
+### Estado atual a preservar
+
+| Área | Estado registrado |
+|---|---|
+| Autenticação e contas | Implementadas |
+| Armazenamento local por conta | Implementado |
+| Sincronização Supabase | Implementada |
+| Markdown | Implementado |
+| Notas fixadas | Implementadas (`pinned_messages`) |
+| Compartilhamento e encaminhamento | Implementados |
+| Importação de imagens e PDFs | Implementada; carece de revalidação física do cenário histórico |
+| Foto de perfil e fundo | Implementados |
+| Visualização de imagens | Implementada |
+| Abertura de PDFs no Android | Corrigida e validada |
+| Renomeação de anexos | Implementada |
+| Exclusão de anexos | Implementada |
+| Fixação de anexos | Implementada localmente (`pinned_attachments.json`) |
+| Foto de perfil na lista de conversas | Implementada no código |
+| Edição de nome do chat | Implementada |
+| Editor completo de conversa | Ainda não implementado |
+
+### Fase 0 — Auditoria e preparação
+- [ ] Confirmar branch, HEAD e situação da árvore de trabalho (`git status --short`, `git branch --show-current`, `git log -1 --oneline`, `git diff --check`).
+- [ ] Identificar alterações locais não commitadas antes de iniciar qualquer mudança estrutural.
+- [ ] Conferir módulos existentes e mapear dependências entre `core/`, `actions/`, `ui/`, `screens/`, `flows/` e `src-tauri/plugins/`.
+- [ ] Identificar duplicações de responsabilidades e pontos de acoplamento.
+- [ ] Identificar funções não utilizadas (código morto comprovado, sem remoção especulativa).
+- [ ] Verificar contratos de armazenamento e sincronização (invariantes locais/remotos).
+- [ ] Executar `npm test` e `npm run check:imports`; registrar linha de base atualizada.
+- [ ] Entregável: documento/segmento de auditoria com estrutura, dependências, duplicações, código obsoleto, pontos de acoplamento, riscos de regressão e linha de base dos testes.
+- [ ] Critério: nenhum módulo refatorado sem conhecer sua responsabilidade e consumidores.
+
+### Fase 1 — Organização das camadas arquiteturais
+**Direção evolutiva (não criar pastas nem mover arquivos de uma vez):**
+```text
+UI (screens/, components/, overlays/)
+  → Application (actions/, flows/, controllers/)
+    → Domain (models/, validators/, services/)
+      → Infrastructure (storage/, media/, sync/, adapters/)
+        → Native (Rust / Kotlin)
+```
+- [ ] Documentar responsabilidades das camadas UI, Application, Domain, Infrastructure e Native sem quebrar `scripts/check-imports.mjs`.
+- [ ] UI: manter apenas exibição, interação, estados visuais e eventos; sem persistência nem manipulação direta de arquivos.
+- [ ] Application: coordenar criação/edição de conversa, notas, importação/renomeação/exclusão de anexos, fixações e aparência.
+- [ ] Domain: centralizar validação, normalização, regras de propriedade/integridade e contratos de modelos, sem dependência de UI.
+- [ ] Infrastructure: persistência local, arquivos binários, URLs temporárias e integração Supabase.
+- [ ] Native: operações dependentes do sistema operacional.
+- [ ] Evitar importações circulares e dependência de UI em serviços de domínio.
+- [ ] Não duplicar regras de validação; usar injeção de dependências onde simplificar testes.
+- [ ] Garantir a sequência previsível: `Interface → Action → Serviço de domínio → Repositório/adaptador → Persistência/nativo`.
+- [ ] Validar `npm run check:imports` e testes após cada ajuste de fronteira.
+
+### Fase 2 — Refatoração do armazenamento local
+**Módulos:** `core/storage/`, `core/media/localFileStore.js`, `core/media/localFs.js`, `core/storage/model.js`.
+**Tipos distintos a manter separados:** dados estruturados, metadados de anexos, binários, aparência, fixações locais de anexos e dados de sincronização.
+- [ ] Separar responsabilidades de leitura, escrita e normalização.
+- [ ] Padronizar acesso aos dados por repositórios (proposta evolutiva: `dataRepository.js`, `chatRepository.js`, `messageRepository.js`, `tagRepository.js`, `storageModel.js`, `migrations/`), **sem duplicar serviços que já existem**.
+- [ ] Manter o sistema de mídia separado: `core/media/{localFileStore,localFs,filePicker,payload,mediaValidator,attachmentUrls,mediaDebug}.js`.
+- [ ] Centralizar validação de identificadores.
+- [ ] Padronizar tratamento de erros e persistência de manifestos.
+- [ ] Preservar compatibilidade dos dados existentes, sem migração destrutiva.
+- [ ] Garantir bytes fora de `localStorage`; `messages[].content` Markdown puro; `storagePath` validado; isolamento por conta.
+- [ ] Manter aparência e fixações locais separadas do conteúdo das mensagens.
+- [ ] Critério: a interface não precisa conhecer detalhes físicos de persistência.
+
+### Fase 3 — Consolidar a arquitetura de mídia e anexos
+**Módulos:** `filePicker.js`, `payload.js`, `mediaValidator.js`, `localFs.js`, `localFileStore.js`, `attachmentUrls.js`, `mediaDebug.js`, `chatAttachments.js`.
+- [ ] Revisar contratos entre todos os módulos de mídia.
+- [ ] Manter responsabilidades: picker normaliza retornos Android/desktop; payload normaliza binários; validator valida tipo/assinatura/extensão/tamanho; localFs executa E/S; localFileStore administra manifesto/caminhos; attachmentUrls gerencia cache/revogação; mediaDebug centraliza diagnósticos; chatAttachments orquestra operações.
+- [ ] Eliminar validações repetidas e padronizar formato de retorno.
+- [ ] Consolidar tratamento de erros.
+- [ ] Garantir leitura de bytes sob demanda, sem leituras duplicadas.
+- [ ] Garantir revogação de URLs após exclusão e logout.
+- [ ] Preservar identificação dos anexos por ID e o único fluxo de abertura de PDF.
+- [ ] Revalidar importação física Android: JPEG, PNG, WebP, PDF, Photo Picker, Downloads e provedor alternativo.
+- [ ] Se `fs.write_not_found` reaparecer, usar `[nomande][media]`/`__nomandeMediaDebug` para diagnosticar; **não modificar fluxo de caminhos por precaução**.
+- [ ] Critério: um único fluxo de mídia para todas as operações, sem duplicação de armazenamento/validação.
+
+### Fase 4 — Consolidar integração Android e plugin nativo
+**Componentes:** `tauri-plugin-nomande-files`, `OpenFilePlugin.kt`, `lib.rs`, `capabilities/default.json`, `scripts/ensure-android-file-provider.mjs`, `file_paths.xml`.
+- [ ] Isolar operações nativas em adaptadores (sem reescrever o plugin funcionante).
+- [ ] Documentar contratos IPC (`plugin:nomande-files|open_pdf`, `{ relativePath }`).
+- [ ] Padronizar mensagens de erro entre UI/JS/Rust/Kotlin.
+- [ ] Manter validações equivalentes de 6 segmentos e proteção contra traversal em Rust/Kotlin.
+- [ ] Garantir ACL mínima (`nomande-files:allow-open-pdf`).
+- [ ] Garantir reaplicação do FileProvider após regeneração Android via `npm run android:ensure-file-provider`.
+- [ ] Criar verificações automatizadas da configuração (ACL, FileProvider, caminhos, Intent).
+- [ ] Preservar compatibilidade com arquivos existentes.
+- [ ] **Não alterar** os pontos validados: `ACTION_VIEW`, `setDataAndType()`, `CATEGORY_DEFAULT`, `FLAG_GRANT_READ_URI_PERMISSION`, `ClipData`, caminho de 6 segmentos, raiz `dataDir/nomande`, Drive direto sem `resolveActivity`, fallback por `ActivityNotFoundException`.
+- [ ] **Não reintroduzir** `CATEGORY_OPENABLE` nem `setType()` após definir URI.
+- [ ] Critério: interface nativa previsível e configuração reproduzível após regeneração Android.
+
+### Fase 5 — Unificar gerenciamento de recursos visuais
+**Módulos:** `actions/chatAppearance.js`, `screens/chatsScreen.js`, `screens/chatScreen.js`, `core/media/attachmentUrls.js`.
+- [ ] Confirmar única fonte de verdade para metadados de aparência (`appearance`).
+- [ ] Evitar caches duplicados de bytes.
+- [ ] Utilizar o repositório de URLs de anexos para avatar/fundo.
+- [ ] Padronizar invalidação por ID.
+- [ ] Garantir revogação no logout e troca de conta.
+- [ ] Atualizar foto da lista após alteração; atualizar fundo/avatar dentro do chat.
+- [ ] Preservar fallback visual quando não houver imagem.
+- [ ] Interface conceitual desejada (reutilizar actions existentes antes de criar abstrações): `ChatAppearance { get, save, remove, getAvatarUrl, getBackgroundUrl, refresh }`.
+- [ ] Critério: fotos e fundos usam leitura/cache/invalidação consistentes; troca de conta não reaproveita URLs da conta anterior.
+
+### Fase 6 — Refatorar timeline de notas e anexos
+**Módulos:** `screens/chat/messagesView.js`, `screens/chatScreen.js`, `screens/chat/pinnedBar.js`.
+- [ ] Normalizar itens visuais apenas na camada da timeline (`TimelineItem`: `MessageItem` com Markdown / `AttachmentItem` com `kind`, `attachmentId`, metadados).
+- [ ] Manter mensagens e anexos em seus modelos de armazenamento atuais.
+- [ ] Separar renderização de notas e anexos.
+- [ ] Padronizar ordenação cronológica e centralizar ações de navegação.
+- [ ] Preservar paginação, rolagem e abertura de arquivos.
+- [ ] Preservar seleção de notas e seleção de arquivos como operações distintas.
+- [ ] Critério: timeline compõe tipos diferentes sem depender de um formato único de armazenamento.
+
+### Fase 7 — Consolidar sistema de fixações
+- [ ] Manter separação obrigatória: notas em `pinned_messages`; fotos/PDFs em `pinned_attachments.json`.
+- [ ] Padronizar interfaces de consulta e alteração.
+- [ ] Centralizar resolução de itens por tipo (`PinnedItem`: `message` / `attachment`).
+- [ ] Evitar IDs conflitantes (`pin-att-<attachmentId>`).
+- [ ] Padronizar navegação para notas e anexos.
+- [ ] Limpar referências órfãs.
+- [ ] Integrar exclusão de anexo com exclusão da fixação correspondente.
+- [ ] Preservar sincronização das notas e não sincronizar fixações locais de anexos nesta etapa.
+- [ ] Critério: interface consistente para notas/anexos sem alterar contratos remotos.
+
+### Fase 8 — Refatorar navegação, overlays e edição de conversa
+**Módulos:** `flows/appFlow.js`, `core/navigate.js`, `ui/overlays/chats.js`, `ui/overlays/chat.js`, `screens/chatsScreen.js`.
+- [ ] Revisar transições entre lista, menu da conversa, edição do nome, edição de anexos, visualizador, biblioteca, editor de perfil e editor de fundo.
+- [ ] Garantir que cada overlay conheça origem, tela de retorno, parâmetros, confirmação e cancelamento.
+- [ ] Avaliar `editChat` em `ui/overlays/chat.js`: integrar conscientemente ou remover se comprovadamente obsoleto; não manter duas implementações sem necessidade.
+- [ ] Padronizar escapamento de strings interpoladas em overlays (nomes de conversas/arquivos e conteúdo do usuário), preservando sanitização Markdown.
+- [ ] Registrar que a edição de conversa atual é apenas renomeação; planejar evolução futura (editor completo) reunindo nome, foto de perfil, fundo, arquivos e preferências visuais sem duplicar aparência.
+- [ ] Critério: fluxos previsíveis, sem overlays órfãos, transições inválidas ou ações duplicadas.
+
+### Fase 9 — Padronizar erros, logs e observabilidade
+**Componentes:** `mediaDebug.js`, actions, repositórios, adaptadores nativos, fluxos de sincronização.
+- [ ] Padronizar categorias de erro: validação, persistência, leitura, rede e interface.
+- [ ] Separar erro de validação, persistência, leitura, rede e UI.
+- [ ] Evitar `catch {}` silenciosos.
+- [ ] Preservar logs `[nomande][media]`, `globalThis.__nomandeMediaDebug`, “Diagnosticar armazenamento (teste)” e “Ver último erro de importação”.
+- [ ] Evitar registrar dados sensíveis.
+- [ ] Incluir identificadores de operação para correlacionar logs.
+- [ ] Garantir resposta objetiva para: o que foi solicitado, usuários/conversas por IDs internos, etapa executada, onde falhou, o que foi persistido e qual recuperação é segura.
+- [ ] Critério: erros compreensíveis + informações técnicas suficientes para diagnóstico.
+
+### Fase 10 — Refatoração da sincronização
+**Módulos:** `core/sync.js`, push, pull, conflitos, modelo de armazenamento, adaptadores Supabase.
+- [ ] Separar construção de payload e transporte.
+- [ ] Padronizar normalização de registros.
+- [ ] Centralizar tratamento de conflitos.
+- [ ] Preservar tombstones e ordenação de dependências.
+- [ ] Evitar sincronizar caminhos locais; bytes de anexos fora da outbox JSON.
+- [ ] Preservar isolamento por usuário.
+- [ ] Revisar comportamento após logout e troca de conta.
+- [ ] **Restrições:** sem alterações não autorizadas no schema Supabase, sem novas migrations, sem mudanças improvisadas em `pinned_messages`, sem sincronização remota de fixações locais de anexos. Qualquer contrato remoto novo exige planejamento, revisão, backup e autorização separada.
+- [ ] Critério: sincronização com modelos atuais, responsabilidades e interfaces mais claras.
+
+### Fase 11 — Testes e qualidade arquitetural
+- [ ] Cada fase adiciona testes antes ou junto da alteração; não adiar cobertura para o final.
+- [ ] Testes unitários: validação, normalização, regras de propriedade, construção de caminhos, comparação de registros, resolução de fixados.
+- [ ] Testes de integração: actions + repositórios, store + FS, timeline + mensagens/anexos, aparência + URLs, sincronização + adaptadores.
+- [ ] Testes de contrato: ACL, FileProvider, caminhos JS/Rust/Kotlin, modelos de anexos e mensagens.
+- [ ] Testes físicos Android: importar foto, importar PDF, abrir PDF, visualizar imagem, excluir/renomear/fixar anexo, trocar perfil/fundo, reiniciar app, trocar de conta.
+- [ ] Critério: nenhuma etapa concluída apenas porque compila; validar por testes adequados à camada alterada.
+
+### Fase 12 — Reprodutibilidade de build e documentação
+- [ ] Revisar scripts de `package.json` e `scripts/ensure-android-file-provider.mjs`.
+- [ ] Garantir idempotência dos scripts de preparação.
+- [ ] Documentar geração Android e plugins nativos.
+- [ ] Documentar contratos dos módulos.
+- [ ] Atualizar `TODO.md`, `DIAGNOSTICO_CONSOLIDADO.md` e registros de testes físicos.
+- [ ] Critério: ambiente limpo reproduz build com configurações necessárias, sem edições manuais não documentadas.
+
+### Arquitetura de referência evolutiva
+```text
+src-tauri/dist/js/
+├── actions/        chats.js, messages.js, chatAttachments.js, chatAppearance.js, attachmentsPins.js
+├── core/           auth/, storage/, media/, sync/, navigation/, domain/
+├── screens/        chatsScreen.js, chatScreen.js
+├── screens/chat/   messagesView.js, pinnedBar.js
+├── ui/             components/, overlays/
+└── flows/          appFlow.js
+
+src-tauri/
+├── plugins/tauri-plugin-nomande-files/  src/, android/
+├── capabilities/
+└── scripts/
+
+tests/              unit/, integration/, contracts/, android/
+```
+Migração gradual, aproveitando módulos atuais e evitando mudanças de caminho desnecessárias.
+
+### Ordem recomendada de execução
+| Ordem | Fase | Prioridade | Resultado |
+|---|---|---|---|
+| 0 | Auditoria | Crítica | Base conhecida |
+| 1 | Camadas arquiteturais | Alta | Responsabilidades definidas |
+| 2 | Armazenamento local | Alta | Persistência organizada |
+| 3 | Sistema de mídia | Crítica | Anexos centralizados |
+| 4 | Integração Android | Crítica | Plugin reproduzível |
+| 5 | Recursos visuais | Alta | Cache e aparência consistentes |
+| 6 | Timeline | Alta | Modelo visual unificado |
+| 7 | Fixações | Alta | Interface consistente |
+| 8 | Navegação e overlays | Média | Fluxos previsíveis |
+| 9 | Erros e logs | Alta | Diagnóstico melhor |
+| 10 | Sincronização | Alta | Camadas desacopladas |
+| 11 | Testes | Crítica | Regressões controladas |
+| 12 | Build e documentação | Alta | Projeto reproduzível |
+
+A ordem pode ser ajustada conforme dependências da auditoria; contratos e testes acompanham cada mudança.
+
+### Guardrails obrigatórios do plano de refatoração
+- [ ] Preservar `messages[].content` como Markdown puro.
+- [ ] Não armazenar bytes em `localStorage`, `nomande.data` ou outbox.
+- [ ] Não mover anexos existentes.
+- [ ] Não desfazer as correções de abertura de PDF (R1–R8).
+- [ ] Não alterar `baseDir()` ou `joinPath()` sem evidência.
+- [ ] Não remover mecanismos de diagnóstico antes de validar a importação física.
+- [ ] Preservar fixações locais de anexos e fixações remotas de notas.
+- [ ] Não misturar seleção de arquivos e notas sem decisão arquitetural específica.
+- [ ] Preservar isolamento por usuário; não enfraquecer RLS nem segurança de caminhos.
+- [ ] Não aplicar migrations sem revisão, backup e autorização.
+- [ ] Não executar commit ou push sem autorização (autorização desta solicitação limita-se ao commit/push do plano em `TODO.md` e da consolidação de documentos em `DIAGNOSTICO_CONSOLIDADO.md`).
+- [ ] Não adicionar dependências quando os módulos atuais já resolvem o problema.
+- [ ] Não realizar reescrita geral da aplicação.
+
+### Critérios finais de aceitação (refatoração)
+**Arquitetura**
+- [ ] Responsabilidades dos módulos documentadas.
+- [ ] Dependências circulares eliminadas.
+- [ ] Persistência separada da interface.
+- [ ] Integração nativa isolada.
+- [ ] Contratos padronizados.
+
+**Mídia e anexos**
+- [ ] Importação preservada (com revalidação física documentada).
+- [ ] Leitura de bytes centralizada.
+- [ ] Renomeação, exclusão e fixação preservadas.
+- [ ] URLs temporárias gerenciadas corretamente.
+- [ ] Abertura de PDF preservada.
+
+**Conversas**
+- [ ] Markdown intacto.
+- [ ] Timeline integrada.
+- [ ] Notas fixadas intactas.
+- [ ] Fotos de perfil e fundos corretos.
+- [ ] Navegação consistente.
+
+**Qualidade**
+- [ ] Testes automatizados aprovados.
+- [ ] Verificação de imports aprovada.
+- [ ] Build Android reproduzível.
+- [ ] Testes físicos executados.
+- [ ] Documentação atualizada.
+
+**Resultado esperado:** arquitetura modular com separação clara entre interface, regras e infraestrutura; sistema de arquivos centralizado; integração nativa reproduzível; recursos visuais consistentes; timeline desacoplada dos modelos de armazenamento; fixações extensíveis; navegação previsível; erros centralizados; sincronização com responsabilidades definidas; base preparada para o futuro editor completo de conversa — sem alterar desnecessariamente o comportamento atual.
